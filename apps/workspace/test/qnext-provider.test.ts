@@ -221,6 +221,7 @@ describe('QNextProvider', () => {
     ['1', '1m'],
     ['5', '5m'],
     ['60', '1h'],
+    ['5S', '5s'],
     ['15S', '15s'],
     ['D', '1D'],
     ['1M', '1M'],
@@ -287,6 +288,48 @@ describe('QNextProvider', () => {
       },
     ]);
   });
+  it.each(['5s', '5S'])('loads persisted SYN+ %s history across a closed market without widening explicit ranges', async (timeframe) => {
+    const now = Date.UTC(2026, 10, 29, 17, 34);
+    const bar = {
+      time: Date.UTC(2026, 10, 27, 10, 9, 55),
+      open: 25000, high: 25002, low: 24999, close: 25001, volume: 12,
+      final: true, quality: 'GOOD', authority_provider: 'qnext-syn-plus-shadow',
+    };
+    const synthetic = {
+      ...symbolsPayload.symbols[1],
+      instrument_id: 'QNEXT:NIFTY-SYN+',
+      ticker: 'NIFTY-SYN+',
+    };
+    const requests: Array<{ from: number; to: number }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'https://qnext.test');
+      if (url.pathname === '/api/v1/symbols/') return jsonResponse({ symbols: [synthetic] });
+      expect(url.pathname).toBe('/api/v1/bars/');
+      expect(url.searchParams.get('instrument_id')).toBe(synthetic.instrument_id);
+      expect(url.searchParams.get('timeframe')).toBe('5s');
+      expect(url.searchParams.get('limit')).toBe('1500');
+      const from = Number(url.searchParams.get('from_ms'));
+      const to = Number(url.searchParams.get('to_ms'));
+      requests.push({ from, to });
+      return jsonResponse({ bars: from <= bar.time && bar.time < to ? [bar] : [] });
+    }) as typeof fetch;
+    const provider = new QNextProvider({ fetchImpl });
+    const range = { to: now, limit: 1500 };
+    await expect(provider.getBars(synthetic.instrument_id, timeframe, range))
+      .resolves.toMatchObject([{ time: bar.time, close: bar.close, volume: bar.volume }]);
+    await expect(provider.getCanonicalBars(synthetic.instrument_id, timeframe, range))
+      .resolves.toMatchObject([bar]);
+    const explicit = { ...range, from: now - 80_000 };
+    await expect(provider.getBars(synthetic.instrument_id, timeframe, explicit)).resolves.toEqual([]);
+    await expect(provider.getCanonicalBars(synthetic.instrument_id, timeframe, explicit)).resolves.toEqual([]);
+    expect(requests).toEqual([
+      { from: now - 7 * 86_400_000, to: now },
+      { from: now - 7 * 86_400_000, to: now },
+      { from: explicit.from, to: now },
+      { from: explicit.from, to: now },
+    ]);
+  });
+
   it('pads 15s history across weekends and holidays', async () => {
     const now = Date.UTC(2026, 9, 4, 18, 2, 0);
     let barsURL = '';
