@@ -60,7 +60,23 @@ func TestSynPlusPersistsChartHistoryWithoutMarketCore(t *testing.T) {
 		t.Fatalf("flush async chart history: %v", err)
 	}
 
-	bars, err := history.New(root).LoadDay("QNEXT:NIFTY-SYN+", "15s", firstAt)
+	reader := history.New(root)
+	fiveSecondBars, err := reader.LoadDay("QNEXT:NIFTY-SYN+", "5s", firstAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fiveSecondBars) != 3 {
+		t.Fatalf("expected three persisted canonical 5s bars, got %d", len(fiveSecondBars))
+	}
+	for i, bar := range fiveSecondBars {
+		wantOpen := firstAt.Truncate(5 * time.Second).Add(time.Duration(i) * 5 * time.Second)
+		wantPrice := 25000 + float64(i)
+		if !bar.Final || !bar.OpenTime.Equal(wantOpen) || bar.Open != wantPrice || bar.Close != wantPrice || bar.AuthorityProvider != "qnext-syn-plus-shadow" {
+			t.Fatalf("unexpected persisted canonical 5s bar %d: %+v", i, bar)
+		}
+	}
+
+	bars, err := reader.LoadDay("QNEXT:NIFTY-SYN+", "15s", firstAt)
 	if err != nil {
 		t.Fatal(err)
 	}

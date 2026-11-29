@@ -925,13 +925,13 @@ function defaultHistoryLookbackMs(timeframe: string, limit: number): number {
   const day = 86_400_000;
   const unit = normalized.slice(-1);
 
-  // 15s/30s bars are formed locally from the canonical 5s stream. A purely
+  // The canonical 5s stream and its 15s/30s rollups need session padding. A purely
   // wall-clock lookback can land entirely inside a weekend/holiday and return
   // no seed bars even though valid sub-minute history exists in the store.
   // Keep enough calendar padding to cross normal non-trading gaps while the
   // caller still trims the response to the requested bar count.
   const floor =
-    normalized === '15s' || normalized === '30s'
+    normalized === '5s' || normalized === '15s' || normalized === '30s'
       ? 7 * day
       : 0;
 
