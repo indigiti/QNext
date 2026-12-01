@@ -74,9 +74,13 @@ func (p *synPlusShadowPublisher) Close() {
 
 func (p *synPlusShadowPublisher) run() {
 	defer p.wg.Done()
+	var lastSuccessLog time.Time
 	for snapshot := range p.queue {
 		if err := p.post(snapshot); err != nil {
 			log.Printf("SYN+ live shadow publish: %v", err)
+		} else if time.Since(lastSuccessLog) >= 15*time.Second {
+			lastSuccessLog = time.Now()
+			log.Print("SYN+ diagnostic bridge=DELIVERED")
 		}
 	}
 }

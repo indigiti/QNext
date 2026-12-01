@@ -34,6 +34,18 @@ $config = new OpsConfig(
     $root . '/missing-helper',
 );
 
+mkdir($root . '/logs', 0750, true);
+file_put_contents($root . '/logs/data-collector.log', "2026/12/01 03:45:00 SYN+ diagnostic stage=AUTHORIZING\n"
+    . "2026/12/01 03:45:01 authorize Upstox research feed: private-provider-url?token=secret-123\n"
+    . "2026/12/01 03:45:02 SYN+ diagnostic snapshot quality=DEGRADED valid=1 rejected=5\n"
+    . "2026/12/01 03:45:03 SYN+ diagnostic bridge=DELIVERED\n");
+$synDiagnostics = (new OpsController($config))->synPlusDiagnostics();
+expect($synDiagnostics['process'] === 'NOT_OBSERVED', 'missing collector PID must not be reported running');
+expect($synDiagnostics['log_readable'] === true, 'collector log should be readable');
+expect(array_column($synDiagnostics['events'], 'code') === ['AUTHORIZING', 'AUTHORIZATION_FAILED', 'DEGRADED', 'DELIVERED'], 'collector events must be classified in order');
+expect($synDiagnostics['events'][2]['valid'] === 1 && $synDiagnostics['events'][2]['rejected'] === 5, 'snapshot counters must be preserved');
+expect(!str_contains(json_encode($synDiagnostics), 'secret-123'), 'collector diagnostics must not expose raw provider errors');
+
 $authPath = $root . '/secrets/ops-auth.json';
 $auth = new Auth($authPath);
 expect(!$auth->initialized(), 'auth should start uninitialized');

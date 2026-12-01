@@ -299,9 +299,11 @@ market_healthy() {
 start_collector() {
   COLLECTOR_BINARY="$(resolve_collector_binary || true)"
   if [[ -z "$COLLECTOR_BINARY" || ! -f "$COLLECTOR_BINARY" ]]; then
+    printf '%s SYN+ diagnostic startup=MISSING_BINARY\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" >>"$COLLECTOR_LOG_FILE"
     return 0
   fi
   if [[ -z "${UPSTOX_ACCESS_TOKEN:-}" ]]; then
+    printf '%s SYN+ diagnostic startup=MISSING_TOKEN\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" >>"$COLLECTOR_LOG_FILE"
     return 0
   fi
 

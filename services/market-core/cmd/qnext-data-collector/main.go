@@ -58,6 +58,8 @@ func main() {
 	)
 	defer shadowPublisher.Close()
 
+	var lastSnapshotLog time.Time
+	lastQuality := ""
 	synPlus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
 		InstrumentID:           env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
 		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
@@ -65,7 +67,15 @@ func main() {
 		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
 		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
 		ChartTimeframes:        candleTimeframes,
-		OnSnapshot:             shadowPublisher.Publish,
+		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
+			now := time.Now()
+			if now.Sub(lastSnapshotLog) >= 15*time.Second {
+				lastSnapshotLog = now
+				lastQuality = snapshot.Quality
+				log.Printf("SYN+ diagnostic snapshot quality=%s valid=%d rejected=%d", lastQuality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
+			}
+			shadowPublisher.Publish(snapshot)
+		},
 		OnChartError: func(err error) {
 			log.Printf("SYN+ chart persistence: %v", err)
 		},
@@ -87,6 +97,9 @@ func main() {
 		GUID:            "qnext-data-collector",
 		WingStrikes:     envInt("QNEXT_DATA_COLLECTOR_WING_STRIKES", 20),
 		FullWingStrikes: envInt("QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES", 5),
+		OnStage: func(stage string) {
+			log.Printf("SYN+ diagnostic stage=%s", stage)
+		},
 		OnError: func(err error) {
 			log.Printf("qnext-data-collector reconnecting after error: %v", err)
 		},
