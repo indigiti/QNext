@@ -303,23 +303,7 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 }
 
 func synPlusFairPrice(state upstox.MarketState) (float64, string, bool) {
-	if len(state.Depth) > 0 {
-		quote := state.Depth[0]
-		if quote.BidP > 0 && quote.AskP > 0 && quote.AskP >= quote.BidP {
-			quantity := quote.BidQ + quote.AskQ
-			if quantity > 0 {
-				microprice := (quote.AskP*float64(quote.BidQ) + quote.BidP*float64(quote.AskQ)) / float64(quantity)
-				if microprice > 0 {
-					return microprice, "MICROPRICE", true
-				}
-			}
-			return (quote.BidP + quote.AskP) / 2, "MID", true
-		}
-	}
-	if state.LTPC != nil && state.LTPC.LTP > 0 {
-		return state.LTPC.LTP, "LTP", true
-	}
-	return 0, "", false
+	return upstox.OptionFairPrice(state)
 }
 
 func countPriceSource(snapshot *SynPlusSnapshot, source string) {

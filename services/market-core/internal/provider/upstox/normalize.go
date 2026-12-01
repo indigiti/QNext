@@ -207,10 +207,19 @@ func (n *Normalizer) NormalizeEnvelope(
 
 		cumulativeVolume, openInterest := providerLiquidity(feed)
 
+		var optionLTP float64
+		var optionSource string
+		if strings.EqualFold(strings.TrimSpace(instrument.AssetClass), "OPTION") {
+			optionLTP = feed.LTPC.LTP
+			optionSource = source.label()
+		}
+
 		ticks = append(ticks, domain.Tick{
 			InstrumentID:     instrument.ID,
 			Provider:         ProviderName,
 			Price:            price,
+			OptionLTP:        optionLTP,
+			OptionPriceSource: optionSource,
 			Quantity:         quantity,
 			CumulativeVolume: cumulativeVolume,
 			OpenInterest:     openInterest,
@@ -333,19 +342,52 @@ func normalizedPrice(assetClass string, feed Feed) (float64, optionPriceSource) 
 		return feed.LTPC.LTP, optionPriceLTP
 	}
 
-	state, ok := feed.ResearchState()
-	if ok && len(state.Depth) > 0 {
+	// Only the top of book and LTPC are needed; avoid cloning full depth.
+	state := MarketState{LTPC: feed.LTPC}
+	if feed.FullFeed != nil {
+		state.Depth = feed.FullFeed.Depth
+	} else if feed.FirstLevelWithGreeks != nil {
+		state.Depth = feed.FirstLevelWithGreeks.Depth
+	}
+	price, source, _ := optionFairPrice(state)
+	return price, source
+}
+
+func (s optionPriceSource) label() string {
+	switch s {
+	case optionPriceMicroprice:
+		return "MICROPRICE"
+	case optionPriceMidpoint:
+		return "MID"
+	default:
+		return "LTP"
+	}
+}
+
+// OptionFairPrice is the single quote-pricing policy for Market Core and
+// research. A microprice requires positive quantity on both sides; otherwise
+// use a valid midpoint, then LTP. It does not mutate the input state.
+func OptionFairPrice(state MarketState) (float64, string, bool) {
+	price, source, ok := optionFairPrice(state)
+	if !ok {
+		return 0, "", false
+	}
+	return price, source.label(), true
+}
+
+func optionFairPrice(state MarketState) (float64, optionPriceSource, bool) {
+	if len(state.Depth) > 0 {
 		if price, ok := quoteMicroprice(state.Depth[0]); ok {
-			return price, optionPriceMicroprice
+			return price, optionPriceMicroprice, true
 		}
 		if price, ok := quoteMidpoint(state.Depth[0]); ok {
-			return price, optionPriceMidpoint
+			return price, optionPriceMidpoint, true
 		}
 	}
-	if feed.LTPC == nil {
-		return 0, optionPriceLTP
+	if state.LTPC != nil && state.LTPC.LTP > 0 {
+		return state.LTPC.LTP, optionPriceLTP, true
 	}
-	return feed.LTPC.LTP, optionPriceLTP
+	return 0, optionPriceLTP, false
 }
 
 func quoteMicroprice(quote Quote) (float64, bool) {

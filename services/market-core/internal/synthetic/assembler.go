@@ -31,9 +31,26 @@ type Assembler struct {
 	byStrike map[float64]map[LegSide]string
 	latest   map[string]domain.Tick
 	nextSeq  func() uint64
+	pricing  LegPricing
 }
 
+// LegPricing selects the price from the same normalized option tick.
+// Returning zero means that the selected pricing input is unavailable.
+type LegPricing func(domain.Tick) float64
+
+func CanonicalLegPrice(tick domain.Tick) float64 { return tick.Price }
+func LastTradedLegPrice(tick domain.Tick) float64 { return tick.OptionLTP }
+
 func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*Assembler, error) {
+	return NewAssemblerWithPricing(def, legs, nextSeq, CanonicalLegPrice)
+}
+
+// NewAssemblerWithPricing allows new definitions to select a price without
+// changing the feed, subscription basket or existing production definition.
+func NewAssemblerWithPricing(def Definition, legs []LegBinding, nextSeq func() uint64, pricing LegPricing) (*Assembler, error) {
+	if pricing == nil {
+		return nil, errors.New("synthetic leg pricing is required")
+	}
 	if def.ID == "" || def.Version == "" {
 		return nil, errors.New("synthetic definition requires id and version")
 	}
@@ -77,6 +94,7 @@ func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*As
 		byStrike: byStrike,
 		latest:   make(map[string]domain.Tick),
 		nextSeq:  nextSeq,
+		pricing:  pricing,
 	}, nil
 }
 
@@ -110,10 +128,19 @@ func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 		pair := a.byStrike[strike]
 		call := a.latest[pair[LegCall]]
 		put := a.latest[pair[LegPut]]
+		callPrice, putPrice := a.pricing(call), a.pricing(put)
+		// Never substitute the canonical price for a missing strategy input.
+		// Missing timestamps use the existing quality rejection path.
+		if callPrice <= 0 {
+			call.EventTime = time.Time{}
+		}
+		if putPrice <= 0 {
+			put.EventTime = time.Time{}
+		}
 		candidates = append(candidates, Candidate{
 			Strike:        strike,
-			CallPrice:     call.Price,
-			PutPrice:      put.Price,
+			CallPrice:     callPrice,
+			PutPrice:      putPrice,
 			CallEventTime: call.EventTime,
 			PutEventTime:  put.EventTime,
 		})

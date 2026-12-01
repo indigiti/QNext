@@ -39,6 +39,10 @@ type Tick struct {
 	InstrumentID     string
 	Provider         string
 	Price            float64
+	// OptionLTP preserves the raw last traded option price alongside the
+	// canonical quote-driven Price. Zero means no usable trade price.
+	OptionLTP         float64
+	OptionPriceSource string
 	Quantity         float64
 	CumulativeVolume float64
 	OpenInterest     float64
