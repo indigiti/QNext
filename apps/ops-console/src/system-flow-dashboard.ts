@@ -104,11 +104,13 @@ function render(): void {
   const waiting = nodes.find(n => n.state === 'waiting');
   const unknown = nodes.find(n => n.state === 'unknown');
   const issue = fault ?? degraded ?? waiting ?? unknown;
+  const missingWorker = selected.endsWith('-SYN+') && Boolean(liveFeed?.telemetry?.system_flow?.upstox) && !liveFeed?.telemetry?.system_flow?.shared_research;
   set('flow-incident', error ? 'Feed telemetry unavailable: ' + error : healthError ? 'Persisted health unavailable: ' + healthError :
     catalogError ? 'Symbol catalog unavailable: ' + catalogError :
+    missingWorker ? 'Shared SYN+ worker not observed — inspect deployment mode and Market Core startup before candle storage.' :
     issue ? 'Inspect ' + issue.title + ' · ' + issue.detail : 'All measured stages reporting');
   const incident = document.getElementById('flow-incident');
-  if (incident) incident.dataset.state = error || healthError || catalogError ? 'fault' : issue?.state ?? 'live';
+  if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : issue?.state ?? 'live';
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
   set('flow-mode', r ? 'Shared worker configured' : t?.system_flow?.upstox ? 'Shared worker not observed' : 'Not reported');
