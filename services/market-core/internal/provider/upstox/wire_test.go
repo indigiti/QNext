@@ -2,6 +2,7 @@ package upstox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -264,5 +265,94 @@ func TestWireClientDoesNotTimeoutSilentFeedWhenWatchdogInactive(t *testing.T) {
 	}, func(domain.Tick) error { return nil })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected context deadline outside active session, got %v", err)
+	}
+}
+
+type countedWireDecoder struct {
+	envelope DecodedEnvelope
+	calls    int
+}
+
+func (d *countedWireDecoder) Decode([]byte) (DecodedEnvelope, error) {
+	d.calls++
+	return d.envelope, nil
+}
+
+type countedWireDialer struct {
+	connection BinaryConnection
+	calls      int
+}
+
+func (d *countedWireDialer) Dial(context.Context, string) (BinaryConnection, error) {
+	d.calls++
+	return d.connection, nil
+}
+
+func TestWireClientSharedFeedUsesOneConnectionAndOneDecode(t *testing.T) {
+	registry := symbol.NewRegistry()
+	if err := registry.Register(symbol.Instrument{
+		ID: "NSE:NIFTY50", Symbol: "NIFTY", Name: "Nifty 50",
+		AssetClass: "INDEX", Exchange: "NSE", Currency: "INR", Timezone: "Asia/Kolkata",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const spot = "NSE_INDEX|Nifty 50"
+	const researchKey = "NSE_FO|research-only"
+	if err := registry.RegisterProvider(symbol.ProviderInstrument{
+		Provider: ProviderName, InstrumentID: "NSE:NIFTY50", ProviderKey: spot,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	normalizer, err := NewNormalizer(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := &fakeConnection{frames: [][]byte{{1}}}
+	dialer := &countedWireDialer{connection: connection}
+	decoder := &countedWireDecoder{envelope: DecodedEnvelope{
+		Type: "live_feed", CurrentTS: "1740729566039",
+		Feeds: map[string]Feed{
+			spot:        {LTPC: &LTPC{LTP: 219.3, LTT: "1740729552723"}},
+			researchKey: {LTPC: &LTPC{LTP: 100, LTT: "1740729552723"}},
+		},
+	}}
+	var ticks, researchFrames int
+	demand := SharedSubscriptionDemand{
+		Production: map[string]SubscriptionMode{spot: ModeLTPC},
+		Research:   map[string]SubscriptionMode{researchKey: ModeFull},
+	}
+	client := &WireClient{
+		Authorizer:   fakeAuthorizer{uri: "wss://feed.example.test/one-time"},
+		Dialer:       dialer,
+		Decoder:      decoder,
+		Normalizer:   normalizer,
+		NextSequence: func() uint64 { return 1 },
+		Now:          func() time.Time { return time.UnixMilli(1740729566045) },
+		SharedDemand: func() SharedSubscriptionDemand { return demand },
+		OnEnvelope: func(envelope DecodedEnvelope) {
+			researchFrames++
+			if ticks != 1 || envelope.Feeds[researchKey].LTPC == nil {
+				t.Errorf("research delivery must follow production and retain research keys")
+			}
+		},
+	}
+	err = client.Run(context.Background(), "token", SubscriptionRequest{GUID: "shared"}, func(tick domain.Tick) error {
+		ticks++
+		if tick.InstrumentID != "NSE:NIFTY50" {
+			t.Errorf("research-only key entered production: %+v", tick)
+		}
+		return nil
+	})
+	if !errors.Is(err, io.EOF) || dialer.calls != 1 || decoder.calls != 1 || ticks != 1 || researchFrames != 1 {
+		t.Fatalf("shared wire: dials=%d decodes=%d ticks=%d research=%d err=%v", dialer.calls, decoder.calls, ticks, researchFrames, err)
+	}
+	if len(connection.writes) != 2 {
+		t.Fatalf("expected two mode-tier requests on one socket, got %d", len(connection.writes))
+	}
+	for i, mode := range []SubscriptionMode{ModeLTPC, ModeFull} {
+		var request SubscriptionRequest
+		if err := json.Unmarshal(connection.writes[i], &request); err != nil || request.Data.Mode != mode {
+			t.Fatalf("subscription %d: %+v %v", i, request, err)
+		}
 	}
 }
