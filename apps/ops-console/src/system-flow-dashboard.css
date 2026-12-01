@@ -62,14 +62,18 @@
 .ops-control-room .flow-node:nth-child(4) { grid-column:3; grid-row:2; }
 .ops-control-room .flow-node:nth-child(5) { grid-column:2; grid-row:2; }
 .ops-control-room .flow-node:nth-child(6) { grid-column:1; grid-row:2; }
-.ops-control-room .flow-node:is(:nth-child(1),:nth-child(2),:nth-child(7),:nth-child(8))::after,
+.ops-control-room .flow-node:is(:nth-child(1),:nth-child(2),:nth-child(8))::after,
 .ops-control-room .flow-node:is(:nth-child(4),:nth-child(5))::after,
 .ops-control-room .flow-node:is(:nth-child(3),:nth-child(6))::after {
   position:absolute; z-index:1; pointer-events:none; color:var(--flow-state-color); font-size:20px; line-height:24px;
 }
-.ops-control-room .flow-node:is(:nth-child(1),:nth-child(2),:nth-child(7),:nth-child(8))::after { content:'→'; right:-24px; top:calc(50% - 12px); }
+.ops-control-room .flow-node:is(:nth-child(1),:nth-child(2),:nth-child(8))::after { content:'→'; right:-24px; top:calc(50% - 12px); }
 .ops-control-room .flow-node:is(:nth-child(4),:nth-child(5))::after { content:'←'; left:-24px; top:calc(50% - 12px); }
 .ops-control-room .flow-node:is(:nth-child(3),:nth-child(6))::after { content:'↓'; bottom:-25px; left:calc(50% - 7px); }
+.ops-control-room .flow-node:nth-child(6)::before {
+  content:'↘'; position:absolute; pointer-events:none; color:var(--flow-state-color);
+  font-size:22px; right:-24px; bottom:-25px; line-height:24px;
+}
 .ops-control-room .flow-sideband { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .ops-control-room .flow-note { font-size:.75rem; color:var(--flow-muted); line-height:1.5; margin:0; }
 .ops-control-room .flow-links { display:flex; gap:8px; flex-wrap:wrap; }
@@ -90,7 +94,9 @@ body.ops-shell-ready .ops-screen-index { display:none; }
   .ops-control-room .flow-toolbar,.ops-control-room .flow-sideband { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ops-control-room .flow-diagram { display:flex; flex-direction:column; gap:24px; padding:12px; }
   .ops-control-room .flow-node { min-height:100px; }
-  .ops-control-room .flow-node:not(:last-child)::after { content:'↓'; left:calc(50% - 7px); right:auto; top:auto; bottom:-25px; }
+  .ops-control-room .flow-node:not(:last-child):not(:nth-child(7))::after { content:'↓'; position:absolute; color:var(--flow-state-color); left:calc(50% - 7px); right:auto; top:auto; bottom:-25px; }
+  .ops-control-room .flow-node:nth-child(6)::before { content:none; }
+  .ops-control-room .flow-node:nth-child(7)::after { content:none; }
   .ops-control-room .flow-heading { align-items:flex-start; }
 }
 @media (prefers-color-scheme:light) {
