@@ -1,50 +1,65 @@
-# Upstox shared connection pool — foundation
+# Upstox shared connection pool
 
-The deployed single shared wire remains the default and is not changed by this
-phase. The existing owner union is reused; SYN and SYN+ pricing and candle
-history remain untouched.
+The deployed single shared wire remains the default. The existing owner union,
+pricing strategies and history processing are reused. This change introduces
+an explicitly enabled shared pool, not separate strategy feeds.
 
-## Capacity policy
+## Capacity policy and rollout
 
 Upstox V3 documents two connections for standard accounts and five for Plus.
 Single-mode quotas: LTPC 5000, Greeks 3000, Full 2000. Mixed-mode quotas:
-LTPC 2000, Greeks 2000, Full 1500. Treat these as user-wide, never multiply
-by socket count. D30 is Plus-only and this planner conservatively caps it at
-50 even in mixed mode until the provider interpretation is certified.
+LTPC 2000, Greeks 2000, Full 1500. Treat these conservatively as user-wide,
+never multiply by socket count. D30 is Plus-only and this planner
+conservatively caps it at 50 even in mixed mode.
 Source: https://upstox.com/developer/api-documentation/v3/get-market-data-feed/
 
-PoolPolicy requires an explicit socket budget and local per-socket ceiling.
-For the initial rollout use MaxConnections=1; increase only after verifying
-entitlement, other Upstox sessions, live measurements and isolation tests.
-A local socket ceiling is not a provider quota.
+Set in secrets/qnext.env (non-secret settings shown):
 
-## Phase P1 (this change)
+    QNEXT_SHARED_UPSTOX=1
+    QNEXT_UPSTOX_POOL_MAX_CONNECTIONS=1
+    QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION=1000
+    QNEXT_UPSTOX_POOL_PLUS=0
 
-Pure deterministic planner: validate owner union and user-wide budget, retain
-existing key-to-slot assignments when possible, allocate new keys to the
-lowest available slot, refuse invalid plans atomically. Empty slots are absent
-from the plan. No network I/O or change to current runtime behavior.
+The one-connection budget retains the existing fast path; the local capacity
+setting only affects the opt-in pool. To enable a standard pool after
+certification, set the connection budget to 2 and verify other Upstox
+sessions leave that budget available. Plus=1 is an explicit entitlement
+assertion, not automatic account detection. Invalid configurations fail
+closed. Return the budget to 1 for rollback. Legacy ownership requires a
+budget of 1. DigiOps reconcile restarts Core on a pool policy change.
 
-## Phase P2 — runtime integration (not implemented)
+## Runtime
 
-One coordinator owns all socket writers and the desired subscription state.
-Open a secondary socket only when the accepted plan needs its slot. Keep
-one reader per socket, one decode per received frame, bounded fan-in and a
-serialized delivery path. Route subscription changes and health repairs to
-the owning slot. Keep production and research workers independent.
+The deterministic planner preserves key-to-slot assignments where possible
+and deduplicates overlapping production and research owners. Each socket has
+a single reader and writer, fresh authorization and an independent bounded
+backoff supervisor. Pending key assignments are reserved until the writer
+completes a reconcile or closes its socket. Empty slots retire. Local writes
+are bounded and the shared delivery path serializes normalization and both
+consumers. Production recovery is scoped to the affected slot; authority
+failover continues to own recovery in resilience mode.
 
-Before migrating keys between slots, define and test unsubscribe/subscribe
-ordering, stale-frame handling and recovery after partial writes. A failed
-secondary must not cause a duplicate subscription or silently mark a missing
-instrument healthy. Reconnect with fresh authorization and restore only the
-assigned keys; no retry storms. Retire empty sockets without removing shared
-owner demand. Keep the existing single-wire path as rollback.
+A pool plan that exceeds the configured budget is refused rather than
+silently truncating the desired key set. The previous accepted plan stays
+active and the rejection is visible in telemetry. A transient provider quota
+rejection during simultaneous mode changes or basket rotations can require
+reconnect; live boundary behavior must be certified before enabling pooling.
 
-## Phase P3 — certification (not implemented)
+The admin dashboard reports observed active/desired sockets, per-slot
+subscription counts and failure stages. A partial failure cannot be hidden
+by a healthy slot. Applied counts indicate completed local writes, not
+provider acknowledgment. Frame age and per-symbol quality remain essential.
 
-Expose actual active sockets, planned vs applied keys, per-socket failure
-stage and frame age in the existing admin flow. Exercise mocked reconnect,
-partial-write, mode transition, queue overload, slot retirement and shutdown.
-Replay both synthetic outputs and compare candles, volume and quality.
-Validate with staging market data and quantify throughput/latency before
-enabling additional sockets. Never infer live success from a green build.
+## Certification gates
+
+Run format, race, audit, lifecycle and existing pricing/history tests. The
+mocked pool lifecycle covers expansion, ownership overlap, stale cross-slot
+frame filtering, one decode per frame, failed-secondary recovery,
+downgrading shared demand, retirement and shutdown. The planner benchmark
+measures allocation and CPU overhead; compare before enabling the pool.
+
+Actual Upstox session entitlement, reconnect behavior, mixed-mode limits,
+cross-socket frame ordering, SYN/SYN+ candles, volume, quality and latency
+require a live staging comparison. Different frame grouping or timing can
+change sampled candles even when pricing formulas are identical. Do not
+claim bit-for-bit candle parity from mocked delivery or a green build.
