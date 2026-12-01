@@ -52,7 +52,7 @@ export function systemFlowMarkup(): string {
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
     </div>
     <p class="flow-note">Feed sample: 5 seconds · persisted health: 15 seconds · updates pause when this page is hidden.
-      Green means an observed signal, not a guarantee of end-to-end integrity. Historical gaps and current flow are separate.
+      Candle formation feeds persistence and chart publishing independently. Green means an observed signal, not a guarantee of end-to-end integrity. Historical gaps and current flow are separate.
       Browser chart receipt and uninstrumented layers remain unknown.</p>
     <div class="flow-links">
       <button type="button" data-flow-route="market">Market &amp; symbol health</button>
