@@ -205,7 +205,9 @@ func TestPoolRunnerScaleReconnectReleaseAndSharedDelivery(t *testing.T) {
 	updates <- struct{}{}
 	secondary := poolReceive(t, opened)
 	poolAssertSubscription(t, secondary, b, ModeFull, MethodSubscribe)
-	poolWait(t, func() bool { return pool.Snapshot()["active_connections"] == 2 && pool.Snapshot()["subscriptions"] == 2 })
+	poolWait(t, func() bool {
+		return pool.Snapshot()["active_connections"] == 2 && pool.Snapshot()["subscriptions"] == 2
+	})
 	poolAssertOpen(t, primary)
 
 	// A stale cross-slot key must not be decoded twice or delivered twice.
