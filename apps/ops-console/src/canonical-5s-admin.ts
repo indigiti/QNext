@@ -1,4 +1,4 @@
-export {};
+import { readLiveFeed } from './live-feed-snapshot';
 
 type IntegrityState = 'GOOD' | 'CARRY_FORWARD' | 'RECOVERED' | 'MISSING' | 'DEGRADED';
 
@@ -45,10 +45,6 @@ type FeedStatus = {
     };
   };
 };
-
-function qnextRoot(): URL {
-  return new URL('../', window.location.href);
-}
 
 function ageMS(at?: number): number | null {
   if (!at || at <= 0) return null;
@@ -246,13 +242,7 @@ async function refresh(): Promise<void> {
   patchChartNote();
   patchMarketClockLabel();
   try {
-    const response = await fetch(new URL('api/v1/feed-status/', qnextRoot()), {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    render(await response.json() as FeedStatus);
+    render(await readLiveFeed<FeedStatus>());
   } catch (error) {
     const panel = ensurePanel();
     const health = document.querySelector<HTMLSpanElement>('#canonical-5s-health');
@@ -272,5 +262,5 @@ if (candleGrid) {
 }
 
 void refresh();
-window.setInterval(() => void refresh(), 5_000);
+window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void refresh(); }, 5_000);
 window.setInterval(patchMarketClockLabel, 1_000);
