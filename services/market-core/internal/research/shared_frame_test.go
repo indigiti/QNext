@@ -136,9 +136,12 @@ func TestSharedFrameKeepsResearchErrorSeparate(t *testing.T) {
 	decoder := &sharedTestDecoder{envelope: upstox.DecodedEnvelope{CurrentTS: "1790823600000"}}
 	research := &sharedFailingResearch{}
 	p := &SharedFrameProcessor{
-		Decoder: decoder, Normalizer: sharedTestNormalizer(t), NextSequence: func() uint64 { return 1 },
+		Decoder:       decoder,
+		Normalizer:    sharedTestNormalizer(t),
+		NextSequence:  func() uint64 { return 1 },
 		ProductionKey: func(string) bool { return true },
-		OnTick: func(domain.Tick) error { return nil }, Research: research,
+		OnTick:        func(domain.Tick) error { return nil },
+		Research:      research,
 	}
 	result, err := p.Process(nil, time.UnixMilli(1790823600001), upstox.ResearchPlan{})
 	if err != nil || result.ProductionError != nil || result.ResearchError == nil || research.calls != 1 {
