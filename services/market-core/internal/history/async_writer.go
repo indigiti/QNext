@@ -92,6 +92,22 @@ func (s *Store) FlushAsync(ctx context.Context) error {
 	return writer.Flush(ctx)
 }
 
+// CloseAsync drains and stops this store's existing async writer without
+// stopping unrelated stores. Call only after all producers have stopped.
+// Keeping the closed writer registered prevents accidental reopening.
+func (s *Store) CloseAsync(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	asyncRegistry.Lock()
+	writer := asyncRegistry.writers[s]
+	asyncRegistry.Unlock()
+	if writer == nil {
+		return nil
+	}
+	return writer.Close(ctx)
+}
+
 // PersistenceReadiness checks existing async writers without instantiating one.
 func (s *Store) PersistenceReadiness() (bool, []string) {
 	if s == nil || s.root == "" {
