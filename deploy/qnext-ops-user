@@ -335,9 +335,24 @@ start_service() {
   BINARY="$(resolve_binary || true)"
   load_runtime_environment
 
+  # Switching transport ownership must restart both processes before either
+  # new owner can write research history. Absent marker means legacy mode.
+  local shared_mode=0 previous_mode=0
+  [[ "${QNEXT_SHARED_UPSTOX:-0}" != "1" ]] || shared_mode=1
+  if [[ -s "$PRIVATE_ROOT/run/shared-upstox.mode" ]]; then
+    previous_mode="$(cat "$PRIVATE_ROOT/run/shared-upstox.mode")"
+  fi
+  if [[ "$shared_mode" != "$previous_mode" ]]; then
+    stop_collector >/dev/null || return 4
+    stop_market >/dev/null || return 4
+  fi
+
   if is_running; then
     if ! runtime_binary_current; then
       echo "QNext Market Core binary changed after deployment; restarting runtime" >>"$LOG_FILE"
+      if [[ "$shared_mode" == "1" ]]; then
+        stop_collector >/dev/null || return 4
+      fi
       stop_market >/dev/null || true
     elif market_healthy; then
       if ! start_collector; then
@@ -376,6 +391,7 @@ start_service() {
     return 4
   fi
 
+  printf '%s\n' "$shared_mode" > "$PRIVATE_ROOT/run/shared-upstox.mode"
   if ! start_collector; then
     echo "QNext Data Collector is unavailable; Market Core remains active" >>"$COLLECTOR_LOG_FILE"
   fi
