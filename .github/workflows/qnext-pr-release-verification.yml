@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "deploy/**"
+      - "apps/workspace/**"
+      - "services/market-core/**"
+      - "services/intelligence/**"
       - ".github/workflows/qnext-release.yml"
       - ".github/workflows/qnext-pr-release-verification.yml"
 

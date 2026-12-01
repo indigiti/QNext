@@ -1,6 +1,8 @@
 import { registerIcon, registerWidgetAction } from '@luxalgo/vela/plugin';
 import type { ChartCell, ChartState, VelaWorkspace, WorkspaceState } from '@luxalgo/vela/workspace';
 
+import { captureCaliStyle, sanitizeCaliStyle, caliStylePatch, applyCaliStyleToState, type CaliStylePreset } from './charts/calicells/style-presets';
+
 export const INDICATOR_TEMPLATES_STORAGE_KEY = 'qnext.indicator-templates.v1';
 const STORAGE_VERSION = 1;
 const MAX_TEMPLATES = 100;
@@ -15,6 +17,7 @@ export interface IndicatorTemplate {
   id: string;
   name: string;
   indicators: IndicatorSnapshot;
+  caliStyle?: CaliStylePreset;
   updatedAt: number;
   favorite: boolean;
   lastUsedAt?: number;
@@ -114,11 +117,13 @@ export function sanitizeIndicatorTemplates(value: unknown): IndicatorTemplate[] 
     const indicators = sanitizeIndicatorSnapshot(raw.indicators);
     if (!indicators) continue;
 
+    const caliStyle = sanitizeCaliStyle(raw.caliStyle);
     ids.add(raw.id);
     templates.push({
       id: raw.id,
       name: raw.name.trim(),
       indicators,
+      ...(caliStyle ? { caliStyle } : {}),
       updatedAt: raw.updatedAt,
       favorite: raw.favorite === true,
       ...(typeof raw.lastUsedAt === 'number' && Number.isFinite(raw.lastUsedAt) && raw.lastUsedAt > 0
@@ -167,7 +172,7 @@ export function activeChartIndicatorSnapshot(state: WorkspaceState): IndicatorSn
 
 export function applyIndicatorTemplateToState(
   state: WorkspaceState,
-  template: Pick<IndicatorTemplate, 'indicators'>,
+  template: Pick<IndicatorTemplate, 'indicators' | 'caliStyle'>,
   scope: IndicatorTemplateScope = 'active',
 ): WorkspaceState {
   const next = cloneJson(state);
@@ -177,7 +182,7 @@ export function applyIndicatorTemplateToState(
     : new Set(activeId ? [activeId] : []);
 
   next.charts = next.charts.map((chart) => targetIds.has(chart.id)
-    ? { ...chart, indicators: cloneJson(template.indicators) }
+    ? { ...(template.caliStyle ? applyCaliStyleToState(chart, template.caliStyle) : chart), indicators: cloneJson(template.indicators) }
     : chart);
   return next;
 }
@@ -283,7 +288,7 @@ function showIndicatorTemplates(ctx: Parameters<Parameters<typeof registerWidget
 
   const description = doc.createElement('p');
   description.className = 'qnext-indicator-template-description';
-  description.textContent = 'Save indicators with their custom inputs. Applying a template replaces indicators only; the symbol, timeframe and drawings stay unchanged.';
+  description.textContent = 'Save indicators with their custom inputs and, when active, a CaliFlow style and its settings. Symbol, timeframe and drawings stay unchanged.';
 
   const saveRow = doc.createElement('div');
   saveRow.className = 'qnext-indicator-template-save';
@@ -418,6 +423,7 @@ function showIndicatorTemplates(ctx: Parameters<Parameters<typeof registerWidget
         }
         const copy: IndicatorTemplate = {
           id: newTemplateId(doc), name, indicators: cloneJson(template.indicators),
+          ...(template.caliStyle ? { caliStyle: cloneJson(template.caliStyle) } : {}),
           updatedAt: Date.now(), favorite: false,
         };
         if (!persist([copy, ...current])) {
@@ -445,13 +451,14 @@ function showIndicatorTemplates(ctx: Parameters<Parameters<typeof registerWidget
       if (cell.instances.some(instance => instance.external)) throw new Error('Remove external studies before replacing indicators.');
       const missing = unavailableTemplateIndicators(template.indicators, cell.libraryRows());
       if (missing.length) throw new Error('Unavailable indicators: ' + missing.join(', '));
-      // Rehydrate ONLY the active cell, without reapplying renderer or drawing state.
+      // Rehydrate ONLY the active cell. A CaliFlow preset patches its own style settings, never drawings or unrelated renderer state.
       // Preserve the requested market/session and extension state; the Vela ledger
       // replaces manifest instances and converges native instances without a new chart.
       cell.rehydrate({
         symbol: state.symbol, provider: state.provider, timeframe: state.timeframe,
         session: state.session, bars: state.bars, ext: state.ext,
         indicators: cloneJson(template.indicators),
+        ...(template.caliStyle ? caliStylePatch(template.caliStyle) : {}),
       });
       ctx.stateChanged();
       const next = load().map((item) => item.id === template.id
@@ -485,8 +492,9 @@ function showIndicatorTemplates(ctx: Parameters<Parameters<typeof registerWidget
       report(error instanceof Error ? error.message : 'Could not capture indicator settings.', 'error');
       return;
     }
-    if (indicatorCount(indicators) === 0) {
-      report('Add at least one indicator before saving a template.', 'error');
+    const caliStyle = captureCaliStyle(activeChart(state));
+    if (indicatorCount(indicators) === 0 && !caliStyle) {
+      report('Add an indicator or choose a CaliFlow chart style before saving a template.', 'error');
       return;
     }
 
@@ -504,6 +512,7 @@ function showIndicatorTemplates(ctx: Parameters<Parameters<typeof registerWidget
       id: existing?.id ?? newTemplateId(doc),
       name,
       indicators,
+      ...(caliStyle ? { caliStyle } : {}),
       updatedAt: Date.now(),
       favorite: existing?.favorite ?? false,
       ...(existing?.lastUsedAt ? { lastUsedAt: existing.lastUsedAt } : {}),

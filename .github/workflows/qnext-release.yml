@@ -293,6 +293,7 @@ jobs:
           cp config/q3-resilience.example.json release/private/config/q3-resilience.example.json
           cp config/q3-intelligence.example.json release/private/config/q3-intelligence.example.json
           cp config/qnext-indicators.example.json release/private/config/qnext-indicators.example.json
+          cp config/qnext-calicells.example.json release/private/config/qnext-calicells.example.json
           cp config/intelligence-lab-ml.requirements.lock release/private/config/intelligence-lab-ml.requirements.lock
 
           install -m 0750 deploy/qnext-ops-helper release/private/deploy/qnext-ops-helper

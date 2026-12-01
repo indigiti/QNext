@@ -16,6 +16,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/autolegs"
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/capture"
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
 	"github.com/indigiti/QNext/services/market-core/internal/httpapi"
@@ -24,6 +25,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/observability"
+	"github.com/indigiti/QNext/services/market-core/internal/orderflow"
 	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/dhan"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/directfeed"
@@ -273,8 +275,11 @@ func main() {
 		}
 	}
 
+	var capturedFlow orderflow.Recent
+	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	handler := httpapi.New(store, httpapi.Options{
+		OrderFlow: &capturedFlow,
 		Version:   version,
 		Commit:    commit,
 		StartedAt: started,
@@ -359,6 +364,7 @@ func main() {
 				"resilience":              resilienceMetrics.Snapshot(),
 				"gap_recovery":            gapRecoveryTracker.Snapshot(),
 				"raw_retention":           rawRetention.Snapshot(),
+				"order_flow":              capturedFlow.Stats(),
 				"live_integrity":          integrityStatus,
 				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
 				"direct_feeds":            map[string]any{"feeds": directStates, "config_error": directConfigError},
@@ -382,7 +388,10 @@ func main() {
 		}
 	}()
 
-	if err := runDirectFeeds(ctx, directStates, store, broker, feedTracker.Observe); err != nil {
+	if err := runDirectFeeds(ctx, directStates, store, broker, func(tick domain.Tick) {
+		feedTracker.Observe(tick)
+		capturedFlow.Observe(tick)
+	}); err != nil {
 		log.Printf("direct feed pipeline unavailable: %v", err)
 	}
 	if nseMinuteSync != nil {

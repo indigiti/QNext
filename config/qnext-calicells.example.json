@@ -1,0 +1,7 @@
+{
+  "schema": "QNEXT.CALICELLS.RESEARCH/1",
+  "publish_research": false,
+  "targets": [
+    {"instrument_id": "QNEXT:NIFTY-SYN+", "timeframe": "1m", "horizon_bars": 5}
+  ]
+}

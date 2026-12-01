@@ -41,7 +41,7 @@ func TestOKXTradeSocketSendsPingAndProcessesPongAndTrades(t *testing.T) {
 				sentPing.Store(true)
 				_ = conn.WriteMessage(websocket.TextMessage, []byte("pong"))
 				trade := map[string]any{"arg": map[string]string{"channel": "trades-all", "instId": "XAU-USD_UM_XPERP"},
-					"data": []map[string]string{{"tradeId": "1", "px": "4000.2", "sz": "7", "ts": "1795435200000"}}}
+					"data": []map[string]string{{"tradeId": "1", "px": "4000.2", "sz": "7", "ts": "1795435200000", "side": "buy"}}}
 				raw, _ := json.Marshal(trade)
 				_ = conn.WriteMessage(websocket.TextMessage, raw)
 			}
@@ -74,6 +74,9 @@ func TestOKXTradeSocketSendsPingAndProcessesPongAndTrades(t *testing.T) {
 	case tick := <-gotTick:
 		if tick.InstrumentID != InstrumentID || tick.Price != 4000.2 || tick.Quantity != 0.007 {
 			t.Fatalf("incorrect tick %+v", tick)
+		}
+		if tick.TradeID != "1" || tick.AggressorSide != "BUY" {
+			t.Fatalf("missing executed-trade provenance %+v", tick)
 		}
 		if !sentPing.Load() {
 			t.Fatal("no idle heartbeat sent")

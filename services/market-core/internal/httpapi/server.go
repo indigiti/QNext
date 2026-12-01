@@ -10,6 +10,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
+	"github.com/indigiti/QNext/services/market-core/internal/orderflow"
 	"github.com/indigiti/QNext/services/market-core/internal/symbol"
 )
 
@@ -22,6 +23,7 @@ type LiveBarReader interface {
 }
 
 type Options struct {
+	OrderFlow              *orderflow.Recent
 	Version                string
 	Commit                 string
 	StartedAt              time.Time
@@ -113,6 +115,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/ready", s.ready)
 	s.mux.HandleFunc("/version", s.version)
 	s.mux.HandleFunc("/api/v1/bars", s.bars)
+	s.mux.HandleFunc("/api/v1/orderflow", s.orderFlow)
 	s.mux.HandleFunc("/api/v1/symbols", s.symbols)
 	s.mux.HandleFunc("/api/v1/calendar", s.calendar)
 	s.mux.HandleFunc("/api/v1/timeframes", s.timeframes)
