@@ -156,6 +156,14 @@ export class QNextProvider {
     return (await this.resolveInstrument(ticker)).instrument_id;
   }
 
+  async getCapturedOrderFlow(ticker: string, from: number, to: number, step: number, signal: AbortSignal): Promise<unknown> {
+    const instrument = await this.resolveInstrument(ticker);
+    const query = new URLSearchParams({ instrument_id: instrument.instrument_id, from_ms: String(from), to_ms: String(to), step_ms: String(step) });
+    const response = await this.fetchImpl(this.endpoint(`/api/v1/orderflow/?${query}`), { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('Captured order flow unavailable');
+    return response.json();
+  }
+
   async listCatalog() {
     if (!this.catalogPromise) {
       this.catalogPromise = this.loadSymbols().then(normalizeCatalog).catch(error => {

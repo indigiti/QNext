@@ -24,6 +24,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/observability"
+	"github.com/indigiti/QNext/services/market-core/internal/orderflow"
 	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/dhan"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/directfeed"
@@ -273,8 +274,10 @@ func main() {
 		}
 	}
 
+	var capturedFlow orderflow.Recent
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	handler := httpapi.New(store, httpapi.Options{
+		OrderFlow: &capturedFlow,
 		Version:   version,
 		Commit:    commit,
 		StartedAt: started,
@@ -382,7 +385,10 @@ func main() {
 		}
 	}()
 
-	if err := runDirectFeeds(ctx, directStates, store, broker, feedTracker.Observe); err != nil {
+	if err := runDirectFeeds(ctx, directStates, store, broker, func(tick domain.Tick) {
+		feedTracker.Observe(tick)
+		capturedFlow.Observe(tick)
+	}); err != nil {
 		log.Printf("direct feed pipeline unavailable: %v", err)
 	}
 	if nseMinuteSync != nil {

@@ -18,3 +18,5 @@ export {
 } from './vela-alert-toggle';
 
 export { registerCaliCells } from './charts/calicells/vela-calicells';
+
+export { registerCapturedFootprint } from './charts/calicells/vela-footprint';

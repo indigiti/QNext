@@ -166,7 +166,7 @@ async function bootstrapVela(timeframes: string[]) {
     QNextIndicatorEngine, mountIntelligenceLabShadowBridge, registerVelaAppearanceAction,
     registerVelaScreenAwakeAction, installVelaWheelZoomControl, registerVelaZoomSettings,
     registerIndicatorTemplates, registerVelaChartAlertAction, syncVelaChartAlertAction,
-    registerCaliCells,
+    registerCaliCells, registerCapturedFootprint,
     velaChartAlerts, withChartAlertSwitch,
   } = await import('./vela-runtime');
   const pineTrace = runtime.pineTrace === true || new URLSearchParams(window.location.search).get('pine_trace') === '1'
@@ -174,6 +174,7 @@ async function bootstrapVela(timeframes: string[]) {
     : undefined;
   if (pineTrace) window.__QNEXT_PINE_TRACE__ = pineTrace;
   registerCaliCells();
+  registerCapturedFootprint();
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
   registerVelaScreenAwakeAction(screenAwake);
