@@ -44,6 +44,16 @@ describe('live system flow evidence', () => {
     expect(state('storage', feed, { ...healthy, present: 4, missing: 1 })).toBe('degraded');
   });
 
+  it('distinguishes account throttling from healthy spot ingestion', () => {
+    const blocked: FlowFeed = { telemetry: { ...feed.telemetry, system_flow: {
+      upstox: feed.telemetry?.system_flow?.upstox,
+      shared_research: { stage: 'CONTRACT_RATE_LIMITED', contract_http_status: 429, retry_at_ms: now + 60_000 },
+    } } };
+    expect(state('wire', blocked)).toBe('live');
+    expect(state('subscriptions', blocked)).toBe('fault');
+    expect(buildFlow(blocked, healthy, symbol, now).find(n => n.id === 'subscriptions')?.detail).toContain('HTTP 429');
+  });
+
   it('does not mark a closed market stale for quiet prices', () => {
     expect(state('price', feed, { ...healthy, status: 'CLOSED' })).toBe('closed');
   });

@@ -27,6 +27,7 @@ type SharedLiveResearch struct {
 	ValidateDemand func(map[string]upstox.SubscriptionMode) error
 	WatchdogActive func(time.Time) bool
 	OptionTimeout  time.Duration
+	UnderlyingKey  string
 
 	lastFull   atomic.Int64
 	restStatus atomic.Int64
@@ -77,6 +78,15 @@ func (r *SharedLiveResearch) Status() map[string]any {
 func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 	if r.failed.Load() {
 		return
+	}
+	// Contract lookup is synchronous in the worker. Before subscription,
+	// unrelated production traffic cannot help discovery and must not fill
+	// the mailbox. Preserve the full normal stream once demand is active.
+	if r.UnderlyingKey != "" && len(r.Demand()) == 0 {
+		feed, ok := frame.Feeds[r.UnderlyingKey]
+		if !ok || feed.LTPC == nil || feed.LTPC.LTP <= 0 {
+			return
+		}
 	}
 	select {
 	case r.frames <- frame:

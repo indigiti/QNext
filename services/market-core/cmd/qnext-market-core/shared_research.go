@@ -90,6 +90,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		}
 		worker.WatchdogActive = regularMarketSessionActive
 		worker.OptionTimeout = 30 * time.Second
+		worker.UnderlyingKey = market.Underlying.ProviderKey
 	})
 	tracker.SetFlowSource("shared_research", func() any { return worker.Status() })
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
