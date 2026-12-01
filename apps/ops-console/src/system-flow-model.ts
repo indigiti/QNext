@@ -1,7 +1,8 @@
 export type FlowState = 'live' | 'fault' | 'waiting' | 'unknown' | 'closed' | 'degraded';
 export type FlowNode = { id: string; title: string; state: FlowState; detail: string; route: string };
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
-type Wire = { stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
+type WireSlot = { slot?: number; active?: boolean; stage?: string; desired_keys?: number; subscriptions?: number; last_frame_ms?: number };
+type Wire = { pool?: boolean; active?: boolean; active_connections?: number; desired_connections?: number; max_connections?: number; desired_keys?: number; plan_error?: string; repair_drops?: number; slots?: WireSlot[]; stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
 type Research = { stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
 type Synthetic = { snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
 type Integrity = { state?: string; close_time_ms?: number; reason?: string };
@@ -51,7 +52,12 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const captureFault = w?.stage === 'CAPTURE_FAILED';
   const deliveryFault = w?.stage === 'DELIVERY_FAILED';
   const wireFault = ['AUTHORIZATION_FAILED','CONNECTION_FAILED','SUBSCRIPTION_FAILED','READ_FAILED','DISCONNECTED','STOPPED'].includes(w?.stage ?? '');
-  const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
+  const poolDegraded = Boolean(w?.pool && (w.stage === 'DEGRADED' || w.plan_error ||
+    (!inactive && w.slots?.some(slot => !slot.active || freshness(slot.last_frame_ms, now, false) !== 'live'))));
+  const poolDetail = w?.pool ? ' · ' + (w.active_connections ?? '—') + '/' + (w.desired_connections ?? '—') + ' active' +
+    ' · max ' + (w.max_connections ?? '—') + (w.plan_error ? ' · ' + w.plan_error : '') +
+    (w.slots?.length ? ' · ' + w.slots.map(slot => '#' + slot.slot + ' ' + (slot.stage ?? 'unknown') + ' ' + (slot.subscriptions ?? 0) + '/' + (slot.desired_keys ?? 0)).join(' | ') : '') : '';
+  const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : poolDegraded || decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
   const directWire = !isOtherProvider && (!isPlus || Boolean(r));
   const sourceState = directWire ? wireState : 'unknown';
   const researchState: FlowState = !r ? 'unknown' : r.failed || r.stage?.endsWith('_FAILED') ? 'fault' :
@@ -70,12 +76,12 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
   const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
   return [
-    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox', 'market'),
-    n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
-    n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
+    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + poolDetail, 'market'),
+    n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
+    n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
     n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
       isPlus ? (r?.stage ?? 'Shared worker not observed') + ' · ' + (r?.desired_keys ?? '—') + ' desired' :
-      (w?.subscriptions ?? '—') + ' initial / reconciled keys' + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
+      (w?.subscriptions ?? '—') + (w?.pool ? '/' + (w.desired_keys ?? '—') + ' applied / desired keys' : ' initial / reconciled keys') + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
     n('storage', 'Canonical persistence', persistState, health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample', 'market'),

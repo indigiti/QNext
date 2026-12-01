@@ -31,15 +31,16 @@ type GapRecovery interface {
 }
 
 type Supervisor struct {
-	Runner          StreamRunner
-	Recovery        GapRecovery
-	RequestSnapshot func() SubscriptionRequest
-	MinBackoff      time.Duration
-	MaxBackoff      time.Duration
-	ResetAfter      time.Duration
-	Now             func() time.Time
-	Sleep           func(context.Context, time.Duration) error
-	OnRecoveryError func(error)
+	Runner           StreamRunner
+	Recovery         GapRecovery
+	RequestSnapshot  func() SubscriptionRequest
+	RecoverySnapshot func() SubscriptionRequest
+	MinBackoff       time.Duration
+	MaxBackoff       time.Duration
+	ResetAfter       time.Duration
+	Now              func() time.Time
+	Sleep            func(context.Context, time.Duration) error
+	OnRecoveryError  func(error)
 }
 
 func (s *Supervisor) Run(
@@ -123,9 +124,13 @@ func (s *Supervisor) Run(
 			for instrumentID, at := range lastEventByInstrument {
 				cursors[instrumentID] = at
 			}
+			recoveryRequest := runRequest
+			if s.RecoverySnapshot != nil {
+				recoveryRequest = s.RecoverySnapshot()
+			}
 			recovery := RecoveryRequest{
 				Provider:           ProviderName,
-				InstrumentKeys:     append([]string(nil), runRequest.Data.InstrumentKeys...),
+				InstrumentKeys:     append([]string(nil), recoveryRequest.Data.InstrumentKeys...),
 				From:               earliestRecoveryCursor(lastEventTime, cursors),
 				FromByInstrumentID: cursors,
 				To:                 recoveryTo,

@@ -373,15 +373,17 @@ func (c *WireClient) deliverFrame(payload []byte, onTick func(domain.Tick) error
 	if c.frameMu != nil {
 		// Ignore in-flight frames for keys no longer assigned to this slot.
 		// Copy only when filtering is necessary; never mutate decoder maps.
-		desired, err := c.SharedDemand().Effective()
-		if err != nil {
-			return err
+		demand := c.SharedDemand()
+		selected := func(key string) bool {
+			_, production := demand.Production[key]
+			_, research := demand.Research[key]
+			return production || research
 		}
 		for key := range envelope.Feeds {
-			if _, ok := desired[key]; !ok {
+			if !selected(key) {
 				filtered := make(map[string]Feed, len(envelope.Feeds))
 				for candidate, feed := range envelope.Feeds {
-					if _, keep := desired[candidate]; keep {
+					if selected(candidate) {
 						filtered[candidate] = feed
 					}
 				}

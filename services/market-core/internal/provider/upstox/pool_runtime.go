@@ -106,7 +106,7 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 
 	var recovery GapRecovery
 	if p.Recovery != nil {
-		recovery = &serializedPoolRecovery{inner: p.Recovery}
+		recovery = &serializedPoolRecovery{inner: p.Recovery, gate: make(chan struct{}, 1)}
 	}
 	refresh := func() {
 		demand := p.Wire.SharedDemand()
@@ -134,6 +134,10 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 			return
 		}
 		for key, i := range plan {
+			if len(s.slots[i].reserved) >= 2*p.Policy.KeysPerConnection && !s.slots[i].reserved[key] {
+				s.rejected = "waiting for bounded pending subscriptions to reconcile"
+				return
+			}
 			// Never move a key until its previous writer has completed an
 			// unsubscribe or closed its socket. Pending writes also reserve it.
 			if old, exists := previous[key]; exists && old != i {
@@ -158,6 +162,19 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 			}
 			if mode, ok := demand.Research[key]; ok {
 				targets[i].Research[key] = mode
+			}
+		}
+		for i, slot := range s.slots {
+			pending := len(slot.reserved)
+			target, _ := targets[i].Effective()
+			for key := range target {
+				if !slot.reserved[key] {
+					pending++
+				}
+			}
+			if pending > 2*p.Policy.KeysPerConnection {
+				s.rejected = "waiting for bounded pending subscriptions to reconcile"
+				return
 			}
 		}
 		s.rejected = ""
@@ -305,21 +322,23 @@ func (p *PoolRunner) startSlot(ctx context.Context, s *poolState, slot *poolSlot
 		s.signal()
 	}
 	request.GUID = fmt.Sprintf("%s-pool-%d", request.GUID, index)
+	snapshotRequest := func() SubscriptionRequest {
+		demand := wire.SharedDemand()
+		keys := make([]string, 0, len(demand.Production))
+		for key := range demand.Production {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		snapshot := request
+		snapshot.Data.InstrumentKeys = keys
+		return snapshot
+	}
 	supervisor := &Supervisor{
 		Runner: &wire, Recovery: recovery,
 		MinBackoff: p.MinBackoff, MaxBackoff: p.MaxBackoff,
-		OnRecoveryError: p.OnRecoveryError,
-		RequestSnapshot: func() SubscriptionRequest {
-			demand := wire.SharedDemand()
-			keys := make([]string, 0, len(demand.Production))
-			for key := range demand.Production {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			snapshot := request
-			snapshot.Data.InstrumentKeys = keys
-			return snapshot
-		},
+		OnRecoveryError:  p.OnRecoveryError,
+		RequestSnapshot:  snapshotRequest,
+		RecoverySnapshot: snapshotRequest,
 	}
 	go func() {
 		defer func() {
@@ -331,13 +350,17 @@ func (p *PoolRunner) startSlot(ctx context.Context, s *poolState, slot *poolSlot
 }
 
 type serializedPoolRecovery struct {
-	mu    sync.Mutex
+	gate  chan struct{}
 	inner GapRecovery
 }
 
 func (r *serializedPoolRecovery) Recover(ctx context.Context, request RecoveryRequest) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	select {
+	case r.gate <- struct{}{}:
+		defer func() { <-r.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
