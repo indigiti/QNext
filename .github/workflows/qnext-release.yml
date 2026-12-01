@@ -184,6 +184,9 @@ jobs:
           mkdir -p "$runtime_root/deploy" "$runtime_root/bin"
           install -m 0750 deploy/qnext-ops-user "$runtime_root/deploy/qnext-ops-user"
 
+          # This section certifies the independent legacy collector contract.
+          # Shared ownership is tested separately below.
+          export QNEXT_SHARED_UPSTOX=0
           # Simulate the currently deployed legacy fixed-name binary.
           install -m 0750 build/qnext-market-core "$runtime_root/bin/qnext-market-core"
           /bin/bash "$runtime_root/deploy/qnext-ops-user" start | grep -qx active
@@ -232,6 +235,28 @@ jobs:
           test "$(cat "$runtime_root/run/market-core.pid")" != "$same_pid"
           test "$(cat "$runtime_root/run/data-collector.pid")" = "$collector_pid"
           kill -0 "$collector_pid"
+
+          # Default ownership must restart the old collector and Market Core.
+          unset QNEXT_SHARED_UPSTOX
+          legacy_pid="$(cat "$runtime_root/run/market-core.pid")"
+          UPSTOX_ACCESS_TOKEN=fixture /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile | grep -qx active
+          test "$(cat "$runtime_root/run/shared-upstox.mode")" = 1
+          test "$(cat "$runtime_root/run/market-core.pid")" != "$legacy_pid"
+          test "$(cat "$runtime_root/run/data-collector.pid")" != "$collector_pid"
+          shared_pid="$(cat "$runtime_root/run/market-core.pid")"
+          paper_pid="$(cat "$runtime_root/run/data-collector.pid")"
+          # A policy-only change restarts Core, preserves paper and writes the marker.
+          export QNEXT_UPSTOX_POOL_MAX_CONNECTIONS=2
+          UPSTOX_ACCESS_TOKEN=fixture /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile | grep -qx active
+          test "$(cat "$runtime_root/run/upstox-pool.policy")" = 2:1000:0
+          test "$(cat "$runtime_root/run/market-core.pid")" != "$shared_pid"
+          test "$(cat "$runtime_root/run/data-collector.pid")" = "$paper_pid"
+          pool_pid="$(cat "$runtime_root/run/market-core.pid")"
+          unset QNEXT_UPSTOX_POOL_MAX_CONNECTIONS
+          UPSTOX_ACCESS_TOKEN=fixture /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile | grep -qx active
+          test "$(cat "$runtime_root/run/upstox-pool.policy")" = 1:1000:0
+          test "$(cat "$runtime_root/run/market-core.pid")" != "$pool_pid"
+          test "$(cat "$runtime_root/run/data-collector.pid")" = "$paper_pid"
 
           /bin/bash "$runtime_root/deploy/qnext-ops-user" stop | grep -qx stopped
           rm -rf "$runtime_root"

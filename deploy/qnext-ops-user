@@ -282,6 +282,28 @@ load_runtime_environment() {
     *) echo "QNEXT_SHARED_UPSTOX must be 0 or 1" >&2; return 2 ;;
   esac
 
+  export QNEXT_UPSTOX_POOL_MAX_CONNECTIONS="${QNEXT_UPSTOX_POOL_MAX_CONNECTIONS:-1}"
+  export QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION="${QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION:-1000}"
+  export QNEXT_UPSTOX_POOL_PLUS="${QNEXT_UPSTOX_POOL_PLUS:-0}"
+  case "$QNEXT_UPSTOX_POOL_PLUS" in
+    0|1) ;;
+    *) echo "QNEXT_UPSTOX_POOL_PLUS must be 0 or 1" >&2; return 2 ;;
+  esac
+  case "$QNEXT_UPSTOX_POOL_MAX_CONNECTIONS" in
+    1|2) ;;
+    3|4|5) [[ "$QNEXT_UPSTOX_POOL_PLUS" == "1" ]] || return 2 ;;
+    *) echo "invalid Upstox pool connection budget" >&2; return 2 ;;
+  esac
+  if [[ ! "$QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION" =~ ^[1-9][0-9]{0,3}$ ]] ||
+     (( QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION > 5000 )); then
+    echo "invalid Upstox local socket capacity" >&2
+    return 2
+  fi
+  if [[ "$QNEXT_UPSTOX_POOL_MAX_CONNECTIONS" != "1" && "$QNEXT_SHARED_UPSTOX" != "1" ]]; then
+    echo "Upstox pooling requires shared ownership" >&2
+    return 2
+  fi
+
   export QNEXT_DATA_COLLECTOR_MARKET="${QNEXT_DATA_COLLECTOR_MARKET:-NIFTY}"
   export QNEXT_DATA_COLLECTOR_WING_STRIKES="${QNEXT_DATA_COLLECTOR_WING_STRIKES:-20}"
   export QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES="${QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES:-5}"
@@ -355,6 +377,16 @@ start_service() {
     stop_market >/dev/null || return 4
   fi
 
+  # Pool-only configuration changes restart Market Core, not the paper worker.
+  local pool_policy="$QNEXT_UPSTOX_POOL_MAX_CONNECTIONS:$QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION:$QNEXT_UPSTOX_POOL_PLUS"
+  local previous_pool="1:1000:0"
+  if [[ -s "$PRIVATE_ROOT/run/upstox-pool.policy" ]]; then
+    previous_pool="$(cat "$PRIVATE_ROOT/run/upstox-pool.policy")"
+  fi
+  if [[ "$pool_policy" != "$previous_pool" ]]; then
+    stop_market >/dev/null || return 4
+  fi
+
   if is_running; then
     if ! runtime_binary_current; then
       echo "QNext Market Core binary changed after deployment; restarting runtime" >>"$LOG_FILE"
@@ -400,6 +432,7 @@ start_service() {
   fi
 
   printf '%s\n' "$shared_mode" > "$PRIVATE_ROOT/run/shared-upstox.mode"
+  printf '%s\n' "$pool_policy" > "$PRIVATE_ROOT/run/upstox-pool.policy"
   printf '%s Upstox transport mode=%s\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" "$shared_mode" >>"$LOG_FILE"
   if ! start_collector; then
     echo "QNext Data Collector is unavailable; Market Core remains active" >>"$COLLECTOR_LOG_FILE"
