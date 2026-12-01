@@ -43,22 +43,8 @@ func PlanSharedPool(policy PoolPolicy, demand SharedSubscriptionDemand, previous
 		counts[mode]++
 		keys = append(keys, key)
 	}
-	limits := map[SubscriptionMode]int{
-		ModeLTPC: 5000, ModeOptionGreeks: 3000, ModeFull: 2000, ModeFullD30: 0,
-	}
-	if policy.Plus {
-		// Retain the conservative D30 ceiling even in mixed mode.
-		limits[ModeFullD30] = 50
-	}
-	if len(counts) > 1 {
-		limits[ModeLTPC] = 2000
-		limits[ModeOptionGreeks] = 2000
-		limits[ModeFull] = 1500
-	}
-	for _, mode := range []SubscriptionMode{ModeLTPC, ModeOptionGreeks, ModeFull, ModeFullD30} {
-		if counts[mode] > limits[mode] {
-			return nil, fmt.Errorf("Upstox user demand for %s exceeds capacity (%d > %d)", mode, counts[mode], limits[mode])
-		}
+	if err := validatePoolCounts(policy, counts); err != nil {
+		return nil, err
 	}
 	if len(effective) > policy.MaxConnections*policy.KeysPerConnection {
 		return nil, fmt.Errorf("Upstox local pool capacity exceeded")
@@ -86,4 +72,26 @@ func PlanSharedPool(policy PoolPolicy, demand SharedSubscriptionDemand, previous
 		}
 	}
 	return plan, nil
+}
+
+// Validate both the accepted plan and the conservative in-flight mode union.
+func validatePoolCounts(policy PoolPolicy, counts map[SubscriptionMode]int) error {
+	limits := map[SubscriptionMode]int{
+		ModeLTPC: 5000, ModeOptionGreeks: 3000, ModeFull: 2000, ModeFullD30: 0,
+	}
+	if policy.Plus {
+		// Retain the conservative D30 ceiling even in mixed mode.
+		limits[ModeFullD30] = 50
+	}
+	if len(counts) > 1 {
+		limits[ModeLTPC] = 2000
+		limits[ModeOptionGreeks] = 2000
+		limits[ModeFull] = 1500
+	}
+	for _, mode := range []SubscriptionMode{ModeLTPC, ModeOptionGreeks, ModeFull, ModeFullD30} {
+		if counts[mode] > limits[mode] {
+			return fmt.Errorf("Upstox user demand for %s exceeds capacity (%d > %d)", mode, counts[mode], limits[mode])
+		}
+	}
+	return nil
 }

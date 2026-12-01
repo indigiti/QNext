@@ -294,3 +294,38 @@ func BenchmarkPlanSharedPoolRotation(b *testing.B) {
 		}
 	}
 }
+
+func TestPoolTransitionReservesOldModesUntilRelease(t *testing.T) {
+	policy := PoolPolicy{MaxConnections: 2, KeysPerConnection: 3000}
+	old := make(map[string]SubscriptionMode)
+	reserved := make(map[string]uint8)
+	for i := 0; i < 2100; i++ {
+		key := fmt.Sprintf("key-%d", i)
+		old[key] = ModeLTPC
+		reserved[key] = poolModeBit(ModeLTPC)
+	}
+	slots := []*poolSlot{{target: SharedSubscriptionDemand{Production: old}, reserved: reserved}, {}}
+	demand := SharedSubscriptionDemand{
+		Production: map[string]SubscriptionMode{"key-0": ModeLTPC},
+		Research:   map[string]SubscriptionMode{"new": ModeFull},
+	}
+	desired, err := demand.Effective()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanSharedPool(policy, demand, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePoolCounts(policy, pendingPoolCounts(slots, desired)); err == nil {
+		t.Fatal("transient mixed-mode oversubscription was not detected")
+	}
+	release := releasePoolTargets(slots, demand, desired)
+	effective, err := release[0].Effective()
+	if err != nil || len(effective) != 1 || effective["key-0"] != ModeLTPC {
+		t.Fatalf("release phase modified a retained key: %v %v", effective, err)
+	}
+	slots[0].reserved = map[string]uint8{"key-0": poolModeBit(ModeLTPC)}
+	if err := validatePoolCounts(policy, pendingPoolCounts(slots, desired)); err != nil {
+		t.Fatalf("valid expansion remained blocked after release: %v", err)
+	}
+}

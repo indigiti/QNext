@@ -30,7 +30,7 @@ type PoolRunner struct {
 type poolSlot struct {
 	health   *WireHealth
 	target   SharedSubscriptionDemand
-	reserved map[string]bool
+	reserved map[string]uint8
 	applied  map[string]SubscriptionMode
 	updates  chan struct{}
 	repairs  chan SubscriptionRequest
@@ -134,7 +134,7 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 			return
 		}
 		for key, i := range plan {
-			if len(s.slots[i].reserved) >= 2*p.Policy.KeysPerConnection && !s.slots[i].reserved[key] {
+			if len(s.slots[i].reserved) >= 2*p.Policy.KeysPerConnection && s.slots[i].reserved[key] == 0 {
 				s.rejected = "waiting for bounded pending subscriptions to reconcile"
 				return
 			}
@@ -168,7 +168,7 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 			pending := len(slot.reserved)
 			target, _ := targets[i].Effective()
 			for key := range target {
-				if !slot.reserved[key] {
+				if slot.reserved[key] == 0 {
 					pending++
 				}
 			}
@@ -177,36 +177,16 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 				return
 			}
 		}
-		s.rejected = ""
-		for i, slot := range s.slots {
-			target := targets[i]
-			if maps.Equal(slot.target.Production, target.Production) && maps.Equal(slot.target.Research, target.Research) {
-				continue
-			}
-			slot.target = target
-			desired, _ := target.Effective()
-			if len(desired) == 0 {
-				if slot.cancel != nil {
-					slot.retiring = true
-					slot.cancel()
-				}
-				continue
-			}
-			if slot.reserved == nil {
-				slot.reserved = make(map[string]bool)
-			}
-			for key := range desired {
-				slot.reserved[key] = true
-			}
-			if slot.done == nil {
-				p.startSlot(ctx, s, slot, i, token, request, recovery, onTick)
-			} else {
-				select {
-				case slot.updates <- struct{}{}:
-				default:
-				}
-			}
+		// The provider quota is account-wide. During cross-socket rotation
+		// old and new requests can overlap; remove obsolete keys first if
+		// the worst-case in-flight modes would exceed the allowed budget.
+		if err := validatePoolCounts(p.Policy, pendingPoolCounts(s.slots, effective)); err != nil {
+			s.rejected = "waiting for account-level subscription release"
+			p.applyTargets(ctx, s, releasePoolTargets(s.slots, demand, effective), token, request, recovery, onTick)
+			return
 		}
+		s.rejected = ""
+		p.applyTargets(ctx, s, targets, token, request, recovery, onTick)
 	}
 
 	refresh()
@@ -243,6 +223,92 @@ func (p *PoolRunner) Run(ctx context.Context, token string, request Subscription
 			refresh()
 			if update.Method == MethodChangeMode {
 				s.routeRepair(update)
+			}
+		}
+	}
+}
+
+func poolModeBit(mode SubscriptionMode) uint8 {
+	return uint8(1) << subscriptionModeRank(mode)
+}
+
+// Account conservatively for all modes that a writer may have applied or
+// may be applying, including a mode change that is not yet locally complete.
+func pendingPoolCounts(slots []*poolSlot, desired map[string]SubscriptionMode) map[SubscriptionMode]int {
+	pending := make(map[string]uint8, len(desired))
+	for _, slot := range slots {
+		for key, modes := range slot.reserved {
+			pending[key] |= modes
+		}
+	}
+	for key, mode := range desired {
+		pending[key] |= poolModeBit(mode)
+	}
+	counts := make(map[SubscriptionMode]int)
+	for _, modes := range pending {
+		for _, mode := range []SubscriptionMode{ModeLTPC, ModeOptionGreeks, ModeFull, ModeFullD30} {
+			if modes&poolModeBit(mode) != 0 {
+				counts[mode]++
+			}
+		}
+	}
+	return counts
+}
+
+// A release-only transition never opens a socket or changes a mode. Keys
+// whose mode must change are released only when required by the quota gate.
+func releasePoolTargets(slots []*poolSlot, demand SharedSubscriptionDemand, desired map[string]SubscriptionMode) []SharedSubscriptionDemand {
+	targets := make([]SharedSubscriptionDemand, len(slots))
+	for i, slot := range slots {
+		current, _ := slot.target.Effective()
+		target := SharedSubscriptionDemand{
+			Production: make(map[string]SubscriptionMode),
+			Research:   make(map[string]SubscriptionMode),
+		}
+		for key, mode := range current {
+			if desired[key] != mode {
+				continue
+			}
+			if value, ok := demand.Production[key]; ok {
+				target.Production[key] = value
+			}
+			if value, ok := demand.Research[key]; ok {
+				target.Research[key] = value
+			}
+		}
+		targets[i] = target
+	}
+	return targets
+}
+
+// applyTargets is called only by the coordinator with s.mu held.
+func (p *PoolRunner) applyTargets(ctx context.Context, s *poolState, targets []SharedSubscriptionDemand, token string, request SubscriptionRequest, recovery GapRecovery, onTick func(domain.Tick) error) {
+	for i, slot := range s.slots {
+		target := targets[i]
+		if maps.Equal(slot.target.Production, target.Production) && maps.Equal(slot.target.Research, target.Research) {
+			continue
+		}
+		slot.target = target
+		desired, _ := target.Effective()
+		if len(desired) == 0 {
+			if slot.cancel != nil {
+				slot.retiring = true
+				slot.cancel()
+			}
+			continue
+		}
+		if slot.reserved == nil {
+			slot.reserved = make(map[string]uint8)
+		}
+		for key, mode := range desired {
+			slot.reserved[key] |= poolModeBit(mode)
+		}
+		if slot.done == nil {
+			p.startSlot(ctx, s, slot, i, token, request, recovery, onTick)
+		} else {
+			select {
+			case slot.updates <- struct{}{}:
+			default:
 			}
 		}
 	}
@@ -302,9 +368,9 @@ func (p *PoolRunner) startSlot(ctx context.Context, s *poolState, slot *poolSlot
 		if maps.Equal(applied, desired) {
 			// No newer target is pending. All superseded keys are safe to
 			// release after the serialized writer completed its requests.
-			slot.reserved = make(map[string]bool, len(desired))
-			for key := range desired {
-				slot.reserved[key] = true
+			slot.reserved = make(map[string]uint8, len(desired))
+			for key, mode := range desired {
+				slot.reserved[key] |= poolModeBit(mode)
 			}
 		}
 		s.mu.Unlock()
@@ -314,9 +380,9 @@ func (p *PoolRunner) startSlot(ctx context.Context, s *poolState, slot *poolSlot
 		s.mu.Lock()
 		slot.applied = nil
 		desired, _ := slot.target.Effective()
-		slot.reserved = make(map[string]bool, len(desired))
-		for key := range desired {
-			slot.reserved[key] = true
+		slot.reserved = make(map[string]uint8, len(desired))
+		for key, mode := range desired {
+			slot.reserved[key] = poolModeBit(mode)
 		}
 		s.mu.Unlock()
 		s.signal()

@@ -1,0 +1,15 @@
+name: QNext PR Release Verification
+
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".github/workflows/qnext-release.yml"
+      - ".github/workflows/qnext-pr-release-verification.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/qnext-release.yml

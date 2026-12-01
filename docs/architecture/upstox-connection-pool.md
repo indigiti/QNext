@@ -41,9 +41,11 @@ failover continues to own recovery in resilience mode.
 
 A pool plan that exceeds the configured budget is refused rather than
 silently truncating the desired key set. The previous accepted plan stays
-active and the rejection is visible in telemetry. A transient provider quota
-rejection during simultaneous mode changes or basket rotations can require
-reconnect; live boundary behavior must be certified before enabling pooling.
+active and the rejection is visible in telemetry. The in-flight mode union is checked against the same account-wide quota;
+if a rotation would temporarily exceed it, a release-only pass precedes
+expansion. This is conservative and can briefly interrupt mode-changing keys
+at capacity. Provider acknowledgment and live boundary behavior still
+require certification before enabling pooling.
 
 The admin dashboard reports observed active/desired sockets, per-slot
 subscription counts and failure stages. A partial failure cannot be hidden

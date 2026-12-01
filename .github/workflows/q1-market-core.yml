@@ -48,6 +48,37 @@ jobs:
       - name: Race + certification tests
         run: go test -race ./...
 
+      - name: Pool lifecycle repeat and planner benchmark
+        run: |
+          go test ./internal/provider/upstox -run '^TestPool' -count=20
+          go test ./internal/provider/upstox -run '^
+        run: go build ./cmd/qnext-market-core
+
+      - name: Build data collector
+        run: go build ./cmd/qnext-data-collector
+
+      - name: Capture module lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q1-market-core-go-sum
+          path: services/market-core/go.sum
+          if-no-files-found: ignore
+ -bench '^BenchmarkPlanSharedPoolRotation
+        run: go build ./cmd/qnext-market-core
+
+      - name: Build data collector
+        run: go build ./cmd/qnext-data-collector
+
+      - name: Capture module lockfile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q1-market-core-go-sum
+          path: services/market-core/go.sum
+          if-no-files-found: ignore
+ -benchtime=100ms -benchmem
+
       - name: Build market core
         run: go build ./cmd/qnext-market-core
 
