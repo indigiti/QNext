@@ -27,3 +27,5 @@ The existing operations supervisor can publish one configured instrument/timefra
 ## Native chart integration
 
 CaliCells and combined use one renderer and the opt-in reading provider; origin OHLC mismatches withhold corrected readings. All three chart styles are native Vela entries. A captured-volume-profile native indicator (visible range, partial), chart-style POC/VAH/VAL controls and an empirical CaliTrend indicator (signed continuation score, no trade signal) share bounded cached requests. Replay performs no current-data fetch. The existing Vela workspace persists chart-style settings. Native indicators can use existing indicator templates; separate chart-style preset support remains pending. Real live/reconnect/coverage and browser performance certification remain outstanding.
+
+Native chart-style presets now use the existing indicator template store with a whitelisted optional CaliFlow style/settings patch. Existing indicator-only templates remain compatible. Applying a preset retains the active market, timeframe, drawings and unrelated chart appearance. Research and partial-coverage status labels cannot be hidden; the settings toggle hides details only.

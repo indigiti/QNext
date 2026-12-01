@@ -4,7 +4,7 @@ import { projectCaliCell, litCellCount } from './model';
 import { createReadingEngine, EMPTY_READINGS, type ReadingMap, type ResearchReading } from './readings';
 
 export const CALICELLS_STYLE = 'qnext-calicells';
-export const cellSettings: NonNullable<ChartTypeDefinition['settings']>['rows'] = [
+export const cellSettings: NonNullable<NonNullable<ChartTypeDefinition['settings']>['rows']> = [
   { kind: 'number', key: 'cellOpacity', label: 'Cell opacity (%)', defval: 95, min: 10, max: 100, step: 5 },
   { kind: 'toggle', key: 'showStatus', label: 'Show model status', defval: true },
 ];
@@ -68,7 +68,11 @@ export function paintCaliCells(ctx: CanvasRenderingContext2D, args: RendererLaye
   }
   ctx.font = '11px sans-serif';
   ctx.fillStyle = args.theme.textColor;
-  if (!hasReadings || args.settings.showStatus !== false) ctx.fillText(hasReadings && latest ? `CaliCells • empirical / uncalibrated • n=${latest.sampleCount} • holdout Brier ${latest.brier.toFixed(3)}` : 'CaliCells • readings unavailable — actual OHLC', 8, bounds.top + statusY);
+  const label = hasReadings && latest
+    ? (args.settings.showStatus === false ? 'CaliCells • empirical / uncalibrated' : `CaliCells • empirical / uncalibrated • n=${latest.sampleCount} • holdout Brier ${latest.brier.toFixed(3)}`)
+    : 'CaliCells • readings unavailable — actual OHLC';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, 8, bounds.top + statusY);
   
   ctx.restore();
 }

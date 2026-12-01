@@ -22,7 +22,7 @@ async function fetchFlow(h: ResearchHost, provider: QNextProvider): Promise<Flow
     catch { return EMPTY_FLOW; }
   });
 }
-const profileSettings: NonNullable<ChartTypeDefinition['settings']>['rows'] = [
+const profileSettings: NonNullable<NonNullable<ChartTypeDefinition['settings']>['rows']> = [
   { kind: 'toggle', key: 'showProfile', label: 'Captured volume profile', defval: true },
   { kind: 'toggle', key: 'showDelta', label: 'Known delta', defval: true },
   { kind: 'toggle', key: 'showLevels', label: 'POC / VAH / VAL', defval: true },
