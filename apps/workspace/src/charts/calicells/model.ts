@@ -7,6 +7,7 @@ export interface CaliReading {
   availableAt: number;
   expectedReturnPct: number;
   reversalProbability: number;
+  originOpen?: number; originHigh?: number; originLow?: number; originClose?: number;
 }
 export interface CaliCell extends PriceBar {
   reversalProbability: number | null;
@@ -21,6 +22,10 @@ export function projectCaliCell(bar: PriceBar, reading: CaliReading | undefined,
       reading.reversalProbability < 0 || reading.reversalProbability > 1 ||
       ![bar.open, bar.high, bar.low, bar.close].every(Number.isFinite) ||
       bar.low > bar.high) return raw;
+  if ((reading.originOpen !== undefined && reading.originOpen !== bar.open) ||
+      (reading.originHigh !== undefined && reading.originHigh !== bar.high) ||
+      (reading.originLow !== undefined && reading.originLow !== bar.low) ||
+      (reading.originClose !== undefined && reading.originClose !== bar.close)) return raw;
   const expected = bar.close * (1 + reading.expectedReturnPct / 100);
   if (!Number.isFinite(expected)) return raw;
   return {
