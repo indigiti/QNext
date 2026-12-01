@@ -35,6 +35,7 @@ type Snapshot struct {
 	Synthetics    map[string]any                `json:"synthetics,omitempty"`
 	VolumeProxies any                           `json:"volume_proxies,omitempty"`
 	Runtime       observability.Snapshot        `json:"runtime"`
+	SystemFlow    map[string]any                `json:"system_flow,omitempty"`
 }
 
 type Tracker struct {
@@ -44,6 +45,7 @@ type Tracker struct {
 	syntheticStatus   func() any
 	syntheticStatuses map[string]func() any
 	volumeStatus      func() any
+	flowSources       map[string]func() any
 }
 
 var (
@@ -56,6 +58,7 @@ func New() *Tracker {
 		providers:         map[string]ProviderSnapshot{},
 		instruments:       map[string]InstrumentSnapshot{},
 		syntheticStatuses: map[string]func() any{},
+		flowSources:       map[string]func() any{},
 	}
 	defaultTrackerMu.Lock()
 	defaultTracker = tracker
@@ -163,6 +166,18 @@ func (t *Tracker) SetVolumeStatus(status func() any) {
 	t.mu.Unlock()
 }
 
+func (t *Tracker) SetFlowSource(name string, source func() any) {
+	if t == nil || name == "" || source == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.flowSources == nil {
+		t.flowSources = make(map[string]func() any)
+	}
+	t.flowSources[name] = source
+}
+
 func (t *Tracker) Snapshot() Snapshot {
 	if t == nil {
 		return Snapshot{
@@ -187,8 +202,16 @@ func (t *Tracker) Snapshot() Snapshot {
 	for key, value := range t.syntheticStatuses {
 		statuses[key] = value
 	}
+	flows := make(map[string]func() any, len(t.flowSources))
+	for name, source := range t.flowSources {
+		flows[name] = source
+	}
 	t.mu.RUnlock()
 
+	flow := make(map[string]any, len(flows))
+	for name, source := range flows {
+		flow[name] = source()
+	}
 	var synthetic any
 	if status != nil {
 		synthetic = status()
@@ -208,6 +231,7 @@ func (t *Tracker) Snapshot() Snapshot {
 		Synthetics:    synthetics,
 		VolumeProxies: volumeProxies,
 		Runtime:       observability.Current(),
+		SystemFlow:    flow,
 	}
 }
 
