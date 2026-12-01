@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const DefaultAuthorizeURL = "https://api.upstox.com/v3/feed/market-data-feed/authorize"
@@ -58,7 +59,7 @@ func (a Authorizer) AuthorizedURI(ctx context.Context, accessToken string) (stri
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return "", fmt.Errorf("authorize market feed: unexpected HTTP status %d", resp.StatusCode)
+		return "", providerHTTPError("authorize market feed", resp, time.Now())
 	}
 
 	var payload authorizeResponse

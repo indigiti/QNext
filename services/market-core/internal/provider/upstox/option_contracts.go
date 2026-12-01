@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const DefaultOptionContractsURL = "https://api.upstox.com/v2/option/contract"
@@ -85,7 +86,7 @@ func (c OptionContractsClient) Contracts(
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, fmt.Errorf("fetch Upstox option contracts: unexpected HTTP status %d", resp.StatusCode)
+		return nil, providerHTTPError("fetch Upstox option contracts", resp, time.Now())
 	}
 
 	var payload optionContractsResponse
