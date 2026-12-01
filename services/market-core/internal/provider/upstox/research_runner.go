@@ -21,6 +21,7 @@ type ResearchRunner struct {
 	Now             func() time.Time
 	CaptureFrame    func([]byte) error
 	OnError         func(error)
+	OnStage         func(string)
 	GUID            string
 	WingStrikes     int
 	FullWingStrikes int
@@ -76,16 +77,24 @@ func (r *ResearchRunner) Run(
 	}
 }
 
+func (r *ResearchRunner) stage(value string) {
+	if r.OnStage != nil {
+		r.OnStage(value)
+	}
+}
+
 func (r *ResearchRunner) runSession(
 	ctx context.Context,
 	accessToken string,
 	underlyingKey string,
 	sink ResearchSink,
 ) error {
+	r.stage("AUTHORIZING")
 	uri, err := r.Authorizer.AuthorizedURI(ctx, accessToken)
 	if err != nil {
 		return fmt.Errorf("authorize Upstox research feed: %w", err)
 	}
+	r.stage("CONNECTING")
 	connection, err := r.Dialer.Dial(ctx, uri)
 	if err != nil {
 		return fmt.Errorf("dial Upstox research feed: %w", err)
@@ -107,6 +116,7 @@ func (r *ResearchRunner) runSession(
 		return err
 	}
 
+	r.stage("WAITING_SPOT")
 	var spot float64
 	var firstEnvelope DecodedEnvelope
 	for spot <= 0 {
@@ -129,6 +139,7 @@ func (r *ResearchRunner) runSession(
 		firstEnvelope = envelope
 	}
 
+	r.stage("FETCHING_CONTRACTS")
 	contracts, err := r.Contracts.Contracts(ctx, accessToken, underlyingKey)
 	if err != nil {
 		return err
@@ -148,11 +159,13 @@ func (r *ResearchRunner) runSession(
 	if r.Now != nil {
 		now = r.Now
 	}
+	r.stage("BUILDING_PLAN")
 	plan, err := BuildResearchPlan(contracts, underlyingKey, spot, now().UTC(), wing, fullWing)
 	if err != nil {
 		return fmt.Errorf("build Upstox research plan: %w", err)
 	}
 
+	r.stage("SUBSCRIBING_OPTIONS")
 	if len(plan.FullKeys) > 0 {
 		if err := writeResearchSubscription(ctx, connection, SubscriptionRequest{
 			GUID:   guid + "-full",
@@ -171,10 +184,12 @@ func (r *ResearchRunner) runSession(
 			return err
 		}
 	}
+	r.stage("WAITING_OPTION_FRAMES")
 	if err := sink.Observe(firstEnvelope, plan); err != nil {
 		return fmt.Errorf("store research envelope: %w", err)
 	}
 
+	optionsSeen := false
 	for {
 		payload, err := connection.ReadBinary(ctx)
 		if err != nil {
@@ -187,12 +202,22 @@ func (r *ResearchRunner) runSession(
 		if err != nil {
 			return fmt.Errorf("decode Upstox research feed: %w", err)
 		}
+		if !optionsSeen {
+			for key := range envelope.Feeds {
+				if _, ok := plan.Contracts[key]; ok {
+					optionsSeen = true
+					r.stage("OPTION_FRAMES_RECEIVED")
+					break
+				}
+			}
+		}
 		if err := sink.Observe(envelope, plan); err != nil {
 			return fmt.Errorf("store research envelope: %w", err)
 		}
 		if feed, ok := envelope.Feeds[underlyingKey]; ok && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 			atm, ok := ResearchATM(contracts, plan.CurrentExpiry, feed.LTPC.LTP)
 			if ok && atm != plan.ATM {
+				r.stage("ATM_REPLAN")
 				return errResearchReplan
 			}
 		}
