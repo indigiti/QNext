@@ -230,6 +230,82 @@ final class OpsController
         ];
     }
 
+    // Return only allowlisted diagnostic codes; never expose provider URLs,
+    // credentials or raw collector log lines through this endpoint.
+    public function synPlusDiagnostics(): array
+    {
+        $root = $this->config->privateRoot;
+        $pidRaw = trim((string) @file_get_contents($root . '/run/data-collector.pid', false, null, 0, 32));
+        $pid = preg_match('/^[1-9][0-9]{0,9}$/D', $pidRaw) ? (int) $pidRaw : null;
+        $alive = $pid !== null && is_dir('/proc/' . $pid);
+        $exe = $alive ? @readlink('/proc/' . $pid . '/exe') : false;
+        $process = !$alive ? 'NOT_OBSERVED' : ($exe === false ? 'PID_PRESENT_UNVERIFIED'
+            : (preg_match('/^qnext-data-collector(?:-[A-Za-z0-9._-]+)?(?: \(deleted\))?$/D', basename($exe))
+                ? 'RUNNING' : 'PID_MISMATCH'));
+
+        $logPath = $root . '/logs/data-collector.log';
+        $events = [];
+        $patterns = [
+            '/SYN\+ diagnostic startup=(MISSING_BINARY|MISSING_TOKEN)\b/' => 'startup',
+            '/SYN\+ diagnostic stage=(AUTHORIZING|CONNECTING|WAITING_SPOT|FETCHING_CONTRACTS|BUILDING_PLAN|SUBSCRIBING_OPTIONS|WAITING_OPTION_FRAMES|OPTION_FRAMES_RECEIVED|ATM_REPLAN)\b/' => 'feed',
+            '/SYN\+ diagnostic snapshot quality=(GOOD|DEGRADED|STALE|INVALID)\b/' => 'snapshot',
+            '/SYN\+ diagnostic bridge=(DELIVERED)\b/' => 'bridge',
+        ];
+        $errors = [
+            'UPSTOX_ACCESS_TOKEN is required' => 'MISSING_TOKEN',
+            'exited during startup' => 'STARTUP_EXIT',
+            'create SYN+ collector:' => 'COLLECTOR_INIT_FAILED',
+            'create research storage:' => 'STORAGE_INIT_FAILED',
+            'authorize Upstox research feed:' => 'AUTHORIZATION_FAILED',
+            'dial Upstox research feed:' => 'CONNECTION_FAILED',
+            'read Upstox research spot:' => 'SPOT_READ_FAILED',
+            'build Upstox research plan:' => 'OPTION_PLAN_FAILED',
+            'send Upstox research subscription:' => 'SUBSCRIPTION_FAILED',
+            'read Upstox research feed:' => 'FEED_READ_FAILED',
+            'decode Upstox research' => 'DECODE_FAILED',
+            'store research envelope:' => 'RESEARCH_STORE_FAILED',
+            'SYN+ chart persistence:' => 'CANDLE_WRITE_FAILED',
+            'SYN+ live shadow publish:' => 'BRIDGE_PUBLISH_FAILED',
+            'reconnecting after error:' => 'RECONNECT_ERROR',
+            'qnext-data-collector starting' => 'COLLECTOR_STARTED',
+        ];
+        foreach ($this->tailLog($logPath, 120, 32768) as $line) {
+            $event = null;
+            foreach ($patterns as $pattern => $stage) {
+                if (preg_match($pattern, $line, $matches)) {
+                    $event = ['stage' => $stage, 'code' => $matches[1]];
+                    if ($stage === 'snapshot' && preg_match('/\bvalid=(\d+) rejected=(\d+)/', $line, $counts)) {
+                        $event['valid'] = (int) $counts[1];
+                        $event['rejected'] = (int) $counts[2];
+                    }
+                    break;
+                }
+            }
+            if ($event === null) {
+                foreach ($errors as $needle => $code) {
+                    if (str_contains($line, $needle)) {
+                        $event = ['stage' => 'runtime', 'code' => $code];
+                        break;
+                    }
+                }
+            }
+            if ($event !== null) {
+                $event['logged_at'] = preg_match('/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/', $line, $time)
+                    ? $time[0] : null;
+                $events[] = $event;
+            }
+        }
+
+        $modified = @filemtime($logPath);
+        return [
+            'process' => $process,
+            'pid' => $pid,
+            'log_readable' => is_readable($logPath),
+            'log_age_seconds' => is_int($modified) ? max(0, time() - $modified) : null,
+            'events' => array_slice($events, -20),
+        ];
+    }
+
     public function getConfig(): array
     {
         $path = $this->config->configPath();
