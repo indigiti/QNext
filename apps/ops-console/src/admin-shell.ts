@@ -708,7 +708,7 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     applyView(view, true);
     if (wasMobileOpen) {
       const title = view === 'dashboard'
-        ? document.querySelector<HTMLElement>('#ops-dashboard-card .ops-dashboard-hero h2')
+        ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2, #ops-dashboard-card .ops-dashboard-hero h2')
         : document.getElementById('ops-screen-' + view + '-title');
       title?.focus({ preventScroll: true });
     }
