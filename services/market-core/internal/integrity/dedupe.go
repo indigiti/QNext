@@ -23,8 +23,6 @@ type tickFingerprint struct {
 	InstrumentID string
 	EventMS      int64
 	PriceBits    uint64
-	OptionLTPBits uint64
-	OptionPriceSource string
 	QuantityBits uint64
 }
 
@@ -45,8 +43,6 @@ func (d *DedupeSink) Handle(tick domain.Tick) error {
 		InstrumentID: tick.InstrumentID,
 		EventMS:      tick.EventTime.UTC().UnixMilli(),
 		PriceBits:    math.Float64bits(tick.Price),
-		OptionLTPBits: math.Float64bits(tick.OptionLTP),
-		OptionPriceSource: tick.OptionPriceSource,
 		QuantityBits: math.Float64bits(tick.Quantity),
 	}
 
