@@ -73,6 +73,28 @@ jobs:
           bash -n deploy/qnext-ops-web
           bash -n deploy/qnext-ops-user
           bash -n deploy/qnext-intelligence-lab-python
+      - name: Verify packaged shared Upstox default and explicit rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          trap 'rm -rf "$root"' EXIT
+          export QNEXT_PRIVATE_ROOT="$root"
+          unset QNEXT_SHARED_UPSTOX
+          # Source the actual helper functions without running its CLI dispatcher.
+          source <(sed '/^action=/,$d' deploy/qnext-ops-user)
+          load_runtime_environment
+          test "$QNEXT_SHARED_UPSTOX" = 1
+          bash -c 'test "$QNEXT_SHARED_UPSTOX" = 1'
+          printf 'QNEXT_SHARED_UPSTOX=0\n' > "$SECRETS_FILE"
+          load_runtime_environment
+          test "$QNEXT_SHARED_UPSTOX" = 0
+          bash -c 'test "$QNEXT_SHARED_UPSTOX" = 0'
+          printf 'QNEXT_SHARED_UPSTOX=invalid\n' > "$SECRETS_FILE"
+          if load_runtime_environment; then
+            echo "invalid transport configuration accepted" >&2
+            exit 1
+          fi
       - name: Lab ML runtime fallback smoke
         shell: bash
         run: |
