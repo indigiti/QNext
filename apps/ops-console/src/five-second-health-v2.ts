@@ -411,7 +411,7 @@ function renderDashboardTop(): void {
 }
 
 async function refreshDashboardTop(): Promise<void> {
-  if (catalog.length === 0) return;
+  if (!document.querySelector('.ops-health-list') || catalog.length === 0) return;
   const symbols = topSymbols();
   if (symbols.length === 0) return;
   dashboardAbort?.abort();
@@ -426,7 +426,7 @@ async function refreshDashboardTop(): Promise<void> {
 }
 
 function installDashboardObserver(): void {
-  if (dashboardObserver) return;
+  if (!document.querySelector('.ops-health-list') || dashboardObserver) return;
   dashboardObserver = new MutationObserver(() => {
     const list = document.querySelector<HTMLElement>('.ops-health-list');
     if (list && list.dataset.qnextHealthV2 !== 'true') renderDashboardTop();
