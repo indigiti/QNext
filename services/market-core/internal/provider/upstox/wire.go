@@ -65,12 +65,18 @@ func (c *WireClient) openRequests(ctx context.Context, accessToken string, reque
 	uri, err := c.Authorizer.AuthorizedURI(ctx, accessToken)
 	if err != nil {
 		c.Health.mark("AUTHORIZATION_FAILED")
+		if c.Health != nil {
+			c.Health.httpStatus.Store(int64(ProviderHTTPStatus(err)))
+		}
 		return nil, err
 	}
 	c.Health.mark("CONNECTING")
 	connection, err := c.Dialer.Dial(ctx, uri)
 	if err != nil {
 		c.Health.mark("CONNECTION_FAILED")
+		if c.Health != nil {
+			c.Health.httpStatus.Store(int64(ProviderHTTPStatus(err)))
+		}
 		return nil, fmt.Errorf("dial Upstox market feed: %w", err)
 	}
 
@@ -90,11 +96,15 @@ func (c *WireClient) openRequests(ctx context.Context, accessToken string, reque
 	c.Health.mark("CONNECTED")
 	if c.Health != nil {
 		c.Health.sessions.Add(1)
-		var keys int
+		c.Health.httpStatus.Store(0)
+		c.Health.active.Store(true)
+		applied := make(map[string]SubscriptionMode)
 		for _, request := range requests {
-			keys += len(request.Data.InstrumentKeys)
+			for _, key := range request.Data.InstrumentKeys {
+				applied[key] = request.Data.Mode
+			}
 		}
-		c.Health.subscriptions.Store(int64(keys))
+		c.Health.observeSubscriptions(applied)
 	}
 	return connection, nil
 }
@@ -160,6 +170,9 @@ func (c *WireClient) Run(
 	}
 	defer connection.Close()
 	defer func() {
+		if c.Health != nil {
+			c.Health.active.Store(false)
+		}
 		if ctx.Err() != nil {
 			c.Health.mark("STOPPED")
 		} else {
@@ -183,9 +196,7 @@ func (c *WireClient) Run(
 			}
 		}
 		applied = desired
-		if c.Health != nil {
-			c.Health.subscriptions.Store(int64(len(desired)))
-		}
+		c.Health.observeSubscriptions(desired)
 		return nil
 	}
 	demandUpdates := c.DemandUpdates

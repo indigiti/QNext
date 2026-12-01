@@ -1,8 +1,8 @@
 export type FlowState = 'live' | 'fault' | 'waiting' | 'unknown' | 'closed' | 'degraded';
 export type FlowNode = { id: string; title: string; state: FlowState; detail: string; route: string };
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
-type Wire = { stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
-type Research = { stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
+type Wire = { http_status?: number; active?: boolean; subscription_mode_counts?: Record<string, number>; stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
+type Research = { current_expiry?: string; next_expiry?: string; full_keys?: number; greek_keys?: number; last_full_option_ms?: number; contract_http_status?: number; retry_at_ms?: number; recovery_at_ms?: number; restarts?: number; total_dropped?: number; stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
 type Synthetic = { snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
 type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
@@ -54,8 +54,17 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
   const directWire = !isOtherProvider && (!isPlus || Boolean(r));
   const sourceState = directWire ? wireState : 'unknown';
-  const researchState: FlowState = !r ? 'unknown' : r.failed || r.stage?.endsWith('_FAILED') ? 'fault' :
-    r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_processed_ms, now, inactive) : 'waiting';
+  const blocked = ['CONTRACT_RATE_LIMITED', 'CONTRACT_ACCESS_BLOCKED', 'CAPACITY_REJECTED', 'OPTION_FEED_STALE', 'QUEUE_OVERFLOW', 'SINK_FAILED'].includes(r?.stage ?? '');
+  const researchState: FlowState = !r ? 'unknown' : r.failed || blocked || r.stage?.endsWith('_FAILED') ? 'fault' :
+    r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_full_option_ms ?? r.last_processed_ms, now, inactive) : 'waiting';
+  const retry = r?.recovery_at_ms || r?.retry_at_ms;
+  const researchDetail = (r?.stage ?? 'Shared worker not observed') + ' · ' + (r?.desired_keys ?? '—') + ' desired' +
+    (r?.current_expiry ? ' · ' + r.current_expiry + ' / ' + (r.next_expiry ?? '—') : '') +
+    (r?.full_keys != null ? ' · Full ' + r.full_keys + ' / Greeks ' + (r.greek_keys ?? 0) : '') +
+    (r?.contract_http_status && r.contract_http_status !== 200 ? ' · HTTP ' + r.contract_http_status : '') +
+    (r?.last_full_option_ms != null ? ' · option frame ' + age(r.last_full_option_ms, now) : '') +
+    (retry && retry > now ? ' · retry in ' + Math.ceil((retry - now) / 1000) + 's' : '') +
+    (r?.restarts != null ? ' · ' + r.restarts + ' restarts' : '');
   const legs = syn?.active_legs;
   const quality = (isPlus ? syn?.quality : selected?.quality)?.toUpperCase();
   const priceAt = isPlus ? syn?.snapshot_at_ms : selected?.last_event_time_ms;
@@ -70,11 +79,11 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
   const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
   return [
-    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox', 'market'),
+    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + (w?.http_status ? ' · HTTP ' + w.http_status : ''), 'market'),
     n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
     n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
     n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
-      isPlus ? (r?.stage ?? 'Shared worker not observed') + ' · ' + (r?.desired_keys ?? '—') + ' desired' :
+      isPlus ? researchDetail :
       (w?.subscriptions ?? '—') + ' initial / reconciled keys' + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
