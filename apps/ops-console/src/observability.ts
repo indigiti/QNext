@@ -1,4 +1,5 @@
 import { OpsAPI, type BackendPerformanceReport } from './api';
+import { readLiveFeed } from './live-feed-snapshot';
 
 const backendReportAPI = new OpsAPI();
 let backendReportSnapshot: BackendPerformanceReport | null = null;
@@ -497,7 +498,7 @@ async function refreshObservability(): Promise<void> {
 
   try {
     const [feed, proxy] = await Promise.all([
-      fetchJSON<FeedPayload>('api/v1/feed-status/'),
+      readLiveFeed<FeedPayload>(),
       fetchJSON<ProxyStatus>('api/v1/proxy-status/'),
     ]);
     render(feed, proxy);
@@ -512,6 +513,6 @@ async function refreshObservability(): Promise<void> {
 }
 
 void refreshObservability();
-window.setInterval(() => void refreshObservability(), 5_000);
+window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void refreshObservability(); }, 5_000);
 // Private Ops API computes and stores the rolling baseline server-side.
-window.setInterval(() => void captureBackendReport(), 10_000);
+window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void captureBackendReport(); }, 10_000);

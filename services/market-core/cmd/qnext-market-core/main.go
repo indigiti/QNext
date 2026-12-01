@@ -753,12 +753,14 @@ func runMarket(
 		InactivityTimeout: 20 * time.Second,
 		WatchdogInterval:  5 * time.Second,
 		WatchdogActive:    regularMarketSessionActive,
+		Health:            &upstox.WireHealth{},
 	}
+	feedTracker.SetFlowSource("upstox", func() any { return wire.Health.Snapshot() })
 	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
 		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
 			return errors.New("shared Upstox requires the existing stream handler")
 		}
-		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0]); err != nil {
+		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker); err != nil {
 			return err
 		}
 	}

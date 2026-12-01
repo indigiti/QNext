@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { buildFlow, type FlowFeed, type FlowHealth } from './system-flow-model';
+
+const now = 1_800_000_000_000;
+const symbol = 'QNEXT:NIFTY-SYN+';
+const healthy: FlowHealth = {
+  instrument_id: symbol, symbol: 'NIFTY-SYN+', status: 'HEALTHY',
+  expected: 5, present: 5, missing: 0, degraded: 0, last_5s_ms: now - 5000, healthy_pct: 100,
+};
+const feed: FlowFeed = {
+  telemetry: {
+    system_flow: {
+      upstox: { stage: 'CONNECTED', last_frame_ms: now - 100, last_decoded_ms: now - 100 },
+      shared_research: { stage: 'OPTION_FRAMES_RECEIVED', last_processed_ms: now - 100, desired_keys: 30 },
+    },
+    synthetics: { [symbol]: { quality: 'GOOD', snapshot_at_ms: now - 1000 } },
+  },
+};
+const state = (id: string, value = feed, health = healthy) => buildFlow(value, health, symbol, now).find(n => n.id === id)?.state;
+
+describe('live system flow evidence', () => {
+  it('does not infer chart delivery or formation from healthy storage', () => {
+    expect(state('wire')).toBe('live');
+    expect(state('price')).toBe('live');
+    expect(state('storage')).toBe('live');
+    expect(state('formation')).toBe('unknown');
+    expect(state('chart')).toBe('unknown');
+  });
+
+  it('shows worker failure even when the shared transport remains connected', () => {
+    const broken: FlowFeed = { telemetry: { system_flow: { upstox: feed.telemetry?.system_flow?.upstox, shared_research: { failed: true, stage: 'QUEUE_OVERFLOW' } } } };
+    expect(state('wire', broken)).toBe('live');
+    expect(state('subscriptions', broken)).toBe('fault');
+  });
+
+  it('does not report a healthy legacy SYN+ socket from core telemetry', () => {
+    const legacy = { telemetry: { system_flow: { upstox: feed.telemetry?.system_flow?.upstox } } };
+    expect(state('wire', legacy)).toBe('unknown');
+    expect(state('receive', legacy)).toBe('unknown');
+  });
+
+  it('keeps historical gaps visible despite fresh prices', () => {
+    expect(state('price')).toBe('live');
+    expect(state('storage', feed, { ...healthy, present: 4, missing: 1 })).toBe('degraded');
+  });
+
+  it('does not mark a closed market stale for quiet prices', () => {
+    expect(state('price', feed, { ...healthy, status: 'CLOSED' })).toBe('closed');
+  });
+});

@@ -1,0 +1,85 @@
+export type FlowState = 'live' | 'fault' | 'waiting' | 'unknown' | 'closed' | 'degraded';
+export type FlowNode = { id: string; title: string; state: FlowState; detail: string; route: string };
+type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
+type Wire = { stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
+type Research = { stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
+type Synthetic = { snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
+type Integrity = { state?: string; close_time_ms?: number; reason?: string };
+type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
+export type FlowFeed = {
+  live_configured?: boolean;
+  telemetry?: {
+    providers?: Record<string, Timed>;
+    instruments?: Record<string, Timed>;
+    synthetics?: Record<string, Synthetic>;
+    system_flow?: { upstox?: Wire; shared_research?: Research };
+    runtime?: {
+      subminute?: { integrity?: { latest?: Record<string, Integrity> } };
+      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number } };
+      broker?: { details?: Stream[]; websocket_connections?: number };
+    };
+  };
+};
+export type FlowHealth = { instrument_id: string; symbol: string; status: string; expected: number; present: number; missing: number; degraded: number; last_5s_ms?: number; healthy_pct: number };
+export type FlowHealthResponse = { generated_at_ms: number; symbols: FlowHealth[] };
+
+function age(at: number | undefined, now: number): string {
+  if (!at || !Number.isFinite(at)) return 'No observation';
+  return Math.max(0, Math.floor((now - at) / 1000)) + 's ago';
+}
+function freshness(at: number | undefined, now: number, closed: boolean, limit = 15_000): FlowState {
+  if (closed) return 'closed';
+  if (!at || !Number.isFinite(at)) return 'waiting';
+  return now - at <= limit && at <= now + 5_000 ? 'live' : 'fault';
+}
+
+export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number): FlowNode[] {
+  const t = feed?.telemetry;
+  const w = t?.system_flow?.upstox;
+  const r = t?.system_flow?.shared_research;
+  const selected = t?.instruments?.[symbol];
+  const syn = t?.synthetics?.[symbol];
+  const isPlus = symbol.endsWith('-SYN+');
+  const isSyn = isPlus || symbol.endsWith('-SYN');
+  const closed = health?.status === 'CLOSED';
+  const preSession = health?.status === 'WAITING';
+  const inactive = closed || preSession;
+  const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
+  const selectedProvider = selected?.provider;
+  const isOtherProvider = selectedProvider === 'okx' || selectedProvider === 'dhan';
+  const decodeFault = w?.stage === 'DECODE_FAILED' || w?.stage === 'NORMALIZE_FAILED';
+  const captureFault = w?.stage === 'CAPTURE_FAILED';
+  const deliveryFault = w?.stage === 'DELIVERY_FAILED';
+  const wireFault = ['AUTHORIZATION_FAILED','CONNECTION_FAILED','SUBSCRIPTION_FAILED','READ_FAILED','DISCONNECTED','STOPPED'].includes(w?.stage ?? '');
+  const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
+  const directWire = !isOtherProvider && (!isPlus || Boolean(r));
+  const sourceState = directWire ? wireState : 'unknown';
+  const researchState: FlowState = !r ? 'unknown' : r.failed || r.stage?.endsWith('_FAILED') ? 'fault' :
+    r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_processed_ms, now, inactive) : 'waiting';
+  const legs = syn?.active_legs;
+  const quality = (isPlus ? syn?.quality : selected?.quality)?.toUpperCase();
+  const priceAt = isPlus ? syn?.snapshot_at_ms : selected?.last_event_time_ms;
+  const priceState = closed ? 'closed' : preSession ? 'waiting' : !feed || !quality ? (priceAt ? 'unknown' : 'waiting') : quality !== 'GOOD' ? 'degraded' : freshness(priceAt, now, false);
+  const formation = t?.runtime?.subminute?.integrity?.latest?.[symbol];
+  const formationState: FlowState = !formation ? 'unknown' : closed ? 'closed' :
+    ['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded';
+  const persistState: FlowState = !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
+    health.status === 'WAITING' ? 'waiting' : health.missing > 0 || health.degraded > 0 ? 'degraded' :
+    health.expected > 0 && health.present === health.expected ? freshness(health.last_5s_ms, now, false, 30_000) : 'unknown';
+  const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');
+  const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
+  const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
+  return [
+    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox', 'market'),
+    n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
+    n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
+    n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
+      isPlus ? (r?.stage ?? 'Shared worker not observed') + ' · ' + (r?.desired_keys ?? '—') + ' desired' :
+      (w?.subscriptions ?? '—') + ' initial / reconciled keys' + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
+    n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
+    n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
+    n('storage', 'Canonical persistence', persistState, health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample', 'market'),
+    n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
+    n('chart', 'Browser chart', 'unknown', 'Chart receipt not instrumented; broker publish is not delivery proof', 'diagnostics'),
+  ];
+}

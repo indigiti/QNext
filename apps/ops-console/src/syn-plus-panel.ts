@@ -450,7 +450,7 @@ function start() {
   document.querySelector<HTMLButtonElement>('#refresh-feed')?.addEventListener('click', () => {
     void loadAll();
   });
-  window.setInterval(() => void loadAll(), 5_000);
+  window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'synthetic') void loadAll(); }, 5_000);
 }
 
 if (document.readyState === 'loading') {

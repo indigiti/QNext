@@ -4,6 +4,7 @@ import './admin-sylva-v2.css';
 import './admin-sylva-v3.css';
 import './admin-all-screens.css';
 import { installScreenPages, syncScreenPageSections } from './admin-screens';
+import { startSystemFlow, systemFlowMarkup } from './system-flow-dashboard';
 
 export {};
 
@@ -30,7 +31,7 @@ type ViewMeta = {
 const views: Record<View, ViewMeta> = {
   dashboard: {
     title: 'Dashboard',
-    description: 'Market data, canonical 5s integrity, runtime and release health at a glance.',
+    description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
   },
   market: {
     title: 'Market Data',
@@ -531,7 +532,7 @@ let cachedHealthRows = '';
 
 function renderDashboard(): void {
   const dashboard = document.querySelector<HTMLElement>('#ops-dashboard-card');
-  if (!dashboard) return;
+  if (!dashboard || dashboard.querySelector('#flow-diagram')) return;
 
   // Keep the dashboard DOM stable: replacing the whole card on live telemetry
   // refresh used to drop focus, break button interactions and move the viewport.
@@ -576,8 +577,9 @@ function queueDashboardRender(): void {
 function installDashboard(grid: HTMLElement): void {
   if (document.querySelector('#ops-dashboard-card')) return;
   const wrapper = document.createElement('div');
-  wrapper.innerHTML = dashboardMarkup().trim();
+  wrapper.innerHTML = (systemFlowMarkup() || dashboardMarkup()).trim();
   grid.prepend(wrapper.firstElementChild as HTMLElement);
+  startSystemFlow();
   wireDashboardButtons();
 }
 
@@ -706,7 +708,7 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     applyView(view, true);
     if (wasMobileOpen) {
       const title = view === 'dashboard'
-        ? document.querySelector<HTMLElement>('#ops-dashboard-card .ops-dashboard-hero h2')
+        ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2, #ops-dashboard-card .ops-dashboard-hero h2')
         : document.getElementById('ops-screen-' + view + '-title');
       title?.focus({ preventScroll: true });
     }
@@ -876,6 +878,7 @@ let dashboardSummaryObserver: MutationObserver | null = null;
 let summaryMonitoringActive = false;
 
 function setDashboardSummaryMonitoring(active: boolean): void {
+  if (document.querySelector('#flow-diagram')) active = false;
   const grid = document.querySelector<HTMLElement>('#ops-content-grid');
   if (!dashboardSummaryObserver || !grid || active === summaryMonitoringActive) return;
   if (active) {
