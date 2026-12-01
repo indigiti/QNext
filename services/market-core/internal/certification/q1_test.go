@@ -15,6 +15,21 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/synthetic"
 )
 
+func certificationHistory(t *testing.T) *history.Store {
+	t.Helper()
+	store := history.New(t.TempDir())
+	// TempDir registers cleanup first; LIFO cleanup joins the writer
+	// before the directory can be removed, including on assertion failure.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := store.CloseAsync(ctx); err != nil {
+			t.Errorf("close async history: %v", err)
+		}
+	})
+	return store
+}
+
 func flushHistory(t *testing.T, store *history.Store) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -47,7 +62,7 @@ func waitHistoryLiveBoundary(t *testing.T, subscription *stream.Subscription, ba
 }
 
 func TestQ1HistoryLiveContinuityAndResume(t *testing.T) {
-	store := history.New(t.TempDir())
+	store := certificationHistory(t)
 	broker := stream.NewBroker(64, 64)
 	canonicalPipeline, err := pipeline.New(candle.New("candle-v3"), store, []string{"1m"})
 	if err != nil {
@@ -121,7 +136,7 @@ func TestQ1HistoryLiveContinuityAndResume(t *testing.T) {
 }
 
 func TestQ1NiftySyntheticUsesCanonicalCandleHistory(t *testing.T) {
-	store := history.New(t.TempDir())
+	store := certificationHistory(t)
 	broker := stream.NewBroker(128, 128)
 	canonicalPipeline, err := pipeline.New(candle.New("candle-v3"), store, []string{"1m"})
 	if err != nil {
