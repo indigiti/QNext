@@ -273,6 +273,7 @@ func main() {
 		}
 	}
 
+	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	handler := httpapi.New(store, httpapi.Options{
 		Version:   version,
 		Commit:    commit,
@@ -291,7 +292,7 @@ func main() {
 			reasons = append(reasons, independentFeedReadiness(now, started, calendars, feedTargets, feedTracker.InstrumentProcessedMS)...)
 			return len(reasons) == 0, reasons
 		},
-		StreamHandler:   stream.NewWebSocketHandler(broker),
+		StreamHandler:   streamHandler,
 		ChartTimeframes: chartTimeframes,
 		LiveBars:        broker,
 		VolumeAliases:   volumeAliases,
@@ -433,6 +434,7 @@ func main() {
 				resilienceMetrics,
 				feedTracker,
 				gapRecoveryTracker,
+				streamHandler,
 			); err != nil && ctx.Err() == nil {
 				errCh <- err
 			}
@@ -581,6 +583,7 @@ func runMarket(
 	resilienceMetrics *resilience.Metrics,
 	feedTracker *feedstatus.Tracker,
 	gapRecoveryTracker *upstox.GapRecoveryTracker,
+	shadowHandlers ...*stream.WebSocketHandler,
 ) error {
 	canonicalPipeline, err := pipeline.New(
 		candle.New("candle-v2-session-aligned"),
@@ -750,6 +753,14 @@ func runMarket(
 		InactivityTimeout: 20 * time.Second,
 		WatchdogInterval:  5 * time.Second,
 		WatchdogActive:    regularMarketSessionActive,
+	}
+	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
+		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
+			return errors.New("shared Upstox requires the existing stream handler")
+		}
+		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0]); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(os.Getenv("QNEXT_RAW_CAPTURE")) == "1" {
 		wire.CaptureFrame = capture.NewFrameStore(env("QNEXT_STORAGE_ROOT", "./storage"), upstox.ProviderName).Append

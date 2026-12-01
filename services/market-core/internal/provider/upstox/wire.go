@@ -39,6 +39,12 @@ type WireClient struct {
 	InactivityTimeout   time.Duration
 	WatchdogInterval    time.Duration
 	WatchdogActive      func(time.Time) bool
+
+	// Optional shared transport hooks. The research consumer must enqueue
+	// work without blocking and must not mutate the decoded envelope.
+	SharedDemand  func() SharedSubscriptionDemand
+	DemandUpdates <-chan struct{}
+	OnEnvelope    func(DecodedEnvelope)
 }
 
 func (c *WireClient) Open(
@@ -46,6 +52,10 @@ func (c *WireClient) Open(
 	accessToken string,
 	request SubscriptionRequest,
 ) (BinaryConnection, error) {
+	return c.openRequests(ctx, accessToken, []SubscriptionRequest{request})
+}
+
+func (c *WireClient) openRequests(ctx context.Context, accessToken string, requests []SubscriptionRequest) (BinaryConnection, error) {
 	if c.Authorizer == nil || c.Dialer == nil {
 		return nil, errors.New("authorizer and dialer are required")
 	}
@@ -59,14 +69,16 @@ func (c *WireClient) Open(
 		return nil, fmt.Errorf("dial Upstox market feed: %w", err)
 	}
 
-	payload, err := request.MarshalBinary()
-	if err != nil {
-		_ = connection.Close()
-		return nil, err
-	}
-	if err := connection.WriteBinary(ctx, payload); err != nil {
-		_ = connection.Close()
-		return nil, fmt.Errorf("send Upstox subscription: %w", err)
+	for _, request := range requests {
+		payload, err := request.MarshalBinary()
+		if err != nil {
+			_ = connection.Close()
+			return nil, err
+		}
+		if err := connection.WriteBinary(ctx, payload); err != nil {
+			_ = connection.Close()
+			return nil, fmt.Errorf("send Upstox subscription: %w", err)
+		}
 	}
 	return connection, nil
 }
@@ -79,6 +91,10 @@ func (c *WireClient) HandleFrame(payload []byte) ([]domain.Tick, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode Upstox frame: %w", err)
 	}
+	return c.normalizeFrame(envelope)
+}
+
+func (c *WireClient) normalizeFrame(envelope DecodedEnvelope) ([]domain.Tick, error) {
 	if envelope.Type == "market_info" {
 		return nil, nil
 	}
@@ -86,6 +102,13 @@ func (c *WireClient) HandleFrame(payload []byte) ([]domain.Tick, error) {
 	now := time.Now
 	if c.Now != nil {
 		now = c.Now
+	}
+	if c.SharedDemand != nil {
+		production := c.SharedDemand().Production
+		return c.Normalizer.NormalizeEnvelopeForKeys(envelope, now().UTC(), c.NextSequence, func(key string) bool {
+			_, selected := production[key]
+			return selected
+		})
 	}
 	return c.Normalizer.NormalizeEnvelope(envelope, now().UTC(), c.NextSequence)
 }
@@ -104,11 +127,41 @@ func (c *WireClient) Run(
 	if onTick == nil {
 		return errors.New("tick sink is required")
 	}
-	connection, err := c.Open(ctx, accessToken, request)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var applied map[string]SubscriptionMode
+	requests := []SubscriptionRequest{request}
+	if c.SharedDemand != nil {
+		var err error
+		requests, applied, err = c.SharedDemand().Reconcile(request.GUID, nil)
+		if err != nil {
+			return err
+		}
+	}
+	connection, err := c.openRequests(ctx, accessToken, requests)
 	if err != nil {
 		return err
 	}
 	defer connection.Close()
+
+	reconcile := func() error {
+		requests, desired, err := c.SharedDemand().Reconcile(request.GUID, applied)
+		if err != nil {
+			return err
+		}
+		for _, next := range requests {
+			payload, err := next.MarshalBinary()
+			if err != nil {
+				return err
+			}
+			if err := connection.WriteBinary(ctx, payload); err != nil {
+				return fmt.Errorf("send shared Upstox subscription: %w", err)
+			}
+		}
+		applied = desired
+		return nil
+	}
+	demandUpdates := c.DemandUpdates
 
 	now := time.Now
 	if c.Now != nil {
@@ -135,7 +188,11 @@ func (c *WireClient) Run(
 	go func() {
 		for {
 			payload, readErr := connection.ReadBinary(ctx)
-			frames <- frameResult{payload: payload, err: readErr}
+			select {
+			case frames <- frameResult{payload: payload, err: readErr}:
+			case <-ctx.Done():
+				return
+			}
 			if readErr != nil {
 				return
 			}
@@ -160,10 +217,41 @@ func (c *WireClient) Run(
 				)
 			}
 
+		case _, ok := <-demandUpdates:
+			if !ok {
+				demandUpdates = nil
+				continue
+			}
+			if c.SharedDemand != nil {
+				if err := reconcile(); err != nil {
+					return err
+				}
+			}
+
 		case update, ok := <-c.SubscriptionUpdates:
 			if !ok {
 				c.SubscriptionUpdates = nil
 				continue
+			}
+			if c.SharedDemand != nil {
+				if err := reconcile(); err != nil {
+					return err
+				}
+				// Explicit Full-mode reassertion is a health repair, not
+				// a desired-state change. Never unsubscribe a shared key.
+				if update.Method != MethodChangeMode {
+					continue
+				}
+				var keys []string
+				for _, key := range update.Data.InstrumentKeys {
+					if applied[key] == update.Data.Mode {
+						keys = append(keys, key)
+					}
+				}
+				if len(keys) == 0 {
+					continue
+				}
+				update.Data.InstrumentKeys = keys
 			}
 			payload, marshalErr := update.MarshalBinary()
 			if marshalErr != nil {
@@ -189,7 +277,14 @@ func (c *WireClient) Run(
 					return fmt.Errorf("capture Upstox frame: %w", captureErr)
 				}
 			}
-			ticks, handleErr := c.HandleFrame(result.payload)
+			if c.Decoder == nil || c.Normalizer == nil || c.NextSequence == nil {
+				return errors.New("decoder, normalizer, and sequence generator are required")
+			}
+			envelope, decodeErr := c.Decoder.Decode(result.payload)
+			if decodeErr != nil {
+				return fmt.Errorf("decode Upstox frame: %w", decodeErr)
+			}
+			ticks, handleErr := c.normalizeFrame(envelope)
 			if handleErr != nil {
 				return handleErr
 			}
@@ -197,6 +292,9 @@ func (c *WireClient) Run(
 				if sinkErr := onTick(tick); sinkErr != nil {
 					return fmt.Errorf("deliver normalized tick: %w", sinkErr)
 				}
+			}
+			if c.OnEnvelope != nil && envelope.Type != "market_info" {
+				c.OnEnvelope(envelope)
 			}
 		}
 	}

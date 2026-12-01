@@ -145,6 +145,18 @@ func (n *Normalizer) NormalizeEnvelope(
 	processedAt time.Time,
 	nextSequence func() uint64,
 ) ([]domain.Tick, error) {
+	return n.NormalizeEnvelopeForKeys(envelope, processedAt, nextSequence, nil)
+}
+
+// NormalizeEnvelopeForKeys projects a shared frame onto the existing
+// production subscription set. A nil selector preserves the legacy path.
+// Research-only keys must not enter the production normalizer.
+func (n *Normalizer) NormalizeEnvelopeForKeys(
+	envelope DecodedEnvelope,
+	processedAt time.Time,
+	nextSequence func() uint64,
+	selected func(string) bool,
+) ([]domain.Tick, error) {
 	switch envelope.Type {
 	case "", "initial_feed", "live_feed":
 	default:
@@ -164,7 +176,9 @@ func (n *Normalizer) NormalizeEnvelope(
 
 	keys := make([]string, 0, len(envelope.Feeds))
 	for key := range envelope.Feeds {
-		keys = append(keys, key)
+		if selected == nil || selected(key) {
+			keys = append(keys, key)
+		}
 	}
 	sort.Strings(keys)
 

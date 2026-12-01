@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
+	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
+	"github.com/indigiti/QNext/services/market-core/internal/research"
+	"github.com/indigiti/QNext/services/market-core/internal/stream"
+)
+
+// attachSharedResearch is an opt-in staging migration. The existing collector
+// retains only its paper runtime in this mode. The existing research price,
+// canonical history and live volume reconciliation implementations are reused.
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler) error {
+	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
+	var market marketconfig.MarketConfig
+	found := false
+	for _, candidate := range config.EffectiveMarkets() {
+		if strings.EqualFold(candidate.Symbol, target) {
+			market = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.New("shared research market is not configured")
+	}
+	wing := sharedResearchInt("QNEXT_DATA_COLLECTOR_WING_STRIKES", 20)
+	fullWing := sharedResearchInt("QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES", 5)
+	if wing == 0 {
+		wing = 20
+	}
+	if fullWing == 0 {
+		fullWing = 5
+	}
+	if fullWing > wing {
+		return errors.New("shared research strike wings are invalid")
+	}
+
+	store, err := research.NewJSONLStore(env("QNEXT_STORAGE_ROOT", "./storage"))
+	if err != nil {
+		return err
+	}
+	options, err := research.NewOptionsCollectorWithStore(store)
+	if err != nil {
+		_ = store.Close()
+		return err
+	}
+	var lastLog time.Time
+	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
+		InstrumentID:           env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
+		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
+		MinimumValidCandidates: market.Synthetic.MinimumValidCandidates,
+		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
+		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
+		ChartTimeframes:        config.Timeframes,
+		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
+			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
+				log.Printf("shared SYN+ live snapshot: %v", err)
+			}
+			if time.Since(lastLog) >= 15*time.Second {
+				lastLog = time.Now()
+				log.Printf("shared SYN+ snapshot quality=%s valid=%d rejected=%d", snapshot.Quality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
+			}
+		},
+		OnChartError: func(err error) {
+			log.Printf("shared SYN+ chart persistence: %v", err)
+		},
+	})
+	if err != nil {
+		_ = options.Close()
+		_ = store.Close()
+		return err
+	}
+
+	worker := research.NewSharedLiveResearch()
+	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
+		return upstox.SharedSubscriptionDemand{Production: subscriptions.ProductionDemand(), Research: worker.Demand()}
+	}
+	wire.DemandUpdates = worker.Updates()
+	wire.OnEnvelope = worker.Offer
+	go func() {
+		defer store.Close()
+		defer options.Close()
+		defer plus.Close()
+		hub := research.NewResearchStateHub(options, plus)
+		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, hub); err != nil && ctx.Err() == nil {
+			log.Printf("shared SYN+ research halted: %v", err)
+		}
+	}()
+	log.Printf("shared Upstox transport enabled for %s; SYN+ uses existing market feed", market.Symbol)
+	return nil
+}
+
+func sharedResearchInt(key string, fallback int) int {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || value < 0 {
+		return fallback
+	}
+	return value
+}
