@@ -16,6 +16,10 @@ export function registerCaliCells(): void {
     icon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"><path d="M12 2v4m0 12v4"/><rect x="6" y="6" width="12" height="12" rx="1"/><path d="M12 6v12M6 12h12"/></svg>',
     basePainting: 'none',
     tickerModifier: false,
+    settings: { title: 'CaliCells', rows: [
+      { kind: 'number', key: 'cellOpacity', label: 'Cell opacity (%)', defval: 95, min: 10, max: 100, step: 5 },
+      { kind: 'toggle', key: 'showStatus', label: 'Show model status', defval: true },
+    ] },
     supports: facts => facts.ohlc !== false,
   });
   registerRendererLayer({
@@ -52,6 +56,7 @@ export function registerCaliCells(): void {
           const from = Math.max(0, Math.floor(range.from));
           const to = Math.min(bars.length - 1, Math.ceil(range.to));
           const w = Math.max(1, Math.min(40, coords.bodySpacing() * 0.72));
+          const opacity = typeof args.settings.cellOpacity === 'number' && Number.isFinite(args.settings.cellOpacity) ? Math.max(0.1, Math.min(1, args.settings.cellOpacity / 100)) : 0.95;
           let hasReadings = false;
           ctx.save();
           ctx.beginPath();
@@ -90,14 +95,14 @@ export function registerCaliCells(): void {
             for (let k = 0; k < count; k++) {
               const row = Math.floor(k / columns);
               const y = top + (c.close >= c.open ? rows - 1 - row : row) * ch;
-              ctx.globalAlpha = k < lit ? 0.95 : 0.13;
+              ctx.globalAlpha = k < lit ? opacity : 0.13;
               ctx.fillRect(left + (k % columns) * cw, y, Math.max(0.5, cw - 1), Math.max(0.5, ch - 1));
             }
             ctx.globalAlpha = 1;
           }
           ctx.font = '11px sans-serif';
           ctx.fillStyle = args.theme.textColor;
-          ctx.fillText(hasReadings ? 'CaliCells • experimental model view' : 'CaliCells • readings unavailable — actual OHLC', 8, bounds.top + 15);
+          if (!hasReadings || args.settings.showStatus !== false) ctx.fillText(hasReadings ? 'CaliCells • experimental model view' : 'CaliCells • readings unavailable — actual OHLC', 8, bounds.top + 15);
           ctx.restore();
         },
       };

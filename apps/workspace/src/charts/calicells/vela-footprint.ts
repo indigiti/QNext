@@ -1,7 +1,8 @@
 import { registerChartType, registerRendererLayer, type SeriesDataEngineHost } from '@luxalgo/vela/plugin';
 import { QNextProvider } from '../../qnext-provider';
 
-const ID = 'qnext-footprint';
+export const FOOTPRINT_STYLE = 'qnext-footprint';
+export const COMBINED_STYLE = 'qnext-calicells-footprint';
 type Row = { price: number; buy: number; sell: number; unknown: number };
 type Flow = { coverage: string; bars: { time: number; rows: Row[] }[] };
 function parseFlow(value: unknown): Flow {
@@ -16,8 +17,10 @@ function parseFlow(value: unknown): Flow {
   return { coverage: v.coverage, bars: v.bars };
 }
 export function registerCapturedFootprint(): void {
+  for (const ID of [FOOTPRINT_STYLE, COMBINED_STYLE]) {
+  const combined = ID === COMBINED_STYLE;
   registerChartType({
-    id: ID, label: 'Footprint (Captured / Partial)', tickerModifier: false,
+    id: ID, label: combined ? 'CaliCells + Footprint (Experimental)' : 'Footprint (Captured / Partial)', tickerModifier: false,
     basePainting: 'candles',
     supports: facts => facts.ohlc !== false && facts.volume !== false,
     settings: { title: 'Captured Footprint', rows: [
@@ -112,10 +115,12 @@ export function registerCapturedFootprint(): void {
           }
           ctx.textAlign = 'left'; ctx.fillStyle = theme.textColor;
           ctx.fillText(total > 0 ? 'Captured OKX executions • PARTIAL • zoom for rows' : 'Footprint unavailable • actual OHLC only', 8, bounds.top + 15);
+          if (combined) ctx.fillText('CaliCells readings unavailable', 8, bounds.top + 43);
           if (total > 0 && settings.showDelta !== false) ctx.fillText(`Visible known delta ${delta.toPrecision(4)} • unknown ${unknown.toPrecision(4)}`, 8, bounds.top + 29);
           ctx.restore();
         },
       };
     },
   });
+  }
 }

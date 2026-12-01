@@ -4,7 +4,6 @@ import (
 	"math"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 )
