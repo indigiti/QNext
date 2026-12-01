@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"net/http"
 	"net/url"
@@ -326,7 +327,25 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ObserveLocalSynPlus delivers a shared-feed snapshot through the existing
+// live candle and volume reconciliation path without an HTTP round trip.
+func (h *WebSocketHandler) ObserveLocalSynPlus(snapshot research.SynPlusSnapshot) error {
+	if snapshot.Schema != research.SynPlusSnapshotSchema ||
+		strings.TrimSpace(snapshot.InstrumentID) == "" || snapshot.SnapshotAtMS <= 0 {
+		return fmt.Errorf("invalid SYN+ snapshot")
+	}
+	bridge := h.shadows[strings.ToUpper(strings.TrimSpace(snapshot.InstrumentID))]
+	if bridge == nil {
+		return fmt.Errorf("SYN+ market is not enabled")
+	}
+	return bridge.observe(snapshot)
+}
+
 func (h *WebSocketHandler) serveSynPlusSnapshot(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
+		http.Error(w, "SYN+ is owned by shared Upstox transport", http.StatusConflict)
+		return
+	}
 	if len(h.shadows) == 0 {
 		http.Error(w, "SYN+ shadow bridge unavailable", http.StatusServiceUnavailable)
 		return
