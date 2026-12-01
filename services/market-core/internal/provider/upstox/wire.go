@@ -163,7 +163,7 @@ func (c *WireClient) Run(
 		if ctx.Err() != nil {
 			c.Health.mark("STOPPED")
 		} else {
-			c.Health.mark("DISCONNECTED")
+			c.Health.disconnected()
 		}
 	}()
 
@@ -178,6 +178,7 @@ func (c *WireClient) Run(
 				return err
 			}
 			if err := connection.WriteBinary(ctx, payload); err != nil {
+				c.Health.mark("SUBSCRIPTION_FAILED")
 				return fmt.Errorf("send shared Upstox subscription: %w", err)
 			}
 		}
@@ -287,6 +288,7 @@ func (c *WireClient) Run(
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				c.Health.mark("SUBSCRIPTION_FAILED")
 				return fmt.Errorf("send Upstox subscription update: %w", writeErr)
 			}
 
@@ -296,11 +298,13 @@ func (c *WireClient) Run(
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				c.Health.mark("READ_FAILED")
 				return fmt.Errorf("read Upstox market frame: %w", result.err)
 			}
 			c.Health.frame()
 			if c.CaptureFrame != nil {
 				if captureErr := c.CaptureFrame(result.payload); captureErr != nil {
+					c.Health.mark("CAPTURE_FAILED")
 					return fmt.Errorf("capture Upstox frame: %w", captureErr)
 				}
 			}
@@ -309,15 +313,18 @@ func (c *WireClient) Run(
 			}
 			envelope, decodeErr := c.Decoder.Decode(result.payload)
 			if decodeErr != nil {
+				c.Health.mark("DECODE_FAILED")
 				return fmt.Errorf("decode Upstox frame: %w", decodeErr)
 			}
 			c.Health.decode()
 			ticks, handleErr := c.normalizeFrame(envelope)
 			if handleErr != nil {
+				c.Health.mark("NORMALIZE_FAILED")
 				return handleErr
 			}
 			for _, tick := range ticks {
 				if sinkErr := onTick(tick); sinkErr != nil {
+					c.Health.mark("DELIVERY_FAILED")
 					return fmt.Errorf("deliver normalized tick: %w", sinkErr)
 				}
 				c.Health.tick()
