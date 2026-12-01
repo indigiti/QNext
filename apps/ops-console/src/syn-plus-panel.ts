@@ -142,6 +142,7 @@ function ensurePanel() {
     </div>
     <div id="syn-plus-summary" class="status-grid"></div>
     <div id="syn-plus-quality" class="feed-provider-grid"></div>
+    <div id="syn-plus-diagnostics" class="feed-provider-card" style="margin-top: .8rem" aria-live="polite">Loading runtime diagnostics…</div>
 
     <div class="line" style="margin-top: 1.2rem">
       <div>
@@ -174,7 +175,7 @@ function ensurePanel() {
   `;
   feedCard.insertAdjacentElement('afterend', panel);
   panel.querySelector<HTMLButtonElement>('#refresh-syn-plus')?.addEventListener('click', () => {
-    void loadAll();
+    void loadAll(true);
   });
   panel.querySelector<HTMLButtonElement>('#syn-paper-enable')?.addEventListener('click', () => {
     void paperControl('enable');
@@ -397,8 +398,50 @@ async function loadFeed() {
   }
 }
 
-async function loadAll() {
-  await Promise.all([loadFeed(), loadPaper()]);
+type RuntimeDiagnostic = {
+  process?: string;
+  pid?: number | null;
+  log_readable?: boolean;
+  log_age_seconds?: number | null;
+  events?: { stage: string; code: string; logged_at?: string | null; valid?: number; rejected?: number }[];
+};
+
+let diagnosticsPending = false;
+let diagnosticsCheckedAt = 0;
+
+async function loadDiagnostics(force = false) {
+  const output = ensurePanel()?.querySelector<HTMLElement>('#syn-plus-diagnostics');
+  if (!output || diagnosticsPending || (!force && Date.now() - diagnosticsCheckedAt < 15_000)) return;
+  diagnosticsPending = true;
+  diagnosticsCheckedAt = Date.now();
+  try {
+    const base = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
+    const separator = base.includes('?') ? '&' : '?';
+    const response = await fetch(`${base}${separator}route=${encodeURIComponent('/syn-plus-diagnostics')}`, {
+      headers: { Accept: 'application/json', 'X-QNext-Admin-Request': '1' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json() as RuntimeDiagnostic;
+    const events = (data.events ?? []).slice(-12).reverse();
+    output.innerHTML = `
+      <div class="line"><strong>SYN+ RUNTIME DIAGNOSTICS</strong>${badge(data.process === 'RUNNING', data.process ?? 'UNKNOWN')}</div>
+      <div class="feed-kv"><span>Collector PID</span><strong>${escapeHTML(data.pid ?? 'Not observed')}</strong></div>
+      <div class="feed-kv"><span>Collector log</span><strong>${data.log_readable ? 'READABLE' : 'NOT AVAILABLE'}</strong></div>
+      <div class="feed-kv"><span>Last log activity</span><strong>${data.log_age_seconds == null ? 'Unknown' : escapeHTML(data.log_age_seconds + 's ago')}</strong></div>
+      <p class="muted">Recent events (newest first; timestamps use server log time). Historical events are not proof of current feed health.</p>
+      ${events.length ? events.map(event => `<div class="feed-kv"><span>${escapeHTML(event.logged_at ?? '—')} · ${escapeHTML(event.stage)}</span><strong>${escapeHTML(event.code)}${event.valid == null ? '' : ` · ${escapeHTML(event.valid)} valid / ${escapeHTML(event.rejected)} rejected`}</strong></div>`).join('') : '<p class="muted">No recognized collector events. Check the supervisor, permissions and service configuration.</p>'}
+    `;
+  } catch (error) {
+    output.textContent = `SYN+ diagnostics unavailable: ${(error as Error).message}`;
+  } finally {
+    diagnosticsPending = false;
+  }
+}
+
+async function loadAll(forceDiagnostics = false) {
+  await Promise.all([loadFeed(), loadPaper(), loadDiagnostics(forceDiagnostics)]);
 }
 
 function start() {
