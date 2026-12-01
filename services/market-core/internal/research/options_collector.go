@@ -156,6 +156,20 @@ func (c *OptionsCollector) ObserveState(update ResearchStateUpdate) error {
 	return nil
 }
 
+// ResetLiveState drops incomplete option snapshots rather than flushing
+// a stale basket across a research restart.
+func (c *OptionsCollector) ResetLiveState() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.state)
+	c.sortedKeys = nil
+	c.spot = 0
+	c.lastSource = 0
+	for interval := range c.buckets {
+		c.buckets[interval] = time.Time{}
+	}
+}
+
 func (c *OptionsCollector) Close() error {
 	c.mu.Lock()
 	if c.closed {

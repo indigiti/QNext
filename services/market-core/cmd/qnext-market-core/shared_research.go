@@ -81,7 +81,16 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return err
 	}
 
-	worker := research.NewSharedLiveResearch()
+	worker := research.NewSharedResearchSupervisor(func(worker *research.SharedLiveResearch) {
+		worker.ValidateDemand = func(demand map[string]upstox.SubscriptionMode) error {
+			return upstox.ValidateStandardSharedDemand(upstox.SharedSubscriptionDemand{
+				Production: subscriptions.ProductionDemand(),
+				Research:   demand,
+			})
+		}
+		worker.WatchdogActive = regularMarketSessionActive
+		worker.OptionTimeout = 30 * time.Second
+	})
 	tracker.SetFlowSource("shared_research", func() any { return worker.Status() })
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
 		return upstox.SharedSubscriptionDemand{Production: subscriptions.ProductionDemand(), Research: worker.Demand()}
@@ -92,9 +101,15 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		defer store.Close()
 		defer options.Close()
 		defer plus.Close()
-		hub := research.NewResearchStateHub(options, plus)
-		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, hub); err != nil && ctx.Err() == nil {
-			log.Printf("shared SYN+ research halted: %v", err)
+		reset := func() upstox.ResearchSink {
+			options.ResetLiveState()
+			plus.ResetLiveState()
+			return research.NewResearchStateHub(options, plus)
+		}
+		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
+			log.Printf("shared SYN+ research recovering: %v", err)
+		}); err != nil && ctx.Err() == nil {
+			log.Printf("shared SYN+ supervisor stopped: %v", err)
 		}
 	}()
 	log.Printf("shared Upstox transport enabled for %s; SYN+ uses existing market feed", market.Symbol)
