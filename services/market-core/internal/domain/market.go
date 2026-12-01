@@ -36,6 +36,10 @@ func QualityRank(value Quality) int {
 }
 
 type Tick struct {
+	// TradeID and AggressorSide are populated only for identified executions.
+	TradeID       string `json:",omitempty"`
+	AggressorSide string `json:",omitempty"`
+
 	InstrumentID     string
 	Provider         string
 	Price            float64

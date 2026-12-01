@@ -9,3 +9,7 @@ Next gate: define versioned, immutable instrument/timeframe/horizon/model readin
 Footprint and combined chart styles remain blocked on shared trade-event provenance, side/price/quantity capture, and aggregation/recovery certification. Upstox observed updates are not complete executions; synthetic futures proxy must not be painted as native SYN+ trades. Reuse existing VPVR only with explicit OHLCV-estimate labeling, then add trade-based profile when native data is certified.
 
 References: https://github.com/LuxAlgo/Vela/blob/v0.10.14/docs/contributing/plugin-sdk.md and https://github.com/zadescoxp/calibrain-harness/blob/master/web-next/components/CaliCells.ts (concept reference; independently implemented).
+
+## Stage 2 research primitives
+
+The empirical reading estimator is research-only, uses non-overlapping prior outcomes with explicit availability timestamps, and withholds below 30 samples. It is not a trained or calibrated forecast and is not wired to the chart. OKX normalized ticks preserve executed trade ID and side (unknown remains unknown). A bounded snapshot profile kernel computes volume at price, known delta, unknown quantity, POC and contiguous observed-row value area for identified executions. It is not yet subscribed, persisted, or exposed through API; completeness and reconnect coverage remain mandatory. No native footprint/combined menu registration until the data service exists. No Upstox or synthetic feed changes.

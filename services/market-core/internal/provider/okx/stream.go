@@ -29,6 +29,7 @@ type tradeMessage struct {
 		Px      string `json:"px"`
 		Sz      string `json:"sz"`
 		Ts      string `json:"ts"`
+		Side    string `json:"side"`
 	} `json:"data"`
 }
 
@@ -232,7 +233,12 @@ func (s Stream) once(ctx context.Context, contract Contract, sink func(string, d
 			if canonicalID == "" {
 				canonicalID = InstrumentID
 			} // backwards compatible X-Perp
+			side := strings.ToUpper(strings.TrimSpace(t.Side))
+			if side != "BUY" && side != "SELL" {
+				side = "UNKNOWN"
+			}
 			tick := domain.Tick{
+				TradeID: id, AggressorSide: side,
 				InstrumentID: canonicalID, Provider: ProviderName,
 				Price: price, Quantity: size * contract.ContractValue,
 				EventTime: time.UnixMilli(ms).UTC(), TradeTime: time.UnixMilli(ms).UTC(),
