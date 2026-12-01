@@ -35,7 +35,11 @@ func (d GorillaDialer) Dial(ctx context.Context, rawURI string) (BinaryConnectio
 		_ = response.Body.Close()
 	}
 	if err != nil {
-		return nil, err
+		if response != nil && response.StatusCode >= 400 {
+			return nil, providerHTTPError("Upstox websocket handshake", response, time.Now())
+		}
+		// Gorilla errors can include the one-time authorization URI.
+		return nil, errors.New("Upstox websocket handshake failed")
 	}
 	return &gorillaConnection{connection: connection}, nil
 }

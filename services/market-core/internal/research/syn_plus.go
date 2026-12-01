@@ -189,6 +189,17 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 	return nil
 }
 
+// ResetLiveState discards incomplete research state after a consumer gap.
+// Keep chart sequence and persisted history; never synthesize missed prices.
+func (c *SynPlusCollector) ResetLiveState() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.legs)
+	c.spot = 0
+	c.lastBucket = time.Time{}
+	c.lastSource = 0
+}
+
 func (c *SynPlusCollector) Close() error {
 	c.mu.Lock()
 	if c.closed {

@@ -3,6 +3,7 @@ package research
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,22 @@ type SharedLiveResearch struct {
 	stage   atomic.Pointer[string]
 	last    atomic.Int64
 	drops   atomic.Uint64
+
+	// Configured before Run starts; the wire never changes these hooks.
+	ValidateDemand func(map[string]upstox.SubscriptionMode) error
+	WatchdogActive func(time.Time) bool
+	OptionTimeout  time.Duration
+	UnderlyingKey  string
+
+	lastFull   atomic.Int64
+	restStatus atomic.Int64
+	retryAt    atomic.Int64
+	planInfo   atomic.Pointer[sharedPlanInfo]
+}
+
+type sharedPlanInfo struct {
+	current, next string
+	full, greeks  int
 }
 
 func NewSharedLiveResearch() *SharedLiveResearch {
@@ -42,16 +59,34 @@ func (r *SharedLiveResearch) Status() map[string]any {
 	if value := r.stage.Load(); value != nil {
 		stage = *value
 	}
-	return map[string]any{
+	status := map[string]any{
 		"stage": stage, "failed": r.failed.Load(), "queued": len(r.frames),
 		"capacity": cap(r.frames), "dropped": r.drops.Load(),
 		"last_processed_ms": r.last.Load(), "desired_keys": len(r.Demand()),
+		"last_full_option_ms": r.lastFull.Load(), "contract_http_status": r.restStatus.Load(),
+		"retry_at_ms": r.retryAt.Load(),
 	}
+	if plan := r.planInfo.Load(); plan != nil {
+		status["current_expiry"] = plan.current
+		status["next_expiry"] = plan.next
+		status["full_keys"] = plan.full
+		status["greek_keys"] = plan.greeks
+	}
+	return status
 }
 
 func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 	if r.failed.Load() {
 		return
+	}
+	// Contract lookup is synchronous in the worker. Before subscription,
+	// unrelated production traffic cannot help discovery and must not fill
+	// the mailbox. Preserve the full normal stream once demand is active.
+	if r.UnderlyingKey != "" && len(r.Demand()) == 0 {
+		feed, ok := frame.Feeds[r.UnderlyingKey]
+		if !ok || feed.LTPC == nil || feed.LTPC.LTP <= 0 {
+			return
+		}
 	}
 	select {
 	case r.frames <- frame:
@@ -90,6 +125,11 @@ func (r *SharedLiveResearch) signal() {
 
 func (r *SharedLiveResearch) setPlan(plan upstox.ResearchPlan) {
 	demand := upstox.ResearchDemand(plan)
+	r.planInfo.Store(&sharedPlanInfo{
+		current: plan.CurrentExpiry, next: plan.NextExpiry,
+		full: len(plan.FullKeys), greeks: len(plan.GreekKeys),
+	})
+	r.lastFull.Store(0)
 	r.demand.Store(&demand)
 	r.signal()
 }
@@ -102,7 +142,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	defer func() {
 		if ctx.Err() != nil {
 			r.mark("STOPPED")
-		} else if stage := r.stage.Load(); stage == nil || *stage != "QUEUE_OVERFLOW" {
+		} else if stage := r.stage.Load(); stage == nil || (*stage != "QUEUE_OVERFLOW" && *stage != "OPTION_FEED_STALE" && *stage != "SINK_FAILED") {
 			r.mark("HALTED")
 		}
 		r.failed.Store(true)
@@ -114,6 +154,8 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	var contracts []upstox.OptionContract
 	var plan upstox.ResearchPlan
 	var nextAttempt time.Time
+	var lastFullAt, lastSpotAt time.Time
+	var failures int
 	var day string
 	var spot float64
 	for {
@@ -135,22 +177,41 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				r.setPlan(plan)
 				day = currentDay
 				spot = 0
+				lastFullAt, lastSpotAt = time.Time{}, time.Time{}
+				// Keep a provider-directed cooldown across the date boundary.
+				if !now.Before(nextAttempt) {
+					nextAttempt = time.Time{}
+					r.retryAt.Store(0)
+				}
 			}
 			feed, spotPresent := frame.Feeds[underlying]
 			if spotPresent && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 				spot = feed.LTPC.LTP
+				lastSpotAt = now
 			}
 			if plan.CurrentExpiry != "" {
-				if err := sink.Observe(frame, plan); err != nil {
-					return err
-				}
-				r.last.Store(time.Now().UnixMilli())
-				for key := range frame.Feeds {
-					if _, ok := plan.Contracts[key]; ok {
+				for key, option := range frame.Feeds {
+					contract, selected := plan.Contracts[key]
+					if selected && contract.Expiry == plan.CurrentExpiry && option.FullFeed != nil && option.FullFeed.LTPC != nil {
+						lastFullAt = now
+						r.lastFull.Store(now.UnixMilli())
 						r.mark("OPTION_FRAMES_RECEIVED")
 						break
 					}
 				}
+				// A healthy spot stream does not prove that the option lane
+				// is alive. Recover only during the configured live session.
+				if r.OptionTimeout > 0 && r.WatchdogActive != nil && r.WatchdogActive(now) &&
+					!lastSpotAt.IsZero() && now.Sub(lastSpotAt) <= 10*time.Second &&
+					!lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
+					r.mark("OPTION_FEED_STALE")
+					return errors.New("current expiry full option feed is stale")
+				}
+				if err := sink.Observe(frame, plan); err != nil {
+					r.mark("SINK_FAILED")
+					return err
+				}
+				r.last.Store(time.Now().UnixMilli())
 			}
 			if spot <= 0 || now.Before(nextAttempt) {
 				continue
@@ -162,11 +223,26 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				contracts, err = source.Contracts(requestCtx, token, underlying)
 				cancel()
 				if err != nil || len(contracts) == 0 {
-					r.mark("CONTRACT_LOOKUP_FAILED")
+					status := upstox.ProviderHTTPStatus(err)
+					r.restStatus.Store(int64(status))
+					switch status {
+					case http.StatusTooManyRequests:
+						r.mark("CONTRACT_RATE_LIMITED")
+					case http.StatusUnauthorized, http.StatusForbidden:
+						r.mark("CONTRACT_ACCESS_BLOCKED")
+					default:
+						r.mark("CONTRACT_LOOKUP_FAILED")
+					}
+					failures++
 					contracts = nil
-					nextAttempt = now.Add(15 * time.Second)
+					delay := 15 * time.Second * time.Duration(1<<min(failures-1, 4))
+					nextAttempt = time.Now().Add(upstox.ProviderRetryDelay(err, delay))
+					r.retryAt.Store(nextAttempt.UnixMilli())
 					continue
 				}
+				failures = 0
+				r.restStatus.Store(http.StatusOK)
+				r.retryAt.Store(0)
 			}
 			if plan.CurrentExpiry != "" {
 				if !spotPresent {
@@ -182,15 +258,27 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			if err != nil {
 				r.mark("PLAN_FAILED")
 				contracts = nil
-				nextAttempt = now.Add(15 * time.Second)
+				nextAttempt = now.Add(30 * time.Second)
+				r.retryAt.Store(nextAttempt.UnixMilli())
 				continue
 			}
+			if r.ValidateDemand != nil {
+				if err := r.ValidateDemand(upstox.ResearchDemand(next)); err != nil {
+					r.mark("CAPACITY_REJECTED")
+					nextAttempt = now.Add(30 * time.Second)
+					r.retryAt.Store(nextAttempt.UnixMilli())
+					continue
+				}
+			}
+			r.retryAt.Store(0)
 			wasEmpty := plan.CurrentExpiry == ""
 			plan = next
 			r.setPlan(plan)
+			lastFullAt = now
 			r.mark("WAITING_OPTION_FRAMES")
 			if wasEmpty {
 				if err := sink.Observe(frame, plan); err != nil {
+					r.mark("SINK_FAILED")
 					return err
 				}
 			}

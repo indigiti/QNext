@@ -113,7 +113,7 @@ func (s *Supervisor) Run(
 			err = errors.New("Upstox market stream ended unexpectedly")
 		}
 
-		if err := sleep(ctx, backoff); err != nil {
+		if err := sleep(ctx, ProviderRetryDelay(err, backoff)); err != nil {
 			return err
 		}
 
