@@ -31,6 +31,11 @@ func main() {
 	}
 	storageRoot := env("QNEXT_STORAGE_ROOT", "./storage")
 	go superviseSynPlusPaperRuntime(ctx, storageRoot, market.Symbol)
+	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
+		log.Print("SYN+ diagnostic stage=SHARED_TRANSPORT")
+		<-ctx.Done()
+		return
+	}
 
 	store, err := research.NewJSONLStore(storageRoot)
 	if err != nil {
