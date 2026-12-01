@@ -27,5 +27,6 @@ export function caliStylePatch(preset: CaliStylePreset): Pick<ChartState,'priceS
 export function applyCaliStyleToState(chart: ChartState, preset: CaliStylePreset): ChartState {
   const config=record(chart.rendererConfig)?chart.rendererConfig:{};
   const types=record(config.chartTypes)?config.chartTypes:{};
-  return {...chart,priceStyle:preset.style,rendererConfig:{...config,chartTypes:{...types,[preset.style]:{...(record(types[preset.style])?types[preset.style]:{}),...preset.settings}}}};
+  const prior=types[preset.style];
+  return {...chart,priceStyle:preset.style,rendererConfig:{...config,chartTypes:{...types,[preset.style]:{...(record(prior)?prior:{}),...preset.settings}}}};
 }

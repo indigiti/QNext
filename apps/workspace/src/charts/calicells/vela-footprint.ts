@@ -37,6 +37,7 @@ function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow:
   const range = coords.visibleLogicalRange();
   const byTime = new Map(flow.bars.map(b => [b.time,b.rows]));
   const visible: PriceRow[] = [];
+  const proxy = flow.coverage === 'FUTURES_PROXY_ESTIMATED';
   ctx.save(); ctx.beginPath(); ctx.rect(0,bounds.top,coords.width,bounds.height); ctx.clip();
   ctx.font = '10px sans-serif';
   for (let i=Math.max(0,Math.floor(range.from)); i<=Math.min(bars.length-1,Math.ceil(range.to)); i++) {
@@ -46,7 +47,7 @@ function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow:
     for (const row of byTime.get(b.time) ?? []) {
       visible.push(row);
       const y = coords.priceToY(row.price,scale,bounds);
-      if (profileOnly || !Number.isFinite(y) || Math.abs(y-previousY)<11 || coords.pxPerBar()<62) continue;
+      if (proxy || profileOnly || !Number.isFinite(y) || Math.abs(y-previousY)<11 || coords.pxPerBar()<62) continue;
       previousY=y;
       ctx.textAlign='right'; ctx.fillStyle='#ef4444'; ctx.fillText(row.sell.toPrecision(3),x-6,y);
       ctx.textAlign='left'; ctx.fillStyle='#22c55e'; ctx.fillText(row.buy.toPrecision(3),x+6,y);
@@ -55,6 +56,30 @@ function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow:
   }
   const area = typeof settings.valueAreaPct==='number' && Number.isFinite(settings.valueAreaPct) ? settings.valueAreaPct/100 : 0.7;
   const profile = buildVisibleProfile(visible,area);
+  if (proxy) {
+    // Independent reference-price inset. Never plot futures price/quantity on
+    // the synthetic chart's price scale, and never invent a buy/sell split.
+    status(ctx,args,profile?`Futures proxy • ESTIMATED / PARTIAL • ${flow.source_id}`:'Futures proxy unavailable',15);
+    if (profile) {
+      status(ctx,args,`Observed quantity ${profile.total.toPrecision(5)} • aggressor side unknown`,29);
+      if (profileOnly || settings.showProfile!==false) {
+        const width=Math.min(220,Math.max(110,coords.width*0.34)), left=Math.max(0,coords.width-width);
+        const top=bounds.top+Math.min(55,Math.max(0,bounds.height/5)), maxRows=Math.max(0,Math.min(6,Math.floor((bounds.height-(top-bounds.top)-36)/15)));
+        const rows=[...profile.rows].sort((a,b)=>(b.unknown-a.unknown)||(a.price-b.price)).slice(0,maxRows);
+        ctx.fillStyle='rgba(100,116,139,.16)';ctx.fillRect(left,top,width,30+rows.length*15);
+        ctx.fillStyle=args.theme.textColor;ctx.font='10px sans-serif';ctx.textAlign='left';
+        ctx.fillText('Futures price reference (not chart price)',left+4,top+12);
+        if(settings.showLevels!==false)ctx.fillText(`POC ${profile.poc.toPrecision(7)}  VA ${profile.val.toPrecision(7)}–${profile.vah.toPrecision(7)}`,left+4,top+25);
+        rows.forEach((r,i)=>{
+          const y=top+30+i*15;
+          ctx.fillStyle='rgba(56,189,248,.22)';ctx.fillRect(left+4,y,(width-8)*r.unknown/profile.max,12);
+          ctx.fillStyle=args.theme.textColor;ctx.textAlign='left';ctx.fillText(r.price.toPrecision(7),left+6,y+10);
+          ctx.textAlign='right';ctx.fillText(r.unknown.toPrecision(4),left+width-5,y+10);
+        });
+      }
+    }
+    ctx.restore();return;
+  }
   if (profile && (profileOnly || settings.showProfile!==false)) {
     for (const r of profile.rows) {
       const y=coords.priceToY(r.price,scale,bounds);

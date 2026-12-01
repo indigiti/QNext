@@ -27,17 +27,26 @@ type Entry struct {
 	Provider         string  `json:"provider"`
 	EventTimeMS      int64   `json:"event_time_ms"`
 	Quantity         float64 `json:"quantity"`
+	SourcePrice      float64 `json:"source_price,omitempty"`
 	CumulativeVolume float64 `json:"cumulative_volume"`
 	Sequence         uint64  `json:"sequence"`
 }
 
 type Ledger struct {
-	root string
-	mu   sync.Mutex
+	root     string
+	mu       sync.Mutex
+	observer func(domain.Tick, domain.Tick)
 }
 
 func New(root string) *Ledger {
 	return &Ledger{root: filepath.Join(root, "futures-volume-ledger")}
+}
+
+// SetObserver installs a nonblocking passive observer, after successful writes.
+func (l *Ledger) SetObserver(observer func(domain.Tick, domain.Tick)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.observer = observer
 }
 
 func validRecord(source, routed domain.Tick) bool {
@@ -64,6 +73,9 @@ func (l *Ledger) Record(source, routed domain.Tick) error {
 		EventTimeMS: source.EventTime.UTC().UnixMilli(),
 		Quantity:    routed.Quantity, CumulativeVolume: source.CumulativeVolume,
 		Sequence: source.Sequence,
+	}
+	if source.Price > 0 && !math.IsNaN(source.Price) && !math.IsInf(source.Price, 0) {
+		entry.SourcePrice = source.Price
 	}
 	data, err := json.Marshal(entry)
 	if err != nil {
@@ -92,7 +104,13 @@ func (l *Ledger) Record(source, routed domain.Tick) error {
 	if n != len(data) {
 		return io.ErrShortWrite
 	}
-	return errors.Join(syncErr, closeErr)
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		return err
+	}
+	if l.observer != nil {
+		l.observer(source, routed)
+	}
+	return nil
 }
 
 // Sum distinguishes a real source observation from an unknown zero.

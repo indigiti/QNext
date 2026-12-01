@@ -1,18 +1,20 @@
 export interface PriceRow { price: number; buy: number; sell: number; unknown: number }
-export interface Flow { coverage: string; bars: { time: number; rows: PriceRow[] }[] }
+export interface Flow { coverage: string; source_id?: string; bars: { time: number; rows: PriceRow[] }[] }
 export const EMPTY_FLOW: Flow = { coverage: 'UNAVAILABLE', bars: [] };
 export function parseFlow(value: unknown): Flow {
   const v = value as Partial<Flow> | null;
-  if (!v || v.coverage !== 'CAPTURED_PARTIAL' || !Array.isArray(v.bars) || v.bars.length > 240) return EMPTY_FLOW;
+  if (!v || (v.coverage !== 'CAPTURED_PARTIAL' && v.coverage !== 'FUTURES_PROXY_ESTIMATED') || !Array.isArray(v.bars) || v.bars.length > 240) return EMPTY_FLOW;
+  const proxy = v.coverage === 'FUTURES_PROXY_ESTIMATED';
+  if (proxy && (typeof v.source_id !== 'string' || !v.source_id || v.source_id.length > 128)) return EMPTY_FLOW;
   let count = 0;
   const times = new Set<number>();
   for (const b of v.bars) {
     if (!b || !Number.isSafeInteger(b.time) || times.has(b.time) || !Array.isArray(b.rows)) return EMPTY_FLOW;
     times.add(b.time);
     count += b.rows.length;
-    if (count > 8192 || b.rows.some(r => !r || ![r.price, r.buy, r.sell, r.unknown].every(Number.isFinite) || r.price <= 0 || Math.min(r.buy, r.sell, r.unknown) < 0)) return EMPTY_FLOW;
+    if (count > 8192 || b.rows.some(r => !r || ![r.price, r.buy, r.sell, r.unknown].every(Number.isFinite) || r.price <= 0 || Math.min(r.buy, r.sell, r.unknown) < 0 || (proxy && (r.buy !== 0 || r.sell !== 0)))) return EMPTY_FLOW;
   }
-  return { coverage: v.coverage, bars: v.bars };
+  return { coverage: v.coverage, source_id: v.source_id, bars: v.bars };
 }
 export function buildVisibleProfile(rows: Iterable<PriceRow>, fraction: number) {
   const byPrice = new Map<number, PriceRow>();

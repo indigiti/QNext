@@ -18,5 +18,7 @@ describe('research data contract', () => {
     expect(p.poc).toBe(100);expect(p.val).toBe(100);expect(p.vah).toBe(100);
     expect(parseFlow({coverage:'CAPTURED_PARTIAL',bars:[{time:1,rows}]}).bars).toHaveLength(1);
     expect(parseFlow({coverage:'CAPTURED_PARTIAL',bars:[{time:1,rows:[{...rows[0],buy:-1}]}]}).bars).toHaveLength(0);
+    expect(parseFlow({coverage:'FUTURES_PROXY_ESTIMATED',source_id:'FUT',bars:[{time:1,rows}]}).bars).toHaveLength(0);
+    expect(parseFlow({coverage:'FUTURES_PROXY_ESTIMATED',source_id:'FUT',bars:[{time:1,rows:[{price:100,buy:0,sell:0,unknown:5}]}]}).source_id).toBe('FUT');
   });
 });

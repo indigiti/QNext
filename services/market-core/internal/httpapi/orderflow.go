@@ -26,9 +26,17 @@ func (s *Server) orderFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	instrument, ok := s.options.Symbols.Instrument(id)
-	if !ok || instrument.Synthetic || instrument.Exchange != "OKX" {
-		writeJSON(w, http.StatusOK, map[string]any{"coverage": "UNAVAILABLE", "bars": []any{}})
+	if ok && !instrument.Synthetic && instrument.Exchange == "OKX" {
+		writeJSON(w, http.StatusOK, s.options.OrderFlow.Read(id, from, to, step))
 		return
 	}
-	writeJSON(w, http.StatusOK, s.options.OrderFlow.Read(id, from, to, step))
+	target := s.options.VolumeAliases[id]
+	if target == "" && ok && instrument.AssetClass == "INDEX" {
+		target = id
+	}
+	if ok && target != "" {
+		writeJSON(w, http.StatusOK, s.options.OrderFlow.ReadProxy(target, from, to, step))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"coverage": "UNAVAILABLE", "bars": []any{}})
 }

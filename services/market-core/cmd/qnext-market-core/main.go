@@ -276,6 +276,7 @@ func main() {
 	}
 
 	var capturedFlow orderflow.Recent
+	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	handler := httpapi.New(store, httpapi.Options{
 		OrderFlow: &capturedFlow,
@@ -363,6 +364,7 @@ func main() {
 				"resilience":              resilienceMetrics.Snapshot(),
 				"gap_recovery":            gapRecoveryTracker.Snapshot(),
 				"raw_retention":           rawRetention.Snapshot(),
+				"order_flow":              capturedFlow.Stats(),
 				"live_integrity":          integrityStatus,
 				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
 				"direct_feeds":            map[string]any{"feeds": directStates, "config_error": directConfigError},
