@@ -400,6 +400,7 @@ async function loadFeed() {
 
 type RuntimeDiagnostic = {
   process?: string;
+  transport_mode_marker?: 'SHARED' | 'LEGACY' | 'UNKNOWN';
   pid?: number | null;
   log_readable?: boolean;
   log_age_seconds?: number | null;
@@ -427,6 +428,8 @@ async function loadDiagnostics(force = false) {
     const events = (data.events ?? []).slice(-12).reverse();
     output.innerHTML = `
       <div class="line"><strong>SYN+ RUNTIME DIAGNOSTICS</strong>${badge(data.process === 'RUNNING', data.process ?? 'UNKNOWN')}</div>
+      <div class="feed-kv"><span>Deployment transport marker</span><strong>${escapeHTML(data.transport_mode_marker ?? 'UNKNOWN')}</strong></div>
+      <p class="muted">${data.transport_mode_marker === 'SHARED' ? 'Collector is intended for paper runtime only; verify the live shared worker on Dashboard. Older collector failures are historical.' : 'Legacy or unverified transport; check the deployment configuration.'}</p>
       <div class="feed-kv"><span>Collector PID</span><strong>${escapeHTML(data.pid ?? 'Not observed')}</strong></div>
       <div class="feed-kv"><span>Collector log</span><strong>${data.log_readable ? 'READABLE' : 'NOT AVAILABLE'}</strong></div>
       <div class="feed-kv"><span>Last log activity</span><strong>${data.log_age_seconds == null ? 'Unknown' : escapeHTML(data.log_age_seconds + 's ago')}</strong></div>

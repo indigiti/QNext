@@ -274,6 +274,14 @@ load_runtime_environment() {
     set +a
   fi
 
+  # Shared ownership is the packaged runtime default. An explicit 0 in
+  # secrets/qnext.env is a controlled rollback to the legacy collector.
+  export QNEXT_SHARED_UPSTOX="${QNEXT_SHARED_UPSTOX:-1}"
+  case "$QNEXT_SHARED_UPSTOX" in
+    0|1) ;;
+    *) echo "QNEXT_SHARED_UPSTOX must be 0 or 1" >&2; return 2 ;;
+  esac
+
   export QNEXT_DATA_COLLECTOR_MARKET="${QNEXT_DATA_COLLECTOR_MARKET:-NIFTY}"
   export QNEXT_DATA_COLLECTOR_WING_STRIKES="${QNEXT_DATA_COLLECTOR_WING_STRIKES:-20}"
   export QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES="${QNEXT_DATA_COLLECTOR_FULL_WING_STRIKES:-5}"
@@ -333,12 +341,12 @@ start_collector() {
 
 start_service() {
   BINARY="$(resolve_binary || true)"
-  load_runtime_environment
+  load_runtime_environment || return 2
 
   # Switching transport ownership must restart both processes before either
   # new owner can write research history. Absent marker means legacy mode.
   local shared_mode=0 previous_mode=0
-  [[ "${QNEXT_SHARED_UPSTOX:-0}" != "1" ]] || shared_mode=1
+  [[ "$QNEXT_SHARED_UPSTOX" != "1" ]] || shared_mode=1
   if [[ -s "$PRIVATE_ROOT/run/shared-upstox.mode" ]]; then
     previous_mode="$(cat "$PRIVATE_ROOT/run/shared-upstox.mode")"
   fi
@@ -392,6 +400,7 @@ start_service() {
   fi
 
   printf '%s\n' "$shared_mode" > "$PRIVATE_ROOT/run/shared-upstox.mode"
+  printf '%s Upstox transport mode=%s\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" "$shared_mode" >>"$LOG_FILE"
   if ! start_collector; then
     echo "QNext Data Collector is unavailable; Market Core remains active" >>"$COLLECTOR_LOG_FILE"
   fi

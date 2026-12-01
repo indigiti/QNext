@@ -247,7 +247,7 @@ final class OpsController
         $events = [];
         $patterns = [
             '/SYN\+ diagnostic startup=(MISSING_BINARY|MISSING_TOKEN)\b/' => 'startup',
-            '/SYN\+ diagnostic stage=(AUTHORIZING|CONNECTING|WAITING_SPOT|FETCHING_CONTRACTS|BUILDING_PLAN|SUBSCRIBING_OPTIONS|WAITING_OPTION_FRAMES|OPTION_FRAMES_RECEIVED|ATM_REPLAN)\b/' => 'feed',
+            '/SYN\+ diagnostic stage=(AUTHORIZING|CONNECTING|WAITING_SPOT|FETCHING_CONTRACTS|BUILDING_PLAN|SUBSCRIBING_OPTIONS|WAITING_OPTION_FRAMES|OPTION_FRAMES_RECEIVED|ATM_REPLAN|SHARED_TRANSPORT)\b/' => 'feed',
             '/SYN\+ diagnostic snapshot quality=(GOOD|DEGRADED|STALE|INVALID)\b/' => 'snapshot',
             '/SYN\+ diagnostic bridge=(DELIVERED)\b/' => 'bridge',
         ];
@@ -296,9 +296,11 @@ final class OpsController
             }
         }
 
+        $mode = trim((string) @file_get_contents($root . '/run/shared-upstox.mode', false, null, 0, 8));
         $modified = @filemtime($logPath);
         return [
             'process' => $process,
+            'transport_mode_marker' => $mode === '1' ? 'SHARED' : ($mode === '0' ? 'LEGACY' : 'UNKNOWN'),
             'pid' => $pid,
             'log_readable' => is_readable($logPath),
             'log_age_seconds' => is_int($modified) ? max(0, time() - $modified) : null,
