@@ -1,6 +1,7 @@
 package upstox
 
 import (
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -21,8 +22,21 @@ type WireHealth struct {
 
 func (h *WireHealth) mark(stage string) {
 	if h != nil {
+		if previous := h.stage.Load(); previous != nil && *previous == stage {
+			return
+		}
 		h.stage.Store(&stage)
 	}
+}
+
+func (h *WireHealth) disconnected() {
+	if h == nil {
+		return
+	}
+	if stage := h.stage.Load(); stage != nil && strings.HasSuffix(*stage, "_FAILED") {
+		return
+	}
+	h.mark("DISCONNECTED")
 }
 
 func (h *WireHealth) Snapshot() map[string]any {
