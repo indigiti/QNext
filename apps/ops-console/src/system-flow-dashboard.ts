@@ -49,6 +49,7 @@ export function systemFlowMarkup(): string {
       <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
       <div><small>Research queue</small><strong id="flow-queue">—</strong></div>
+      <div><small>Upstox sockets</small><strong id="flow-upstox-sockets">—</strong></div>
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
     </div>
     <p class="flow-note">Feed sample: 5 seconds · persisted health: 15 seconds · updates pause when this page is hidden.
@@ -113,7 +114,10 @@ function render(): void {
   if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : issue?.state ?? 'live';
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
-  set('flow-mode', r ? 'Shared worker configured' : t?.system_flow?.upstox ? 'Shared worker not observed' : 'Not reported');
+  const wire = t?.system_flow?.upstox;
+  set('flow-upstox-sockets', wire?.pool ? (wire.active_connections ?? '—') + ' / ' + (wire.desired_connections ?? '—') + ' active · max ' + (wire.max_connections ?? '—') :
+    wire?.active != null ? (wire.active ? '1 active' : '0 active') : '—');
+  set('flow-mode', r ? (wire?.pool ? 'Shared pool configured' : 'Shared worker configured') : t?.system_flow?.upstox ? 'Shared worker not observed' : 'Not reported');
   set('flow-sample', liveFeed ? new Date(lastFeed).toLocaleTimeString() : 'Unavailable');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');

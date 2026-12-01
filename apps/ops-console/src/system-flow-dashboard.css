@@ -74,7 +74,7 @@
   content:'↘'; position:absolute; pointer-events:none; color:var(--flow-state-color);
   font-size:22px; right:-24px; bottom:-25px; line-height:24px;
 }
-.ops-control-room .flow-sideband { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.ops-control-room .flow-sideband { grid-template-columns:repeat(5,minmax(0,1fr)); }
 .ops-control-room .flow-note { font-size:.75rem; color:var(--flow-muted); line-height:1.5; margin:0; }
 .ops-control-room .flow-links { display:flex; gap:8px; flex-wrap:wrap; }
 .ops-control-room .flow-links button { background:var(--flow-panel); color:var(--flow-text); border:1px solid var(--flow-line); border-radius:7px; font-size:.8rem; padding:8px 12px; }

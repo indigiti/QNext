@@ -44,6 +44,21 @@ describe('live system flow evidence', () => {
     expect(state('storage', feed, { ...healthy, present: 4, missing: 1 })).toBe('degraded');
   });
 
+  it('does not hide a failed pool slot behind fresh frames from another', () => {
+    const partial: FlowFeed = { telemetry: { ...feed.telemetry, system_flow: {
+      ...feed.telemetry?.system_flow,
+      upstox: { pool: true, stage: 'DEGRADED', active_connections: 1, desired_connections: 2,
+        last_frame_ms: now - 100, last_decoded_ms: now - 100,
+        slots: [{ slot: 1, active: true, stage: 'CONNECTED', last_frame_ms: now - 100 },
+          { slot: 2, active: false, stage: 'READ_FAILED' }] },
+    } } };
+    expect(state('wire', partial)).toBe('degraded');
+    expect(state('receive', partial)).toBe('degraded');
+    expect(state('decode', partial)).toBe('degraded');
+    expect(state('price', partial)).toBe('live');
+    expect(buildFlow(partial, healthy, symbol, now)[0].detail).toContain('1/2 active');
+  });
+
   it('distinguishes account throttling from healthy spot ingestion', () => {
     const blocked: FlowFeed = { telemetry: { ...feed.telemetry, system_flow: {
       upstox: feed.telemetry?.system_flow?.upstox,

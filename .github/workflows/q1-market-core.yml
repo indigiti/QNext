@@ -48,6 +48,11 @@ jobs:
       - name: Race + certification tests
         run: go test -race ./...
 
+      - name: Pool lifecycle repeat and planner benchmark
+        run: |
+          go test ./internal/provider/upstox -run '^TestPool' -count=20
+          go test ./internal/provider/upstox -run '^$' -bench '^BenchmarkPlanSharedPoolRotation$' -benchtime=100ms -benchmem
+
       - name: Build market core
         run: go build ./cmd/qnext-market-core
 

@@ -755,6 +755,10 @@ func runMarket(
 		WatchdogActive:    regularMarketSessionActive,
 		Health:            &upstox.WireHealth{},
 	}
+	poolPolicy, poolEnabled, err := upstoxPoolPolicy()
+	if err != nil {
+		return err
+	}
 	feedTracker.SetFlowSource("upstox", func() any { return wire.Health.Snapshot() })
 	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
 		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
@@ -781,6 +785,23 @@ func runMarket(
 	}
 
 	request := subscriptions.Snapshot()
+	var runner upstox.StreamRunner = wire
+	if poolEnabled {
+		pool := &upstox.PoolRunner{
+			Wire:   wire,
+			Policy: poolPolicy,
+			OnRecoveryError: func(err error) {
+				log.Printf("Upstox pool gap recovery failed: %v", err)
+			},
+		}
+		feedTracker.SetFlowSource("upstox", func() any { return pool.Snapshot() })
+		runner = pool
+		if resilienceConfig == nil {
+			pool.Recovery = recovery
+			return pool.Run(ctx, accessToken, request, dedupe.Handle)
+		}
+		// Authority-switch recovery remains the sole owner in resilience mode.
+	}
 	if resilienceConfig == nil {
 		supervisor := &upstox.Supervisor{
 			Runner:          wire,
@@ -802,7 +823,7 @@ func runMarket(
 		dhanAccessToken,
 		registry,
 		store,
-		wire,
+		runner,
 		recovery,
 		request,
 		subscriptions.Snapshot,
