@@ -9,7 +9,6 @@ import (
 // WireHealth contains bounded process-local observations, not inferred
 // exchange availability. No provider URL or credentials are retained.
 type WireHealth struct {
-	active        atomic.Bool
 	stage         atomic.Pointer[string]
 	sessions      atomic.Uint64
 	frames        atomic.Uint64
@@ -19,6 +18,9 @@ type WireHealth struct {
 	lastDecoded   atomic.Int64
 	lastTick      atomic.Int64
 	subscriptions atomic.Int64
+	httpStatus    atomic.Int64
+	active        atomic.Bool
+	modeCounts    atomic.Pointer[map[SubscriptionMode]int]
 }
 
 func (h *WireHealth) mark(stage string) {
@@ -49,10 +51,12 @@ func (h *WireHealth) Snapshot() map[string]any {
 		stage = *value
 	}
 	return map[string]any{
-		"stage": stage, "active": h.active.Load(), "sessions": h.sessions.Load(), "frames": h.frames.Load(),
+		"stage": stage, "sessions": h.sessions.Load(), "frames": h.frames.Load(),
 		"decoded": h.decoded.Load(), "ticks": h.ticks.Load(),
 		"last_frame_ms": h.lastFrame.Load(), "last_decoded_ms": h.lastDecoded.Load(),
 		"last_tick_ms": h.lastTick.Load(), "subscriptions": h.subscriptions.Load(),
+		"http_status": h.httpStatus.Load(), "active": h.active.Load(),
+		"subscription_mode_counts": h.subscriptionModeCounts(),
 	}
 }
 
@@ -75,4 +79,23 @@ func (h *WireHealth) tick() {
 		h.ticks.Add(1)
 		h.lastTick.Store(time.Now().UnixMilli())
 	}
+}
+
+func (h *WireHealth) subscriptionModeCounts() map[SubscriptionMode]int {
+	if counts := h.modeCounts.Load(); counts != nil {
+		return *counts
+	}
+	return nil
+}
+
+func (h *WireHealth) observeSubscriptions(applied map[string]SubscriptionMode) {
+	if h == nil {
+		return
+	}
+	counts := make(map[SubscriptionMode]int)
+	for _, mode := range applied {
+		counts[mode]++
+	}
+	h.modeCounts.Store(&counts)
+	h.subscriptions.Store(int64(len(applied)))
 }

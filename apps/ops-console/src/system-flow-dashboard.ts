@@ -121,7 +121,7 @@ function render(): void {
   set('flow-sample', liveFeed ? new Date(lastFeed).toLocaleTimeString() : 'Unavailable');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');
-  set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.dropped ?? 0) + ' dropped' : '—');
+  set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.total_dropped ?? r.dropped ?? 0) + ' dropped' : '—');
   set('flow-connections', String(t?.runtime?.broker?.websocket_connections ?? '—'));
 }
 async function loadSymbols(): Promise<void> {

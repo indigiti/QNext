@@ -63,7 +63,7 @@ func (r *ResearchRunner) Run(
 		if err != nil && r.OnError != nil {
 			r.OnError(err)
 		}
-		timer := time.NewTimer(backoff)
+		timer := time.NewTimer(ProviderRetryDelay(err, backoff))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

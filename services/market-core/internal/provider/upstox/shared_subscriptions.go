@@ -2,8 +2,11 @@ package upstox
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // SharedSubscriptionDemand keeps the two strategy owners distinct while
@@ -61,6 +64,13 @@ func (d SharedSubscriptionDemand) Effective() (map[string]SubscriptionMode, erro
 	return result, nil
 }
 
+var sharedRequestSequence atomic.Uint64
+
+// The provider documents GUID as unique per request, not per connection.
+func sharedRequestGUID(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), sharedRequestSequence.Add(1))
+}
+
 // Reconcile produces only the wire changes needed to reach the desired
 // union. Pass nil applied after a new connection. The caller commits the
 // returned effective map only after every request has been sent successfully.
@@ -92,7 +102,7 @@ func (d SharedSubscriptionDemand) Reconcile(guid string, applied map[string]Subs
 	if len(removed) > 0 {
 		sort.Strings(removed)
 		requests = append(requests, SubscriptionRequest{
-			GUID: guid, Method: MethodUnsubscribe,
+			GUID: sharedRequestGUID(guid), Method: MethodUnsubscribe,
 			Data: SubscriptionData{InstrumentKeys: removed},
 		})
 	}
@@ -108,7 +118,7 @@ func (d SharedSubscriptionDemand) Reconcile(guid string, applied map[string]Subs
 			}
 			sort.Strings(keys)
 			requests = append(requests, SubscriptionRequest{
-				GUID: guid, Method: method,
+				GUID: sharedRequestGUID(guid), Method: method,
 				Data: SubscriptionData{Mode: mode, InstrumentKeys: keys},
 			})
 		}

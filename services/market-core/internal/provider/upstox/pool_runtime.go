@@ -444,6 +444,7 @@ func (p *PoolRunner) Snapshot() map[string]any {
 	defer s.mu.Unlock()
 	slots := make([]map[string]any, 0, len(s.slots))
 	var active, desired, applied int
+	modeCounts := make(map[SubscriptionMode]int)
 	var sessions, frames, decoded, ticks uint64
 	var lastFrame, lastDecoded, lastTick int64
 	for i, slot := range s.slots {
@@ -472,6 +473,9 @@ func (p *PoolRunner) Snapshot() map[string]any {
 			desired++
 		}
 		applied += len(slot.applied)
+		for _, mode := range slot.applied {
+			modeCounts[mode]++
+		}
 	}
 	stage := "WAITING"
 	if s.stopped {
@@ -484,7 +488,7 @@ func (p *PoolRunner) Snapshot() map[string]any {
 	return map[string]any{
 		"stage": stage, "pool": true, "max_connections": p.Policy.MaxConnections,
 		"active_connections": active, "desired_connections": desired,
-		"desired_keys": s.desiredKeys, "subscriptions": applied,
+		"desired_keys": s.desiredKeys, "subscriptions": applied, "subscription_mode_counts": modeCounts,
 		"plan_error": s.rejected, "repair_drops": s.repairDrops, "slots": slots,
 		"sessions": sessions, "frames": frames, "decoded": decoded, "ticks": ticks,
 		"last_frame_ms": lastFrame, "last_decoded_ms": lastDecoded, "last_tick_ms": lastTick,
