@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
@@ -46,6 +47,13 @@ type WireClient struct {
 	DemandUpdates <-chan struct{}
 	OnEnvelope    func(DecodedEnvelope)
 	Health        *WireHealth
+
+	// Pool-only hooks. A slot owns its writer and applied state; delivery
+	// is serialized across slots before normalizing or invoking consumers.
+	frameMu      *sync.Mutex
+	writeTimeout time.Duration
+	onApplied    func(map[string]SubscriptionMode)
+	onClosed     func()
 }
 
 func (c *WireClient) Open(
@@ -62,7 +70,13 @@ func (c *WireClient) openRequests(ctx context.Context, accessToken string, reque
 	}
 
 	c.Health.mark("AUTHORIZING")
-	uri, err := c.Authorizer.AuthorizedURI(ctx, accessToken)
+	authorizeCtx := ctx
+	if c.writeTimeout > 0 {
+		var cancel context.CancelFunc
+		authorizeCtx, cancel = context.WithTimeout(ctx, c.writeTimeout)
+		defer cancel()
+	}
+	uri, err := c.Authorizer.AuthorizedURI(authorizeCtx, accessToken)
 	if err != nil {
 		c.Health.mark("AUTHORIZATION_FAILED")
 		return nil, err
@@ -81,7 +95,7 @@ func (c *WireClient) openRequests(ctx context.Context, accessToken string, reque
 			_ = connection.Close()
 			return nil, err
 		}
-		if err := connection.WriteBinary(ctx, payload); err != nil {
+		if err := c.writeBinary(ctx, connection, payload); err != nil {
 			_ = connection.Close()
 			c.Health.mark("SUBSCRIPTION_FAILED")
 			return nil, fmt.Errorf("send Upstox subscription: %w", err)
@@ -97,6 +111,15 @@ func (c *WireClient) openRequests(ctx context.Context, accessToken string, reque
 		c.Health.subscriptions.Store(int64(keys))
 	}
 	return connection, nil
+}
+
+func (c *WireClient) writeBinary(ctx context.Context, connection BinaryConnection, payload []byte) error {
+	if c.writeTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.writeTimeout)
+		defer cancel()
+	}
+	return connection.WriteBinary(ctx, payload)
 }
 
 func (c *WireClient) HandleFrame(payload []byte) ([]domain.Tick, error) {
@@ -156,16 +179,31 @@ func (c *WireClient) Run(
 	}
 	connection, err := c.openRequests(ctx, accessToken, requests)
 	if err != nil {
+		if c.onClosed != nil {
+			c.onClosed()
+		}
 		return err
 	}
-	defer connection.Close()
+	if c.Health != nil {
+		c.Health.active.Store(true)
+	}
 	defer func() {
+		_ = connection.Close()
+		if c.Health != nil {
+			c.Health.active.Store(false)
+		}
+		if c.onClosed != nil {
+			c.onClosed()
+		}
 		if ctx.Err() != nil {
 			c.Health.mark("STOPPED")
 		} else {
 			c.Health.disconnected()
 		}
 	}()
+	if c.onApplied != nil {
+		c.onApplied(applied)
+	}
 
 	reconcile := func() error {
 		requests, desired, err := c.SharedDemand().Reconcile(request.GUID, applied)
@@ -177,12 +215,15 @@ func (c *WireClient) Run(
 			if err != nil {
 				return err
 			}
-			if err := connection.WriteBinary(ctx, payload); err != nil {
+			if err := c.writeBinary(ctx, connection, payload); err != nil {
 				c.Health.mark("SUBSCRIPTION_FAILED")
 				return fmt.Errorf("send shared Upstox subscription: %w", err)
 			}
 		}
 		applied = desired
+		if c.onApplied != nil {
+			c.onApplied(applied)
+		}
 		if c.Health != nil {
 			c.Health.subscriptions.Store(int64(len(desired)))
 		}
@@ -284,7 +325,7 @@ func (c *WireClient) Run(
 			if marshalErr != nil {
 				return fmt.Errorf("encode Upstox subscription update: %w", marshalErr)
 			}
-			if writeErr := connection.WriteBinary(ctx, payload); writeErr != nil {
+			if writeErr := c.writeBinary(ctx, connection, payload); writeErr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -301,37 +342,71 @@ func (c *WireClient) Run(
 				c.Health.mark("READ_FAILED")
 				return fmt.Errorf("read Upstox market frame: %w", result.err)
 			}
-			c.Health.frame()
-			if c.CaptureFrame != nil {
-				if captureErr := c.CaptureFrame(result.payload); captureErr != nil {
-					c.Health.mark("CAPTURE_FAILED")
-					return fmt.Errorf("capture Upstox frame: %w", captureErr)
-				}
-			}
-			if c.Decoder == nil || c.Normalizer == nil || c.NextSequence == nil {
-				return errors.New("decoder, normalizer, and sequence generator are required")
-			}
-			envelope, decodeErr := c.Decoder.Decode(result.payload)
-			if decodeErr != nil {
-				c.Health.mark("DECODE_FAILED")
-				return fmt.Errorf("decode Upstox frame: %w", decodeErr)
-			}
-			c.Health.decode()
-			ticks, handleErr := c.normalizeFrame(envelope)
-			if handleErr != nil {
-				c.Health.mark("NORMALIZE_FAILED")
-				return handleErr
-			}
-			for _, tick := range ticks {
-				if sinkErr := onTick(tick); sinkErr != nil {
-					c.Health.mark("DELIVERY_FAILED")
-					return fmt.Errorf("deliver normalized tick: %w", sinkErr)
-				}
-				c.Health.tick()
-			}
-			if c.OnEnvelope != nil && envelope.Type != "market_info" {
-				c.OnEnvelope(envelope)
+			if err := c.deliverFrame(result.payload, onTick); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+func (c *WireClient) deliverFrame(payload []byte, onTick func(domain.Tick) error) error {
+	if c.frameMu != nil {
+		c.frameMu.Lock()
+		defer c.frameMu.Unlock()
+	}
+	c.Health.frame()
+	if c.CaptureFrame != nil {
+		if captureErr := c.CaptureFrame(payload); captureErr != nil {
+			c.Health.mark("CAPTURE_FAILED")
+			return fmt.Errorf("capture Upstox frame: %w", captureErr)
+		}
+	}
+	if c.Decoder == nil || c.Normalizer == nil || c.NextSequence == nil {
+		return errors.New("decoder, normalizer, and sequence generator are required")
+	}
+	envelope, decodeErr := c.Decoder.Decode(payload)
+	if decodeErr != nil {
+		c.Health.mark("DECODE_FAILED")
+		return fmt.Errorf("decode Upstox frame: %w", decodeErr)
+	}
+	c.Health.decode()
+	if c.frameMu != nil {
+		// Ignore in-flight frames for keys no longer assigned to this slot.
+		// Copy only when filtering is necessary; never mutate decoder maps.
+		desired, err := c.SharedDemand().Effective()
+		if err != nil {
+			return err
+		}
+		for key := range envelope.Feeds {
+			if _, ok := desired[key]; !ok {
+				filtered := make(map[string]Feed, len(envelope.Feeds))
+				for candidate, feed := range envelope.Feeds {
+					if _, keep := desired[candidate]; keep {
+						filtered[candidate] = feed
+					}
+				}
+				envelope.Feeds = filtered
+				break
+			}
+		}
+		if len(envelope.Feeds) == 0 && envelope.Type != "market_info" {
+			return nil
+		}
+	}
+	ticks, handleErr := c.normalizeFrame(envelope)
+	if handleErr != nil {
+		c.Health.mark("NORMALIZE_FAILED")
+		return handleErr
+	}
+	for _, tick := range ticks {
+		if sinkErr := onTick(tick); sinkErr != nil {
+			c.Health.mark("DELIVERY_FAILED")
+			return fmt.Errorf("deliver normalized tick: %w", sinkErr)
+		}
+		c.Health.tick()
+	}
+	if c.OnEnvelope != nil && envelope.Type != "market_info" {
+		c.OnEnvelope(envelope)
+	}
+	return nil
 }

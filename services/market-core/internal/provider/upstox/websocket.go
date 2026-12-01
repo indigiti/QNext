@@ -65,17 +65,10 @@ func (c *gorillaConnection) ReadBinary(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	cancelRead := make(chan struct{})
-	if ctx.Done() != nil {
-		go func() {
-			select {
-			case <-ctx.Done():
-				_ = c.connection.SetReadDeadline(time.Now())
-			case <-cancelRead:
-			}
-		}()
-		defer close(cancelRead)
-	}
+	// Close is safe concurrently with Gorilla's single reader and writer.
+	// SetReadDeadline from a second goroutine is not.
+	stop := context.AfterFunc(ctx, func() { _ = c.connection.Close() })
+	defer stop()
 
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := c.connection.SetReadDeadline(deadline); err != nil {

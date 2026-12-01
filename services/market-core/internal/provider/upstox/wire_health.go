@@ -9,6 +9,7 @@ import (
 // WireHealth contains bounded process-local observations, not inferred
 // exchange availability. No provider URL or credentials are retained.
 type WireHealth struct {
+	active        atomic.Bool
 	stage         atomic.Pointer[string]
 	sessions      atomic.Uint64
 	frames        atomic.Uint64
@@ -48,7 +49,7 @@ func (h *WireHealth) Snapshot() map[string]any {
 		stage = *value
 	}
 	return map[string]any{
-		"stage": stage, "sessions": h.sessions.Load(), "frames": h.frames.Load(),
+		"stage": stage, "active": h.active.Load(), "sessions": h.sessions.Load(), "frames": h.frames.Load(),
 		"decoded": h.decoded.Load(), "ticks": h.ticks.Load(),
 		"last_frame_ms": h.lastFrame.Load(), "last_decoded_ms": h.lastDecoded.Load(),
 		"last_tick_ms": h.lastTick.Load(), "subscriptions": h.subscriptions.Load(),
