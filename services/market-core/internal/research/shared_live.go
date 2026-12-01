@@ -18,12 +18,31 @@ type SharedLiveResearch struct {
 	updates chan struct{}
 	failed  atomic.Bool
 	demand  atomic.Pointer[map[string]upstox.SubscriptionMode]
+	stage   atomic.Pointer[string]
+	last    atomic.Int64
+	drops   atomic.Uint64
 }
 
 func NewSharedLiveResearch() *SharedLiveResearch {
 	return &SharedLiveResearch{
 		frames:  make(chan upstox.DecodedEnvelope, 256),
 		updates: make(chan struct{}, 1),
+	}
+}
+
+func (r *SharedLiveResearch) mark(stage string) {
+	r.stage.Store(&stage)
+}
+
+func (r *SharedLiveResearch) Status() map[string]any {
+	stage := "NOT_STARTED"
+	if value := r.stage.Load(); value != nil {
+		stage = *value
+	}
+	return map[string]any{
+		"stage": stage, "failed": r.failed.Load(), "queued": len(r.frames),
+		"capacity": cap(r.frames), "dropped": r.drops.Load(),
+		"last_processed_ms": r.last.Load(), "desired_keys": len(r.Demand()),
 	}
 }
 
@@ -36,8 +55,10 @@ func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 	default:
 		// Before initial discovery no research subscription is active.
 		// A busy production feed must not exhaust the bootstrap mailbox.
+		r.drops.Add(1)
 		if len(r.Demand()) != 0 {
 			r.failed.Store(true)
+			r.mark("QUEUE_OVERFLOW")
 			r.signal()
 		}
 	}
@@ -74,7 +95,13 @@ func (r *SharedLiveResearch) setPlan(plan upstox.ResearchPlan) {
 // dial any provider. All option basket changes are delivered to the existing
 // socket's reconciler, with unchanged current/next expiry and mode tiers.
 func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContractSource, token, underlying string, wing, fullWing int, sink upstox.ResearchSink) error {
+	r.mark("WAITING_SPOT")
 	defer func() {
+		if ctx.Err() != nil {
+			r.mark("STOPPED")
+		} else if stage := r.stage.Load(); stage == nil || *stage != "QUEUE_OVERFLOW" {
+			r.mark("HALTED")
+		}
 		r.failed.Store(true)
 		r.signal()
 	}()
@@ -114,16 +141,25 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				if err := sink.Observe(frame, plan); err != nil {
 					return err
 				}
+				r.last.Store(time.Now().UnixMilli())
+				for key := range frame.Feeds {
+					if _, ok := plan.Contracts[key]; ok {
+						r.mark("OPTION_FRAMES_RECEIVED")
+						break
+					}
+				}
 			}
 			if spot <= 0 || now.Before(nextAttempt) {
 				continue
 			}
 			if len(contracts) == 0 {
+				r.mark("FETCHING_CONTRACTS")
 				requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				var err error
 				contracts, err = source.Contracts(requestCtx, token, underlying)
 				cancel()
 				if err != nil || len(contracts) == 0 {
+					r.mark("CONTRACT_LOOKUP_FAILED")
 					contracts = nil
 					nextAttempt = now.Add(15 * time.Second)
 					continue
@@ -138,8 +174,10 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 					continue
 				}
 			}
+			r.mark("BUILDING_PLAN")
 			next, err := upstox.BuildResearchPlan(contracts, underlying, spot, now, wing, fullWing)
 			if err != nil {
+				r.mark("PLAN_FAILED")
 				contracts = nil
 				nextAttempt = now.Add(15 * time.Second)
 				continue
@@ -147,6 +185,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			wasEmpty := plan.CurrentExpiry == ""
 			plan = next
 			r.setPlan(plan)
+			r.mark("WAITING_OPTION_FRAMES")
 			if wasEmpty {
 				if err := sink.Observe(frame, plan); err != nil {
 					return err
