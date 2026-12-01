@@ -34,8 +34,12 @@ func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 	select {
 	case r.frames <- frame:
 	default:
-		r.failed.Store(true)
-		r.signal()
+		// Before initial discovery no research subscription is active.
+		// A busy production feed must not exhaust the bootstrap mailbox.
+		if len(r.Demand()) != 0 {
+			r.failed.Store(true)
+			r.signal()
+		}
 	}
 }
 
