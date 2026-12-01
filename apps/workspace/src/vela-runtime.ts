@@ -16,3 +16,5 @@ export {
   registerVelaChartAlertAction, syncVelaChartAlertAction,
   velaChartAlerts, withChartAlertSwitch,
 } from './vela-alert-toggle';
+
+export { registerCaliCells } from './charts/calicells/vela-calicells';

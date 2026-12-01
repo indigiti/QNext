@@ -1,0 +1,11 @@
+# Native Vela CaliCells — foundation (not certified)
+
+Scope: register an experimental price style inside Vela's existing style picker using the pinned 0.10.14 public plugin SDK. No new toolbar, framework, broker connection, storage, or candle mutation. Standard charts remain the default. The renderer uses a native layer, clips to the price pane and iterates only the visible bars; no animation loop or network request.
+
+The current Intelligence Prediction schema offers UP/DOWN/FLAT probabilities, not expected return or reversal probability. Accordingly this foundation draws actual OHLC and explicitly reports unavailable readings. The optional layer data contract is not connected to a live source. It does not claim to implement the original CaliCells forecast method. Do not merge/deploy as a finished predictive feature.
+
+Next gate: define versioned, immutable instrument/timeframe/horizon/model reading contract with as-of/availability timestamps, expected return, calibrated reversal probability, and quality. Certify a read-only downstream provider and replay cutoff before wiring the layer. Missing/expired/invalid readings must remain absent; no inferred reversal odds. Decide exact display semantics and preserve canonical series for indicators, drawings and replay. Verify persistence, mobile rendering, style switching, no extra subscriptions, browser resource and release-size budgets.
+
+Footprint and combined chart styles remain blocked on shared trade-event provenance, side/price/quantity capture, and aggregation/recovery certification. Upstox observed updates are not complete executions; synthetic futures proxy must not be painted as native SYN+ trades. Reuse existing VPVR only with explicit OHLCV-estimate labeling, then add trade-based profile when native data is certified.
+
+References: https://github.com/LuxAlgo/Vela/blob/v0.10.14/docs/contributing/plugin-sdk.md and https://github.com/zadescoxp/calibrain-harness/blob/master/web-next/components/CaliCells.ts (concept reference; independently implemented).
