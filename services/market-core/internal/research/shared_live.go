@@ -31,6 +31,9 @@ func NewSharedLiveResearch() *SharedLiveResearch {
 }
 
 func (r *SharedLiveResearch) mark(stage string) {
+	if previous := r.stage.Load(); previous != nil && *previous == stage {
+		return
+	}
 	r.stage.Store(&stage)
 }
 
