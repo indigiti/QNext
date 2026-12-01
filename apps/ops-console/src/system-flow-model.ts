@@ -41,19 +41,22 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const syn = t?.synthetics?.[symbol];
   const isPlus = symbol.endsWith('-SYN+');
   const isSyn = isPlus || symbol.endsWith('-SYN');
-  const closed = health?.status === 'CLOSED' || health?.status === 'WAITING';
+  const closed = health?.status === 'CLOSED';
+  const preSession = health?.status === 'WAITING';
+  const inactive = closed || preSession;
   const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
   const selectedProvider = selected?.provider;
   const isOtherProvider = selectedProvider === 'okx' || selectedProvider === 'dhan';
   const wireFault = w?.stage?.endsWith('_FAILED') || w?.stage === 'DISCONNECTED' || w?.stage === 'STOPPED';
   const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
-  const sourceState = isOtherProvider ? 'unknown' : wireState;
+  const directWire = !isOtherProvider && (!isPlus || Boolean(r));
+  const sourceState = directWire ? wireState : 'unknown';
   const researchState: FlowState = !r ? 'unknown' : r.failed || r.stage?.endsWith('_FAILED') ? 'fault' :
-    r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_processed_ms, now, closed) : 'waiting';
+    r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_processed_ms, now, inactive) : 'waiting';
   const legs = syn?.active_legs;
   const quality = (isPlus ? syn?.quality : selected?.quality)?.toUpperCase();
   const priceAt = isPlus ? syn?.snapshot_at_ms : selected?.last_event_time_ms;
-  const priceState = closed ? 'closed' : !feed ? 'unknown' : quality && quality !== 'GOOD' ? 'degraded' : freshness(priceAt, now, false);
+  const priceState = closed ? 'closed' : preSession ? 'waiting' : !feed || !quality ? (priceAt ? 'unknown' : 'waiting') : quality !== 'GOOD' ? 'degraded' : freshness(priceAt, now, false);
   const formation = t?.runtime?.subminute?.integrity?.latest?.[symbol];
   const formationState: FlowState = !formation ? 'unknown' : closed ? 'closed' :
     ['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded';
@@ -64,9 +67,9 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
   const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
   return [
-    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : (w?.stage ?? 'No transport telemetry') + ' · Upstox', 'market'),
-    n('receive', 'Frame ingestion', !w || isOtherProvider ? 'unknown' : freshness(w.last_frame_ms, now, closed), (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now), 'diagnostics'),
-    n('decode', 'Decode & normalize', !w || isOtherProvider ? 'unknown' : freshness(w.last_decoded_ms, now, closed), (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now), 'diagnostics'),
+    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox', 'market'),
+    n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
+    n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : freshness(w.last_decoded_ms, now, inactive), directWire ? (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
     n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
       isPlus ? (r?.stage ?? 'Shared worker not observed') + ' · ' + (r?.desired_keys ?? '—') + ' desired' :
       (w?.subscriptions ?? '—') + ' initial / reconciled keys' + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
