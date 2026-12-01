@@ -1,0 +1,63 @@
+package upstox
+
+import (
+	"sync/atomic"
+	"time"
+)
+
+// WireHealth contains bounded process-local observations, not inferred
+// exchange availability. No provider URL or credentials are retained.
+type WireHealth struct {
+	stage         atomic.Pointer[string]
+	sessions      atomic.Uint64
+	frames        atomic.Uint64
+	decoded       atomic.Uint64
+	ticks         atomic.Uint64
+	lastFrame     atomic.Int64
+	lastDecoded   atomic.Int64
+	lastTick      atomic.Int64
+	subscriptions atomic.Int64
+}
+
+func (h *WireHealth) mark(stage string) {
+	if h != nil {
+		h.stage.Store(&stage)
+	}
+}
+
+func (h *WireHealth) Snapshot() map[string]any {
+	if h == nil {
+		return nil
+	}
+	stage := "NOT_STARTED"
+	if value := h.stage.Load(); value != nil {
+		stage = *value
+	}
+	return map[string]any{
+		"stage": stage, "sessions": h.sessions.Load(), "frames": h.frames.Load(),
+		"decoded": h.decoded.Load(), "ticks": h.ticks.Load(),
+		"last_frame_ms": h.lastFrame.Load(), "last_decoded_ms": h.lastDecoded.Load(),
+		"last_tick_ms": h.lastTick.Load(), "subscriptions": h.subscriptions.Load(),
+	}
+}
+
+func (h *WireHealth) frame() {
+	if h != nil {
+		h.frames.Add(1)
+		h.lastFrame.Store(time.Now().UnixMilli())
+	}
+}
+
+func (h *WireHealth) decode() {
+	if h != nil {
+		h.decoded.Add(1)
+		h.lastDecoded.Store(time.Now().UnixMilli())
+	}
+}
+
+func (h *WireHealth) tick() {
+	if h != nil {
+		h.ticks.Add(1)
+		h.lastTick.Store(time.Now().UnixMilli())
+	}
+}
