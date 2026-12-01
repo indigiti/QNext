@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
@@ -18,7 +19,7 @@ import (
 // attachSharedResearch is an opt-in staging migration. The existing collector
 // retains only its paper runtime in this mode. The existing research price,
 // canonical history and live volume reconciliation implementations are reused.
-func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler) error {
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
 	found := false
@@ -81,6 +82,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	}
 
 	worker := research.NewSharedLiveResearch()
+	tracker.SetFlowSource("shared_research", func() any { return worker.Status() })
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
 		return upstox.SharedSubscriptionDemand{Production: subscriptions.ProductionDemand(), Research: worker.Demand()}
 	}
