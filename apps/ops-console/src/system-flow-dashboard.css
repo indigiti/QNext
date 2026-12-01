@@ -102,7 +102,7 @@ body.ops-shell-ready .ops-screen-index { display:none; }
 @media (prefers-color-scheme:light) {
   /* Explicit app theme is handled below; never assume the OS theme wins. */
 }
-html[data-theme="light"] .ops-control-room {
+html[data-qnext-theme="light"] .ops-control-room {
   --flow-panel:#f5f8fa; --flow-line:#c9d6dc; --flow-text:#17262e; --flow-muted:#50646e;
   --flow-live:#16744e; --flow-fault:#a92538; --flow-degraded:#9a5d00;
 }
