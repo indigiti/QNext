@@ -75,13 +75,14 @@ type SynPlusCollector struct {
 	cfg       SynPlusConfig
 	chart     *pipeline.Pipeline
 
-	mu            sync.Mutex
-	legs          map[string]synPlusLeg
-	spot          float64
-	lastBucket    time.Time
-	lastSource    int64
-	chartSequence uint64
-	closed        bool
+	mu                    sync.Mutex
+	legs                  map[string]synPlusLeg
+	spot                  float64
+	lastBucket            time.Time
+	lastSource            int64
+	chartSequence         uint64
+	chartFinalizedThrough time.Time
+	closed                bool
 }
 
 func NewSynPlusCollector(root string, cfg SynPlusConfig) (*SynPlusCollector, error) {
@@ -156,6 +157,11 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 		return errors.New("SYN+ collector is closed")
 	}
 
+	// Reconnects can replay an older envelope. Never overwrite fresher legs
+	// or move the evaluation clock backwards.
+	if update.SourceMS < c.lastSource {
+		return nil
+	}
 	plan := update.Plan
 	for key := range c.legs {
 		contract, selected := plan.Contracts[key]
@@ -186,6 +192,28 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 		c.legs[key] = synPlusLeg{state: entry.State, updatedAt: entry.UpdatedAt}
 	}
 	c.lastSource = update.SourceMS
+	return nil
+}
+
+// AdvanceChartClock finalizes observed canonical bars even when the research
+// stream goes silent or subsequently produces only degraded snapshots.
+// The caller supplies a delayed event-time watermark; no carry is permitted
+// without an independent SYN+ health proof.
+func (c *SynPlusCollector) AdvanceChartClock(watermark time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.chart == nil {
+		return nil
+	}
+	bars, err := c.chart.AdvanceClock(watermark, func(string, domain.Tick, time.Time) bool { return false })
+	if err != nil {
+		return err
+	}
+	for _, bar := range bars {
+		if bar.Final && bar.Timeframe == "5s" && bar.CloseTime.After(c.chartFinalizedThrough) {
+			c.chartFinalizedThrough = bar.CloseTime
+		}
+	}
 	return nil
 }
 
@@ -377,9 +405,9 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 		return err
 	}
 
-	if c.chart != nil && snapshot.Value > 0 && strings.EqualFold(snapshot.Quality, string(domain.QualityGood)) {
+	if c.chart != nil && snapshot.Value > 0 && strings.EqualFold(snapshot.Quality, string(domain.QualityGood)) && !at.Before(c.chartFinalizedThrough) {
 		c.chartSequence++
-		_, err := c.chart.ApplyTick(domain.Tick{
+		bars, err := c.chart.ApplyTick(domain.Tick{
 			InstrumentID:     snapshot.InstrumentID,
 			Provider:         "qnext-syn-plus-shadow",
 			Price:            snapshot.Value,
@@ -392,6 +420,11 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 		})
 		if err != nil && c.cfg.OnChartError != nil {
 			c.cfg.OnChartError(err)
+		}
+		for _, bar := range bars {
+			if bar.Final && bar.Timeframe == "5s" && bar.CloseTime.After(c.chartFinalizedThrough) {
+				c.chartFinalizedThrough = bar.CloseTime
+			}
 		}
 	}
 	if c.cfg.OnSnapshot != nil {
