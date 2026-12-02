@@ -3,12 +3,24 @@ name: QNext Phase G Performance Certification
 on:
   pull_request:
     paths:
+      - 'services/market-core/**'
+      - 'apps/workspace/**'
+      - 'deploy/**'
+      - 'config/**'
+      - 'scripts/release/**'
+      - 'tests/certification/**'
       - 'scripts/diagnostics/qnext_certify_microbench.py'
       - 'scripts/diagnostics/test_certify_microbench.py'
       - '.github/workflows/qnext-performance-certification.yml'
   push:
     branches: [main]
     paths:
+      - 'services/market-core/**'
+      - 'apps/workspace/**'
+      - 'deploy/**'
+      - 'config/**'
+      - 'scripts/release/**'
+      - 'tests/certification/**'
       - 'scripts/diagnostics/qnext_certify_microbench.py'
       - 'scripts/diagnostics/test_certify_microbench.py'
       - '.github/workflows/qnext-performance-certification.yml'
