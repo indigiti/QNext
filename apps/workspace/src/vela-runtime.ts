@@ -17,8 +17,3 @@ export {
   velaChartAlerts, withChartAlertSwitch,
 } from './vela-alert-toggle';
 
-export { registerCaliCells } from './charts/calicells/vela-calicells';
-
-export { registerCapturedFootprint } from './charts/calicells/vela-footprint';
-
-export { registerCaliTrend } from './charts/calicells/vela-trend';
