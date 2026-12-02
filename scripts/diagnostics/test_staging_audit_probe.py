@@ -50,6 +50,21 @@ class StagingProbeTests(unittest.TestCase):
             3,
         )
 
+    def test_strict_release_requires_both_timeframes_and_vela(self):
+        def faulty_fetch(base, path, timeout):
+            if path.startswith("/api/v1/workspace-settings/"):
+                return (200, b'{"chartEngine":"lightweight"}', "application/json")
+            if path.startswith("/api/v1/bars/") and "timeframe=5s" in path:
+                return (200, b'{"bars":[]}', "application/json")
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=faulty_fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, public_markers=False,
+                                   expected_commit="abcdef1234567890abcdef1234567890abcdef12", strict_release=True)
+        self.assertTrue(any(x["check"] == "Vela is configured as primary chart engine" and x["result"] == "FAIL"
+                            for x in checks), checks)
+        self.assertEqual(len([x for x in checks if x["check"].startswith("historical ") and x["result"] == "FAIL"]), 3)
+        self.assertEqual(len([x for x in checks if x["check"].startswith("historical ") and x["result"] == "PASS"]), 3)
+
     def test_mismatched_staging_commit_is_not_accepted(self):
         with patch.object(probe, "fetch", side_effect=self.fake_fetch):
             checks = probe.inspect("https://test.example/qnext", 1, public_markers=False,
