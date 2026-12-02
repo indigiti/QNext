@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -402,10 +403,29 @@ func (c *WireClient) deliverFrame(payload []byte, onTick func(domain.Tick) error
 			return nil
 		}
 	}
-	ticks, handleErr := c.normalizeFrame(envelope)
-	if handleErr != nil {
-		c.Health.mark("NORMALIZE_FAILED")
-		return handleErr
+	// A malformed instrument must not tear down a healthy shared socket or
+	// suppress valid ticks and research updates for unrelated instruments.
+	var ticks []domain.Tick
+	if envelope.Type != "market_info" {
+		now := time.Now
+		if c.Now != nil {
+			now = c.Now
+		}
+		var selected func(string) bool
+		if c.SharedDemand != nil {
+			production := c.SharedDemand().Production
+			selected = func(key string) bool {
+				_, ok := production[key]
+				return ok
+			}
+		}
+		var handleErr error
+		ticks, handleErr = c.Normalizer.NormalizeLiveEnvelope(envelope, now().UTC(), c.NextSequence, selected, c.Health.rejectNormalization)
+		if handleErr != nil {
+			c.Health.mark("NORMALIZE_FAILED")
+			log.Printf("Upstox envelope normalization failed: %v", handleErr)
+			return handleErr
+		}
 	}
 	for _, tick := range ticks {
 		if sinkErr := onTick(tick); sinkErr != nil {
