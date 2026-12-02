@@ -1,5 +1,6 @@
 import { catalogTimeframe, resolveCatalogInstrument } from './symbol-catalog';
 import { createSymbolSearch } from './symbol-search-launcher';
+import { registerOptionalChartExtensions } from './charts/optional-extensions';
 
 import { normalizeLightweightLayout, resolveChartEngine, type QNextChartEngine } from './charts/chart-engine';
 import type { QNextLightweightWorkspace } from './charts/lightweight-workspace';
@@ -166,16 +167,20 @@ async function bootstrapVela(timeframes: string[]) {
     QNextIndicatorEngine, mountIntelligenceLabShadowBridge, registerVelaAppearanceAction,
     registerVelaScreenAwakeAction, installVelaWheelZoomControl, registerVelaZoomSettings,
     registerIndicatorTemplates, registerVelaChartAlertAction, syncVelaChartAlertAction,
-    registerCaliCells, registerCapturedFootprint, registerCaliTrend,
     velaChartAlerts, withChartAlertSwitch,
   } = await import('./vela-runtime');
   const pineTrace = runtime.pineTrace === true || new URLSearchParams(window.location.search).get('pine_trace') === '1'
     ? new VelaSignalTrace()
     : undefined;
   if (pineTrace) window.__QNEXT_PINE_TRACE__ = pineTrace;
-  registerCaliCells();
-  registerCapturedFootprint();
-  registerCaliTrend();
+  const recoveryMode = new URLSearchParams(window.location.search).get('chartRecovery') === '1';
+  if (!recoveryMode) {
+    await registerOptionalChartExtensions([
+      { name: 'CaliCells', load: async () => (await import('./charts/calicells/vela-calicells')).registerCaliCells },
+      { name: 'Captured Footprint', load: async () => (await import('./charts/calicells/vela-footprint')).registerCapturedFootprint },
+      { name: 'CaliTrend', load: async () => (await import('./charts/calicells/vela-trend')).registerCaliTrend },
+    ], (name, error) => console.warn(`QNext optional chart extension unavailable: ${name}`, error));
+  }
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
   registerVelaScreenAwakeAction(screenAwake);
@@ -213,7 +218,7 @@ async function bootstrapVela(timeframes: string[]) {
       ),
     },
     indicators: loadCustomIndicators,
-    persist: 'qnext-workspace-v2',
+    persist: recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',
     topbar: {
       left: ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
       // Zoom action sits immediately before the Data Window / Object Tree buttons.
@@ -333,4 +338,33 @@ async function bootstrap() {
 }
 
 applyTheme();
-void bootstrap();
+void bootstrap().catch(error => {
+  console.error('QNext chart workspace startup failed', error);
+  const app = document.getElementById('app');
+  if (!app) return;
+  // A visible recovery route is preferable to a blank workspace. Keep
+  // the original workspace settings, templates and historical data intact.
+  const panel = document.createElement('section');
+  panel.setAttribute('role', 'alert');
+  panel.style.cssText = 'position:absolute;inset:0;z-index:10000;display:grid;place-content:center;gap:12px;padding:24px;background:#171717;color:#f5f5f5;text-align:center';
+  const title = document.createElement('h2');
+  title.textContent = 'QNext chart could not initialize';
+  const message = document.createElement('p');
+  message.textContent = 'Try chart recovery or switch to the alternative renderer. Your saved workspace is preserved.';
+  panel.append(title, message);
+  for (const [label, engine, recovery] of [
+    ['Open Vela recovery', 'vela', true],
+    ['Open Lightweight chart', 'lightweight', false],
+  ] as const) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('chartEngine', engine);
+    if (recovery) url.searchParams.set('chartRecovery', '1');
+    else url.searchParams.delete('chartRecovery');
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.textContent = label;
+    link.style.cssText = 'color:#93c5fd;text-decoration:underline';
+    panel.append(link);
+  }
+  app.append(panel);
+});
