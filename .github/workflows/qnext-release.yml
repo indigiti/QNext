@@ -46,6 +46,32 @@ jobs:
           npm run vela:parity
           npm run build
 
+      - name: Browser smoke — built Vela history and stream delivery
+        working-directory: apps/workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_ROOT="$RUNNER_TEMP/qnext-browser-tools"
+          export QNEXT_SMOKE_EVIDENCE="$RUNNER_TEMP/qnext-vela-smoke"
+          npm install --prefix "$PLAYWRIGHT_ROOT" --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+          "$PLAYWRIGHT_ROOT/node_modules/.bin/playwright" install --with-deps chromium
+          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort >"$RUNNER_TEMP/qnext-preview.log" 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/qnext/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/qnext/ >/dev/null
+          node scripts/vela-browser-smoke.mjs
+      - name: Upload Vela browser smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qnext-vela-browser-evidence
+          path: ${{ runner.temp }}/qnext-vela-smoke/
+          if-no-files-found: ignore
+
       - name: Build Ops Console
         working-directory: apps/ops-console
         run: |
