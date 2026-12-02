@@ -22,7 +22,8 @@ describe('Vela 0.10.14 / chart stack upgrade safety', () => {
     );
     expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
     expect(workspaceSource).toContain('installVelaPanHistory(workspace)');
-    expect(workspaceSource).toContain('persist: \'qnext-workspace-v2\'');
+    expect(workspaceSource).toContain("persist: recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2'");
+    expect(workspaceSource).toContain("get('chartRecovery') === '1'");
   });
 
   it('retains streaming Pine Worker, confirmed MTF reruns and signal instrumentation', () => {
