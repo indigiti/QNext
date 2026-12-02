@@ -76,7 +76,7 @@ def classify_nifty(ticker: str) -> str | None:
     return None
 
 
-def inspect(base: str, timeout: float, public_markers: bool, expected_commit: str | None = None) -> list[dict]:
+def inspect(base: str, timeout: float, public_markers: bool, expected_commit: str | None = None, strict_release: bool = False) -> list[dict]:
     results: list[dict] = []
 
     def check(name: str, path: str, expected: int, required: dict[str, type] | None = None) -> dict | None:
@@ -115,7 +115,13 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
     check("admin entry page", "/admin/", 200)
     check("public timeframes", "/api/v1/timeframes/", 200, {"timeframes": list})
     symbols = check("public symbol catalog", "/api/v1/symbols/", 200, {"symbols": list})
-    check("workspace settings", "/api/v1/workspace-settings/", 200, {"chartEngine": str})
+    settings = check("workspace settings", "/api/v1/workspace-settings/", 200, {"chartEngine": str})
+    if strict_release and settings is not None:
+        results.append({
+            "check": "Vela is configured as primary chart engine",
+            "result": "PASS" if settings["chartEngine"] == "vela" else "FAIL",
+            "observed": settings["chartEngine"],
+        })
     check("feed status", "/api/v1/feed-status/", 200, {})
     paper = check("paper marker visibility", "/api/v1/paper-markers/", 200,
                   {"available": bool, "enabled": bool, "markers": list})
@@ -145,24 +151,25 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
     end_ms = int(time.time() * 1000)
     start_ms = end_ms - 14 * 24 * 60 * 60 * 1000
     for label, instrument_id in targets.items():
-        name = f"historical {label} candles and volume"
-        if not isinstance(instrument_id, str) or not instrument_id:
-            results.append({"check": name, "result": "FAIL",
-                            "error": "symbol is missing from public catalog"})
-            continue
-        query = parse.urlencode({"instrument_id": instrument_id,
-                                 "timeframe": "1m", "from_ms": start_ms,
-                                 "to_ms": end_ms, "limit": 100})
-        try:
-            status, body, _ = fetch(base, "/api/v1/bars/?" + query, timeout)
-            if status != 200:
-                raise ValueError(f"HTTP {status}, expected 200")
-            payload = validate_json(body, {"bars": list})
-            validate_bars(payload["bars"], label)
-            results.append({"check": name, "result": "PASS",
-                            "bars_checked": len(payload["bars"])})
-        except Exception as exc:
-            results.append({"check": name, "result": "FAIL", "error": str(exc)})
+        for timeframe in (("5s", "1m") if strict_release else ("1m",)):
+            name = f"historical {label} candles and volume" if not strict_release else f"historical {label} {timeframe} candles and volume"
+            if not isinstance(instrument_id, str) or not instrument_id:
+                results.append({"check": name, "result": "FAIL",
+                                "error": "symbol is missing from public catalog"})
+                continue
+            query = parse.urlencode({"instrument_id": instrument_id,
+                                     "timeframe": timeframe, "from_ms": start_ms,
+                                     "to_ms": end_ms, "limit": 100})
+            try:
+                status, body, _ = fetch(base, "/api/v1/bars/?" + query, timeout)
+                if status != 200:
+                    raise ValueError(f"HTTP {status}, expected 200")
+                payload = validate_json(body, {"bars": list})
+                validate_bars(payload["bars"], label)
+                results.append({"check": name, "result": "PASS",
+                                "bars_checked": len(payload["bars"])})
+            except Exception as exc:
+                results.append({"check": name, "result": "FAIL", "error": str(exc)})
 
     return results
 
@@ -174,8 +181,13 @@ def main() -> int:
     parser.add_argument("--expected-commit", help="expected full GitHub commit ID of deployed release")
     parser.add_argument("--allow-public-markers", action="store_true",
                         help="accept explicitly enabled public paper execution events")
+    parser.add_argument("--strict-release", action="store_true",
+                        help="require Vela configuration, 5s and 1m history, and exact deployed commit")
     args = parser.parse_args()
-    checks = inspect(args.url, args.timeout, args.allow_public_markers, args.expected_commit)
+    if args.strict_release and (not args.expected_commit or len(args.expected_commit) != 40 or
+                                any(c not in "0123456789abcdef" for c in args.expected_commit)):
+        parser.error("--strict-release requires a full lowercase 40-character --expected-commit")
+    checks = inspect(args.url, args.timeout, args.allow_public_markers, args.expected_commit, args.strict_release)
     for item in checks:
         print(f"{item['result']:4} {item['check']} "
               f"{item.get('error', item.get('observed', item.get('reason', '')))}")
