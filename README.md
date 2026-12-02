@@ -73,3 +73,7 @@ Initial instruments:
 > Go owns realtime truth. Vela owns presentation. Python owns intelligence. Strategy Lab owns research and simulated execution. PHP owns the conventional web application layer.
 
 See `docs/architecture/`, `docs/adr/`, and `schemas/`.
+
+## Mandatory release safety
+
+All changes must comply with [QNeXT release safety standard](docs/operations/strict-release-safety.md). A successful CI artifact does not imply staging installation or live certification.
