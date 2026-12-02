@@ -356,3 +356,55 @@ func TestWireClientSharedFeedUsesOneConnectionAndOneDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestWireClientIsolatesInvalidInstrumentWithoutDroppingValidTick(t *testing.T) {
+	normalizer, err := NewNormalizer(testNiftyRegistry(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := DecodedEnvelope{
+		Type:      "live_feed",
+		CurrentTS: "1740729566039",
+		Feeds: map[string]Feed{
+			"AAA_UNKNOWN":        {LTPC: &LTPC{LTP: 12, LTT: "1740729552723"}},
+			"NSE_INDEX|Nifty 50": {LTPC: &LTPC{LTP: 219.3, LTT: "1740729552723", LTQ: "75"}},
+		},
+	}
+	health := &WireHealth{}
+	sequence := uint64(0)
+	research := 0
+	client := &WireClient{
+		Decoder:    fakeDecoder{envelope: envelope},
+		Normalizer: normalizer,
+		NextSequence: func() uint64 {
+			sequence++
+			return sequence
+		},
+		Now:        func() time.Time { return time.UnixMilli(1740729566045).UTC() },
+		OnEnvelope: func(DecodedEnvelope) { research++ },
+		Health:     health,
+	}
+	var received []domain.Tick
+	sink := func(tick domain.Tick) error {
+		received = append(received, tick)
+		return nil
+	}
+	if err := client.deliverFrame([]byte{1}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 1 || received[0].InstrumentID != "NSE:NIFTY50" || research != 1 {
+		t.Fatalf("valid tick or research lost: ticks=%+v research=%d", received, research)
+	}
+	if health.rejectedNormalization.Load() != 1 || !strings.Contains(health.normalizationError(), "AAA_UNKNOWN") {
+		t.Fatalf("missing rejection evidence: %+v", health.Snapshot())
+	}
+	// Envelope-level timestamp validation must remain strict.
+	envelope.CurrentTS = "0"
+	client.Decoder = fakeDecoder{envelope: envelope}
+	if err := client.deliverFrame([]byte{2}, sink); err == nil {
+		t.Fatal("invalid envelope timestamp accepted")
+	}
+	if len(received) != 1 || research != 1 {
+		t.Fatal("invalid envelope reached consumers")
+	}
+}

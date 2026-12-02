@@ -2,6 +2,7 @@ package upstox
 
 import (
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,6 +158,28 @@ func (n *Normalizer) NormalizeEnvelopeForKeys(
 	nextSequence func() uint64,
 	selected func(string) bool,
 ) ([]domain.Tick, error) {
+	return n.normalizeEnvelope(envelope, processedAt, nextSequence, selected, nil)
+}
+
+// NormalizeLiveEnvelope isolates malformed instrument records while keeping
+// envelope validation strict. Offline/replay callers retain fail-fast behavior.
+func (n *Normalizer) NormalizeLiveEnvelope(
+	envelope DecodedEnvelope,
+	processedAt time.Time,
+	nextSequence func() uint64,
+	selected func(string) bool,
+	onRejected func(error),
+) ([]domain.Tick, error) {
+	return n.normalizeEnvelope(envelope, processedAt, nextSequence, selected, onRejected)
+}
+
+func (n *Normalizer) normalizeEnvelope(
+	envelope DecodedEnvelope,
+	processedAt time.Time,
+	nextSequence func() uint64,
+	selected func(string) bool,
+	onRejected func(error),
+) ([]domain.Tick, error) {
 	switch envelope.Type {
 	case "", "initial_feed", "live_feed":
 	default:
@@ -191,13 +214,23 @@ func (n *Normalizer) NormalizeEnvelopeForKeys(
 
 		instrument, ok := n.registry.ResolveProviderKey(ProviderName, providerKey)
 		if !ok {
-			return nil, errors.New("unregistered Upstox provider key: " + providerKey)
+			err := errors.New("unregistered Upstox provider key: " + providerKey)
+			if onRejected == nil {
+				return nil, err
+			}
+			onRejected(err)
+			continue
 		}
 
 		price, source := normalizedPrice(instrument.AssetClass, feed)
 		quoteDriven := source != optionPriceLTP
-		if price <= 0 {
-			return nil, errors.New("invalid Upstox price for " + providerKey)
+		if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+			err := errors.New("invalid Upstox price for " + providerKey)
+			if onRejected == nil {
+				return nil, err
+			}
+			onRejected(err)
+			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(instrument.AssetClass), "OPTION") {
 			n.recordOptionPriceSource(source)
@@ -205,7 +238,12 @@ func (n *Normalizer) NormalizeEnvelopeForKeys(
 
 		tradeTime, tradeErr := parseMillis(feed.LTPC.LTT)
 		if tradeErr != nil && !quoteDriven {
-			return nil, errors.New("invalid Upstox ltt for " + providerKey)
+			err := errors.New("invalid Upstox ltt for " + providerKey)
+			if onRejected == nil {
+				return nil, err
+			}
+			onRejected(err)
+			continue
 		}
 
 		quantity, quantityErr := n.normalizedQuantity(
@@ -216,7 +254,12 @@ func (n *Normalizer) NormalizeEnvelopeForKeys(
 			!quoteDriven,
 		)
 		if quantityErr != nil {
-			return nil, errors.New("invalid Upstox volume for " + providerKey)
+			err := errors.New("invalid Upstox volume for " + providerKey)
+			if onRejected == nil {
+				return nil, err
+			}
+			onRejected(err)
+			continue
 		}
 
 		cumulativeVolume, openInterest := providerLiquidity(feed)
@@ -401,7 +444,7 @@ func parseOptionalNonNegativeFloat(raw string) (float64, error) {
 		return 0, nil
 	}
 	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || value < 0 {
+	if err != nil || value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0, errors.New("invalid numeric value")
 	}
 	return value, nil
