@@ -1,0 +1,35 @@
+name: QNext Staging Acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact full SHA installed in staging via DigiOps
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  public-stage-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify exact deployed identity and public history
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/staging_audit_probe.py --url https://stage.digiti.in/qnext/ --expected-commit "$EXPECTED_COMMIT" --strict-release | tee staging-public-evidence.txt
+      - name: Preserve staging evidence (not live certification)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qnext-staging-public-evidence
+          path: staging-public-evidence.txt
+          if-no-files-found: error
