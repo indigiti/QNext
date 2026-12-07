@@ -132,6 +132,10 @@ func readPolicy(path string) (PolicyConfig, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return PolicyConfig{}, errors.New("unexpected trailing session policy data")
 	}
+	// Normalize empty slices so an unchanged policy is a no-op on reload.
+	if len(config.CalendarYears) == 0 {
+		config.CalendarYears = nil
+	}
 	return config, ValidatePolicy(config)
 }
 
