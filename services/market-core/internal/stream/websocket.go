@@ -406,6 +406,7 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 		Sequence:         b.sequence.Add(1),
 		Quality:          quality,
 		SyntheticVersion: snapshot.Version,
+		SourceExpiry:     snapshot.Expiry,
 	}
 	feedstatus.ObserveDefault(tick)
 	if quality != domain.QualityGood {
@@ -416,6 +417,10 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 	// later price snapshot cannot overwrite already-mirrored candle volume.
 	b.volumeMu.Lock()
 	defer b.volumeMu.Unlock()
+	b.engine.ObserveSourceExpiry(tick)
+	if !b.engine.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
+		return nil
+	}
 	for _, timeframe := range b.timeframes {
 		// On restart, the source may already have a forming bar before the
 		// first SYN+ snapshot. Seed the bounded cache from its live state.
