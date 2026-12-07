@@ -38,9 +38,6 @@ final class SessionPolicy
         }
         $policy['calendar_years'] = $policy['calendar_years'] ?? [];
         self::validateCalendarYears($policy['calendar_years']);
-        if ($policy['rules'] === [] && $policy['calendar_years'] === []) {
-            throw new RuntimeException('empty stored session policy');
-        }
         return $policy;
     }
 
@@ -94,16 +91,24 @@ final class SessionPolicy
         }
     }
 
-    private function writePolicy(array $policy): void
+    private function writePolicy(array $previous, array $policy): array
     {
+        // Version includes the previous revision to distinguish a rollback
+        // from the historical revision with identical rule contents.
+        $policy['version'] = 'session-' . substr(hash('sha256', json_encode([$previous['version'], $policy['rules'], $policy['calendar_years']], JSON_THROW_ON_ERROR)), 0, 24);
         // Match the Go loader's 256 KiB limit, including pretty-print overhead.
         if (strlen(json_encode($policy, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT)) > 250 * 1024) {
             throw new RuntimeException('session policy exceeds runtime size limit');
         }
+        $archive = dirname($this->path) . '/session-policy-archive/' . hash('sha256', $previous['version']) . '.json';
+        if (!is_file($archive)) {
+            AtomicFile::writeJson($archive, $previous);
+        }
         AtomicFile::writeJson($this->path, $policy);
+        return $policy;
     }
 
-    // Append-only with optimistic version check and a process-shared writer
+    // Future-only append/rollback with optimistic version check and a process-shared writer
     // lock. Never replace an active or historical rule through the admin API.
     public function append(array $payload): array
     {
@@ -123,7 +128,26 @@ final class SessionPolicy
             if (($payload['expected_version'] ?? null) !== $policy['version']) {
                 throw new RuntimeException('session policy changed; reload before saving');
             }
+            $previous = $policy;
             $today = (new \DateTimeImmutable('now', new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+            if (array_key_exists('rollback_last', $payload)) {
+                $kind = $payload['rollback_last'];
+                if ($kind !== 'rule' && $kind !== 'calendar') {
+                    throw new RuntimeException('invalid future rollback target');
+                }
+                $key = $kind === 'rule' ? 'rules' : 'calendar_years';
+                $last = end($policy[$key]);
+                if ($last === false) {
+                    throw new RuntimeException('no future entry to roll back');
+                }
+                $date = $kind === 'rule' ? $last['effective_from'] : sprintf('%04d-01-01', $last['year']);
+                if ($date <= $today) {
+                    throw new RuntimeException('rollback cannot remove an active or historical entry');
+                }
+                array_pop($policy[$key]);
+                $policy = $this->writePolicy($previous, $policy);
+                return ['policy' => $policy, 'activation' => 'future_reload_pending'];
+            }
             if (array_key_exists('calendar_year', $payload)) {
                 $year = $payload['calendar_year'];
                 if (!is_array($year) || !is_int($year['year'] ?? null) ||
@@ -148,8 +172,7 @@ final class SessionPolicy
                 ];
                 $policy['calendar_years'][] = $clean;
                 self::validateCalendarYears($policy['calendar_years']);
-                $policy['version'] = 'session-' . substr(hash('sha256', json_encode([$policy['rules'], $policy['calendar_years']], JSON_THROW_ON_ERROR)), 0, 24);
-                $this->writePolicy($policy);
+                $policy = $this->writePolicy($previous, $policy);
                 return ['policy' => $policy, 'activation' => 'future_reload_pending'];
             }
             if (count($policy['rules']) >= 256) {
@@ -164,8 +187,7 @@ final class SessionPolicy
             ];
             self::validateRule($rule, max($today, $last));
             $policy['rules'][] = $rule;
-            $policy['version'] = 'session-' . substr(hash('sha256', json_encode([$policy['rules'], $policy['calendar_years']], JSON_THROW_ON_ERROR)), 0, 24);
-            $this->writePolicy($policy);
+            $policy = $this->writePolicy($previous, $policy);
             return ['policy' => $policy, 'activation' => 'future_reload_pending'];
         } finally {
             flock($lock, LOCK_UN);
