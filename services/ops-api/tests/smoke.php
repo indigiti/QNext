@@ -39,9 +39,9 @@ $sessionPolicy = new \QNext\Ops\SessionPolicy($root . '/config/session-policy.js
 $initial = $sessionPolicy->read();
 expect($initial['version'] === 'builtin-dec07-2026', 'missing policy must use built-in rules');
 $future = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->modify('+1 year')->format('Y-m-d');
-$rule = ['expected_version' => $initial['version'], 'effective_from' => $future, 'derivative_close_minute' => 50, 'source' => 'test notice'];
+$rule = ['expected_version' => $initial['version'], 'effective_from' => $future, 'derivative_close_minute' => 50, 'index_expiry_close_minute' => 35, 'source' => 'test notice'];
 $saved = $sessionPolicy->append($rule);
-expect($saved['activation'] === 'restart_required', 'policy must not claim live activation');
+expect($saved['activation'] === 'future_reload_pending', 'policy must not claim live activation');
 expect($sessionPolicy->read()['rules'][0]['derivative_close_minute'] === 50, 'policy must persist');
 try {
     $sessionPolicy->append($rule);
