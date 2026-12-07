@@ -127,7 +127,7 @@ function render(): void {
   const expiry = t?.synthetics?.[selected]?.expiry;
   const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
   const sourceClose = isSynthetic
-    ? expiry && expiry === session?.date_ist && expiry >= '2026-12-07' ? '15:30 (expiry)' : session?.derivative_close
+    ? expiry && expiry === session?.date_ist && expiry >= '2026-12-07' ? (session?.index_expiry_close ?? '15:30') + ' (expiry)' : session?.derivative_close
     : session?.cash_close;
   set('flow-session', session ? (session.cash_phase ?? 'Unknown') + ' · ' +
     (sourceClose ?? 'Unknown') + ' close' + (isSynthetic && !expiry ? ' (expiry unverified)' : '') : 'Not reported');
