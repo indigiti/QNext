@@ -75,6 +75,7 @@ func (e *Engine) Advance(instrumentID, timeframe string, at time.Time, carryForw
 			SourceSequence:      current.SourceSequence,
 			CandleEngineVersion: current.CandleEngineVersion,
 			SyntheticVersion:    current.SyntheticVersion,
+			SourceExpiry:        current.SourceExpiry,
 			CreatedAt:           at.UTC(),
 		}
 		e.consumePendingVolume(&next)
