@@ -178,7 +178,7 @@ func main() {
 	feedTracker.SetFlowSource("market_session", func() any {
 		now := time.Now().In(time.FixedZone("IST", 19800))
 		day := now.Format("2006-01-02")
-		definition := marketcalendar.NSEDerivatives2026()
+		definition := marketcalendar.EffectiveDefinition(marketcalendar.NSEDerivatives2026())
 		phase := marketcalendar.CashClosingPhase(now)
 		if _, holiday := definition.ClosedDates[day]; holiday || now.Weekday() == time.Saturday || now.Weekday() == time.Sunday {
 			phase = "CLOSED"
@@ -898,12 +898,16 @@ func derivativeCalendarID(exchange, fallback string) string {
 }
 
 func regularMarketSessionActive(at time.Time) bool {
-	definition := marketcalendar.NSEDerivatives2026()
+	definition := marketcalendar.EffectiveDefinition(marketcalendar.NSEDerivatives2026())
 	location, err := time.LoadLocation(definition.Timezone)
 	if err != nil {
 		return false
 	}
 	local := at.In(location)
+	day := local.Format("2006-01-02")
+	if day < definition.SupportedFrom || day >= definition.SupportedTo {
+		return false
+	}
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
 		return false
 	}
