@@ -31,6 +31,7 @@ export function systemFlowMarkup(): string {
       <div><small>Transport ownership</small><strong id="flow-mode">Checking</strong></div>
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
       <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
+      <div><small>Loaded market policy</small><strong id="flow-policy">Not observed</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
     <div class="flow-legend" aria-label="Flow state legend">
@@ -121,6 +122,8 @@ function render(): void {
   set('flow-mode', r ? (wire?.pool ? 'Shared pool configured' : 'Shared worker configured') : t?.system_flow?.upstox ? 'Shared worker not observed' : 'Not reported');
   set('flow-sample', liveFeed ? new Date(lastFeed).toLocaleTimeString() : 'Unavailable');
   const session = t?.system_flow?.market_session;
+  set('flow-policy', session ? (session.policy_version ?? session.calendar_version ?? 'Unknown') +
+    (session.certified_until ? ' · certified until ' + session.certified_until + ' (exclusive)' : '') : 'Not reported');
   const expiry = t?.synthetics?.[selected]?.expiry;
   const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
   const sourceClose = isSynthetic
