@@ -124,6 +124,7 @@ type Manager struct {
 	latestTicks    map[string]domain.Tick
 	preparingIDs   map[string]bool
 	planCounter    uint64
+	routeObserver  func([]string, bool)
 }
 
 func New(
@@ -214,6 +215,7 @@ func (m *Manager) Deactivate(ctx context.Context) error {
 	m.candidateSince = time.Time{}
 	m.latestTicks = make(map[string]domain.Tick)
 	m.preparingIDs = nil
+	m.notifyRouteLocked()
 	m.mu.Unlock()
 
 	if len(keys) == 0 {
@@ -392,6 +394,7 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 		// Register exact membership before Subscribe: callbacks can arrive
 		// while the provider acknowledgement is still in flight.
 		m.preparingIDs = warmIDs
+		m.notifyRouteLocked()
 	}
 	m.mu.Unlock()
 	if !active {
@@ -401,6 +404,7 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 		m.mu.Lock()
 		m.preparingIDs = nil
 		m.pruneTicksLocked()
+		m.notifyRouteLocked()
 		m.mu.Unlock()
 	}()
 	if err := m.subs.Subscribe(ctx, keys); err != nil {
@@ -497,6 +501,7 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 	}
 
 	m.pending = gen
+	m.notifyRouteLocked()
 	m.mu.Unlock()
 	return nil
 }
@@ -508,6 +513,7 @@ func (m *Manager) activatePendingLocked() []string {
 	m.candidateATM = 0
 	m.candidateSince = time.Time{}
 	m.pruneTicksLocked()
+	m.notifyRouteLocked()
 
 	if old == nil {
 		return nil
@@ -520,6 +526,35 @@ func (m *Manager) activatePendingLocked() []string {
 	}
 	sort.Strings(retire)
 	return retire
+}
+
+// SetRouteObserver installs the indexed-dispatch callback. It runs under
+// the manager mutex and must not call back into the manager.
+func (m *Manager) SetRouteObserver(observer func([]string, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.routeObserver = observer
+	m.notifyRouteLocked()
+}
+
+func (m *Manager) notifyRouteLocked() {
+	if m.routeObserver == nil {
+		return
+	}
+	ids := []string{m.cfg.UnderlyingInstrumentID}
+	for id := range m.preparingIDs {
+		ids = append(ids, id)
+	}
+	for _, basket := range []*generation{m.current, m.pending} {
+		if basket != nil {
+			for id := range basket.warmIDs {
+				ids = append(ids, id)
+			}
+		}
+	}
+	// A warmed pending basket may activate on the next unrelated tick,
+	// exactly as in the previous all-assembler fanout.
+	m.routeObserver(ids, m.pending != nil && m.pending.ready != nil)
 }
 
 // Membership covers the current, pending and subscription-in-flight warm
