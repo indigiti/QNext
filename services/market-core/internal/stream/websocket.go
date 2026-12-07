@@ -51,6 +51,7 @@ type synPlusShadowBridge struct {
 	lastClose   time.Time // guarded by volumeMu
 
 	recoveryAt        time.Time // guarded by volumeMu
+	recoveryWatermark time.Time // guarded by volumeMu
 	recoverySnapshots int       // guarded by volumeMu
 
 	// Canonical mode is enabled once, before the shared collector starts.
@@ -493,7 +494,7 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 		return nil
 	}
 	if b.canonical != nil {
-		if !b.recoveryAt.IsZero() && !tick.EventTime.After(b.lastPriceAt) {
+		if !b.recoveryWatermark.IsZero() && !tick.EventTime.After(b.recoveryWatermark) {
 			return nil
 		}
 		for _, timeframe := range b.timeframes {
@@ -834,6 +835,8 @@ func (b *synPlusShadowBridge) status() any {
 	b.volumeMu.Lock()
 	frames := append([]string(nil), b.timeframes...)
 	canonical := b.canonical != nil
+	recoveryAt := b.recoveryAt
+	recoverySnapshots := b.recoverySnapshots
 	b.volumeMu.Unlock()
 
 	return map[string]any{
@@ -859,6 +862,8 @@ func (b *synPlusShadowBridge) status() any {
 		"median_absolute_deviation": latest.MedianAbsoluteDeviation,
 		"chart_timeframes":          frames,
 		"canonical_candle_pipeline": canonical,
+		"recovery_at":               recoveryAt,
+		"recovery_snapshots":        recoverySnapshots,
 		"volume_source":             b.volumeSourceID,
 	}
 }
