@@ -437,8 +437,13 @@ root.innerHTML = `
           <label>Year<input name="year" type="number" min="2027" max="2036" value="2027" required /></label>
           <label>Official notice<input name="source" type="text" maxlength="512" required /></label>
           <label>Holiday list (one YYYY-MM-DD,Name per line)<textarea name="holidays" rows="8" required></textarea></label>
-          <button type="submit" disabled>Append certified calendar year</button>
+          <button type="submit" disabled>Append calendar year</button>
         </form>
+        <div class="card-head">
+          <p class="muted">Rollback only the last future entry. Active and historical rules cannot be removed.</p>
+          <button id="rollback-session-rule" class="secondary" type="button" disabled>Undo last future rule</button>
+          <button id="rollback-calendar-year" class="secondary" type="button" disabled>Undo last future calendar</button>
+        </div>
       </section>
     </main>
 
@@ -1464,9 +1469,14 @@ const sessionPolicySubmit = sessionPolicyForm.querySelector<HTMLButtonElement>('
 const sessionCalendarForm = document.querySelector<HTMLFormElement>('#session-calendar-form')!;
 const sessionCalendarSubmit = sessionCalendarForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
+const rollbackRule = document.querySelector<HTMLButtonElement>('#rollback-session-rule')!;
+const rollbackCalendar = document.querySelector<HTMLButtonElement>('#rollback-calendar-year')!;
+
 async function loadSessionPolicy(): Promise<void> {
   sessionPolicySubmit.disabled = true;
   sessionCalendarSubmit.disabled = true;
+  rollbackRule.disabled = true;
+  rollbackCalendar.disabled = true;
   sessionPolicyVersion = '';
   const status = document.querySelector<HTMLElement>('#session-policy-status')!;
   try {
@@ -1478,6 +1488,8 @@ async function loadSessionPolicy(): Promise<void> {
     status.textContent += '\n' + (result.policy.calendar_years ?? []).map(year => year.calendar_id + ' · ' + year.year + ' · ' + year.holidays.length + ' holidays · ' + year.source).join('\n');
     sessionPolicySubmit.disabled = false;
     sessionCalendarSubmit.disabled = false;
+    rollbackRule.disabled = result.policy.rules.length === 0;
+    rollbackCalendar.disabled = (result.policy.calendar_years?.length ?? 0) === 0;
   } catch (error) {
     status.textContent = 'Policy unavailable: ' + (error as Error).message;
   }
@@ -1544,6 +1556,24 @@ sessionCalendarForm.addEventListener('submit', async event => {
     await loadSessionPolicy();
   }
 });
+
+async function rollbackSessionEntry(kind: 'rule' | 'calendar'): Promise<void> {
+  if (!sessionPolicyVersion || !window.confirm('Remove the last future ' + kind + '? Active and historical entries will be rejected.')) return;
+  rollbackRule.disabled = true;
+  rollbackCalendar.disabled = true;
+  sessionPolicySubmit.disabled = true;
+  sessionCalendarSubmit.disabled = true;
+  try {
+    await api.appendSessionPolicy({ expected_version: sessionPolicyVersion, rollback_last: kind });
+    toast('Future entry removed. Verify the loaded runtime policy version.');
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    await loadSessionPolicy();
+  }
+}
+rollbackRule.addEventListener('click', () => void rollbackSessionEntry('rule'));
+rollbackCalendar.addEventListener('click', () => void rollbackSessionEntry('calendar'));
 
 async function loadConfig() {
   try {
