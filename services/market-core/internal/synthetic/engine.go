@@ -41,6 +41,12 @@ type Observation struct {
 }
 
 func Compute(def Definition, at time.Time, candidates []Candidate) (Observation, error) {
+	return compute(def, at, candidates, nil, true)
+}
+
+// The live assembler does not consume per-strike diagnostics. Reuse its
+// private value scratch while keeping one calculation and validation path.
+func compute(def Definition, at time.Time, candidates []Candidate, scratch []float64, diagnostics bool) (Observation, error) {
 	if def.ID == "" || def.Version == "" {
 		return Observation{}, errors.New("synthetic definition requires id and version")
 	}
@@ -55,7 +61,13 @@ func Compute(def Definition, at time.Time, candidates []Candidate) (Observation,
 		Quality:           domain.QualityInvalid,
 	}
 
-	values := make([]float64, 0, len(candidates))
+	values := scratch[:0]
+	if cap(values) < len(candidates) {
+		values = make([]float64, 0, len(candidates))
+	}
+	if diagnostics && len(candidates) > 0 {
+		out.Candidates = make([]EvaluatedCandidate, 0, len(candidates))
+	}
 	for _, c := range candidates {
 		e := EvaluatedCandidate{Candidate: c}
 		switch {
@@ -70,7 +82,9 @@ func Compute(def Definition, at time.Time, candidates []Candidate) (Observation,
 			e.Value = c.Strike + c.CallPrice - c.PutPrice
 			values = append(values, e.Value)
 		}
-		out.Candidates = append(out.Candidates, e)
+		if diagnostics {
+			out.Candidates = append(out.Candidates, e)
+		}
 	}
 
 	if len(values) < def.MinimumValidCandidates {
