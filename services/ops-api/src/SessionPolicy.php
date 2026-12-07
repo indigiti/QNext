@@ -94,6 +94,15 @@ final class SessionPolicy
         }
     }
 
+    private function writePolicy(array $policy): void
+    {
+        // Match the Go loader's 256 KiB limit, including pretty-print overhead.
+        if (strlen(json_encode($policy, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT)) > 250 * 1024) {
+            throw new RuntimeException('session policy exceeds runtime size limit');
+        }
+        AtomicFile::writeJson($this->path, $policy);
+    }
+
     // Append-only with optimistic version check and a process-shared writer
     // lock. Never replace an active or historical rule through the admin API.
     public function append(array $payload): array
@@ -140,7 +149,7 @@ final class SessionPolicy
                 $policy['calendar_years'][] = $clean;
                 self::validateCalendarYears($policy['calendar_years']);
                 $policy['version'] = 'session-' . substr(hash('sha256', json_encode([$policy['rules'], $policy['calendar_years']], JSON_THROW_ON_ERROR)), 0, 24);
-                AtomicFile::writeJson($this->path, $policy);
+                $this->writePolicy($policy);
                 return ['policy' => $policy, 'activation' => 'future_reload_pending'];
             }
             if (count($policy['rules']) >= 256) {
@@ -156,7 +165,7 @@ final class SessionPolicy
             self::validateRule($rule, max($today, $last));
             $policy['rules'][] = $rule;
             $policy['version'] = 'session-' . substr(hash('sha256', json_encode([$policy['rules'], $policy['calendar_years']], JSON_THROW_ON_ERROR)), 0, 24);
-            AtomicFile::writeJson($this->path, $policy);
+            $this->writePolicy($policy);
             return ['policy' => $policy, 'activation' => 'future_reload_pending'];
         } finally {
             flock($lock, LOCK_UN);
