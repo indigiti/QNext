@@ -457,7 +457,7 @@ export class OpsAPI {
     return this.request<SessionPolicyResponse>('/session-policy');
   }
 
-  appendSessionPolicy(payload: (SessionPolicyRule | { calendar_year: SessionCalendarYear }) & { expected_version: string }): Promise<SessionPolicyResponse> {
+  appendSessionPolicy(payload: (SessionPolicyRule | { calendar_year: SessionCalendarYear } | { rollback_last: 'rule' | 'calendar' }) & { expected_version: string }): Promise<SessionPolicyResponse> {
     return this.request<SessionPolicyResponse>('/session-policy', {
       method: 'POST', body: JSON.stringify(payload),
     });
