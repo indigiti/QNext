@@ -35,8 +35,8 @@ var activePolicy atomic.Pointer[PolicyConfig]
 // ValidatePolicy rejects attempts to rewrite the built-in historical regimes.
 // This first version changes only the 15:xx non-expiring derivative close.
 func ValidatePolicy(config PolicyConfig) error {
-	if config.Version == "" || len(config.Version) > 80 || (len(config.Rules) == 0 && len(config.CalendarYears) == 0) || len(config.Rules) > 256 {
-		return errors.New("session policy requires a version and rules or calendar extensions")
+	if config.Version == "" || len(config.Version) > 80 || len(config.Rules) > 256 {
+		return errors.New("session policy requires a version and at most 256 rules")
 	}
 	previous := "2026-12-07"
 	for _, rule := range config.Rules {
@@ -132,6 +132,9 @@ func readPolicy(path string) (PolicyConfig, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return PolicyConfig{}, errors.New("unexpected trailing session policy data")
 	}
+	if config.Rules == nil {
+		return PolicyConfig{}, errors.New("session policy requires explicit rules array")
+	}
 	// Normalize empty slices so an unchanged policy is a no-op on reload.
 	if len(config.CalendarYears) == 0 {
 		config.CalendarYears = nil
@@ -139,38 +142,53 @@ func readPolicy(path string) (PolicyConfig, error) {
 	return config, ValidatePolicy(config)
 }
 
-// ValidatePolicyAppend prevents a running process from accepting historical
-// edits, removals or a missed effective date. Future changes can be installed
-// atomically without interrupting a live session or changing its buckets.
+// ValidatePolicyAppend accepts new future entries or removal of a future
+// suffix only. A rollback cannot remove today's or any earlier rule/year.
+// Retained entries are immutable even if their effective date is future.
 func ValidatePolicyAppend(current *PolicyConfig, next PolicyConfig, now time.Time) error {
 	if err := ValidatePolicy(next); err != nil {
 		return err
 	}
-	count, yearCount := 0, 0
+	day := now.In(equityIST).Format("2006-01-02")
+	var rules []SessionRule
+	var years []CalendarYear
 	if current != nil {
-		count = len(current.Rules)
-		yearCount = len(current.CalendarYears)
-		if len(next.Rules) < count || len(next.CalendarYears) < yearCount || (len(next.Rules) == count && len(next.CalendarYears) == yearCount) || next.Version == current.Version {
-			return errors.New("session reload requires a new version and appended future rules")
+		if next.Version == current.Version {
+			return errors.New("session reload requires a new version")
 		}
-		if !reflect.DeepEqual(current.CalendarYears, next.CalendarYears[:yearCount]) && yearCount > 0 {
-			return errors.New("session reload cannot rewrite installed calendar years")
-		}
-		for i, rule := range current.Rules {
-			if next.Rules[i] != rule {
-				return errors.New("session reload cannot rewrite installed rules")
-			}
+		rules = current.Rules
+		years = current.CalendarYears
+	}
+	ruleCount := min(len(rules), len(next.Rules))
+	for i := 0; i < ruleCount; i++ {
+		if rules[i] != next.Rules[i] {
+			return errors.New("session reload cannot rewrite installed rules")
 		}
 	}
-	day := now.In(equityIST).Format("2006-01-02")
+	for _, rule := range rules[ruleCount:] {
+		if rule.EffectiveFrom <= day {
+			return errors.New("session rollback cannot remove an active or historical rule")
+		}
+	}
+	for _, rule := range next.Rules[ruleCount:] {
+		if rule.EffectiveFrom <= day {
+			return errors.New("session reload rejected a non-future effective date")
+		}
+	}
+	yearCount := min(len(years), len(next.CalendarYears))
+	for i := 0; i < yearCount; i++ {
+		if !reflect.DeepEqual(years[i], next.CalendarYears[i]) {
+			return errors.New("session reload cannot rewrite installed calendar years")
+		}
+	}
+	for _, year := range years[yearCount:] {
+		if fmt.Sprintf("%04d-01-01", year.Year) <= day {
+			return errors.New("session rollback cannot remove an active or historical calendar year")
+		}
+	}
 	for _, year := range next.CalendarYears[yearCount:] {
 		if fmt.Sprintf("%04d-01-01", year.Year) <= day {
 			return errors.New("calendar reload rejected a year that has already started")
-		}
-	}
-	for _, rule := range next.Rules[count:] {
-		if rule.EffectiveFrom <= day {
-			return errors.New("session reload rejected a non-future effective date")
 		}
 	}
 	return nil
