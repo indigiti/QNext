@@ -124,8 +124,12 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 		if err != nil {
 			return err
 		}
-		data = append(data, record...)
-		data = append(data, '\n')
+		if data == nil {
+			data = append(record, '\n')
+		} else {
+			data = append(data, record...)
+			data = append(data, '\n')
+		}
 	}
 	lock := s.diskLock(path)
 	lock.Lock()
