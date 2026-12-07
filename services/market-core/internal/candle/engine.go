@@ -125,6 +125,8 @@ type Engine struct {
 	bars           map[string]domain.Bar
 	pendingVolume  map[string]float64
 	utcInstruments map[string]bool
+	// Only expiry-day observations are recorded; no per-tick history is stored.
+	expirySessions sync.Map
 }
 
 func New(version string) *Engine {
@@ -148,7 +150,31 @@ func NewWithUTCInstruments(version string, instruments map[string]bool) *Engine 
 	return e
 }
 
+// ObserveSourceExpiry records a known expiry-day source before bucketing.
+// Keep the session closed at 15:30 for that date; do not silently splice a
+// different expiry into the same synthetic instrument after the cutoff.
+func (e *Engine) ObserveSourceExpiry(tick domain.Tick) {
+	if e == nil || !SyntheticDerivative(tick.InstrumentID) || tick.SourceExpiry == "" || tick.EventTime.IsZero() {
+		return
+	}
+	day := tick.EventTime.In(indiaLocation).Format("2006-01-02")
+	if day >= "2026-12-07" && tick.SourceExpiry == day {
+		e.expirySessions.Store(tick.InstrumentID+"|"+day, true)
+	}
+}
+
+func (e *Engine) expirySession(id string, at time.Time) bool {
+	if e == nil || !SyntheticDerivative(id) {
+		return false
+	}
+	_, ok := e.expirySessions.Load(id + "|" + at.In(indiaLocation).Format("2006-01-02"))
+	return ok
+}
+
 func (e *Engine) InstrumentSessionBounds(id string, at time.Time) (time.Time, time.Time) {
+	if e.expirySession(id, at) {
+		return RegularSessionBounds(at)
+	}
 	if e != nil && e.utcInstruments[id] {
 		start := at.UTC().Truncate(24 * time.Hour)
 		return start, start.Add(24 * time.Hour)
@@ -165,6 +191,9 @@ func (e *Engine) InInstrumentSession(id string, at time.Time) bool {
 }
 
 func (e *Engine) BucketForInstrument(id string, at time.Time, timeframe string) (time.Time, time.Time, error) {
+	if e.expirySession(id, at) {
+		return Bucket(at, timeframe)
+	}
 	if e != nil && e.utcInstruments[id] {
 		return cryptoBucketUTC(at, timeframe)
 	}
@@ -309,6 +338,7 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 		return nil, errors.New("tick requires instrument and event time")
 	}
 
+	e.ObserveSourceExpiry(tick)
 	openTime, closeTime, err := e.BucketForInstrument(tick.InstrumentID, tick.EventTime, timeframe)
 	if err != nil {
 		return nil, err
