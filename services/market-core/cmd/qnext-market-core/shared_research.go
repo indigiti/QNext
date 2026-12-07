@@ -75,14 +75,15 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
 		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
 		ChartTimeframes:        chartTimeframes,
-		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
+		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
-				log.Printf("shared SYN+ live snapshot: %v", err)
+				return err
 			}
 			if time.Since(lastLog) >= 15*time.Second {
 				lastLog = time.Now()
 				log.Printf("shared SYN+ snapshot quality=%s valid=%d rejected=%d", snapshot.Quality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
 			}
+			return nil
 		},
 		OnChartError: func(err error) {
 			log.Printf("shared SYN+ chart persistence: %v", err)
