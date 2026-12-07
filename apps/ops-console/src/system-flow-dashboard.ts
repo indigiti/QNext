@@ -30,6 +30,7 @@ export function systemFlowMarkup(): string {
       <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="QNEXT:NIFTY-SYN+">NIFTY-SYN+</option></select></label>
       <div><small>Transport ownership</small><strong id="flow-mode">Checking</strong></div>
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
+      <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
     <div class="flow-legend" aria-label="Flow state legend">
@@ -119,6 +120,14 @@ function render(): void {
     wire?.active != null ? (wire.active ? '1 active' : '0 active') : '—');
   set('flow-mode', r ? (wire?.pool ? 'Shared pool configured' : 'Shared worker configured') : t?.system_flow?.upstox ? 'Shared worker not observed' : 'Not reported');
   set('flow-sample', liveFeed ? new Date(lastFeed).toLocaleTimeString() : 'Unavailable');
+  const session = t?.system_flow?.market_session;
+  const expiry = t?.synthetics?.[selected]?.expiry;
+  const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
+  const sourceClose = isSynthetic
+    ? expiry && expiry === session?.date_ist && expiry >= '2026-12-07' ? '15:30 (expiry)' : session?.derivative_close
+    : session?.cash_close;
+  set('flow-session', session ? (session.cash_phase ?? 'Unknown') + ' · ' +
+    (sourceClose ?? 'Unknown') + ' close' + (isSynthetic && !expiry ? ' (expiry unverified)' : '') : 'Not reported');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');
   set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.total_dropped ?? r.dropped ?? 0) + ' dropped' : '—');
