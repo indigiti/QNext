@@ -187,13 +187,14 @@ func main() {
 			phase = "CALENDAR_UNVERIFIED"
 		}
 		return map[string]any{
-			"date_ist":         day,
-			"cash_phase":       phase,
-			"cash_close":       "15:30",
-			"derivative_close": fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
-			"calendar_version": definition.Version,
-			"policy_version":   marketcalendar.PolicyVersion(),
-			"certified_until":  definition.SupportedTo,
+			"date_ist":           day,
+			"cash_phase":         phase,
+			"cash_close":         "15:30",
+			"derivative_close":   fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
+			"index_expiry_close": fmt.Sprintf("15:%02d", marketcalendar.IndexExpiryCloseMinute(now)),
+			"calendar_version":   definition.Version,
+			"policy_version":     marketcalendar.PolicyVersion(),
+			"certified_until":    definition.SupportedTo,
 		}
 	})
 
