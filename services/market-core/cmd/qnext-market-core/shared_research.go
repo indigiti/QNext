@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
+	"github.com/indigiti/QNext/services/market-core/internal/history"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
@@ -19,7 +20,7 @@ import (
 // attachSharedResearch is an opt-in staging migration. The existing collector
 // retains only its paper runtime in this mode. The existing research price,
 // canonical history and live volume reconciliation implementations are reused.
-func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker) error {
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
 	found := false
@@ -54,14 +55,26 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		_ = store.Close()
 		return err
 	}
+	chartTimeframes := config.Timeframes
+	instrumentID := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
+	if strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE")) == "1" {
+		if err := handler.EnableCanonicalSynPlus(instrumentID, chartTimeframes, chartStore); err != nil {
+			_ = options.Close()
+			_ = store.Close()
+			return err
+		}
+		// The bridge now owns formation and history; research stores only
+		// snapshots. The prior shadow/history engines cannot double-write.
+		chartTimeframes = nil
+	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
-		InstrumentID:           env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
+		InstrumentID:           instrumentID,
 		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
 		MinimumValidCandidates: market.Synthetic.MinimumValidCandidates,
 		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
 		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
-		ChartTimeframes:        config.Timeframes,
+		ChartTimeframes:        chartTimeframes,
 		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				log.Printf("shared SYN+ live snapshot: %v", err)
