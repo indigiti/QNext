@@ -453,6 +453,16 @@ export class OpsAPI {
     });
   }
 
+  getSessionPolicy(): Promise<SessionPolicyResponse> {
+    return this.request<SessionPolicyResponse>('/session-policy');
+  }
+
+  appendSessionPolicy(payload: SessionPolicyRule & { expected_version: string }): Promise<SessionPolicyResponse> {
+    return this.request<SessionPolicyResponse>('/session-policy', {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+  }
+
   getConfig(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>('/config');
   }
@@ -702,3 +712,13 @@ export class OpsAPI {
     return payload as T;
   }
 }
+
+export type SessionPolicyRule = {
+  effective_from: string;
+  derivative_close_minute: number;
+  source: string;
+};
+export type SessionPolicyResponse = {
+  policy: { version: string; rules: SessionPolicyRule[] };
+  activation: 'restart_required';
+};
