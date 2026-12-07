@@ -12,6 +12,7 @@ use QNext\Ops\ServiceControl;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
+require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 
 function expect(bool $condition, string $message): void
 {
@@ -33,6 +34,29 @@ $config = new OpsConfig(
     'token',
     $root . '/missing-helper',
 );
+
+$sessionPolicy = new \QNext\Ops\SessionPolicy($root . '/config/session-policy.json');
+$initial = $sessionPolicy->read();
+expect($initial['version'] === 'builtin-dec07-2026', 'missing policy must use built-in rules');
+$future = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->modify('+1 year')->format('Y-m-d');
+$rule = ['expected_version' => $initial['version'], 'effective_from' => $future, 'derivative_close_minute' => 50, 'source' => 'test notice'];
+$saved = $sessionPolicy->append($rule);
+expect($saved['activation'] === 'restart_required', 'policy must not claim live activation');
+expect($sessionPolicy->read()['rules'][0]['derivative_close_minute'] === 50, 'policy must persist');
+try {
+    $sessionPolicy->append($rule);
+    expect(false, 'stale policy version must be rejected');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'reload'), 'stale version must require reload');
+}
+$rule['expected_version'] = $saved['policy']['version'];
+try {
+    $sessionPolicy->append($rule);
+    expect(false, 'historical/duplicate effective date must be rejected');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'later effective date'), 'date validation must reject duplicate rules');
+}
+expect(count($sessionPolicy->read()['rules']) === 1, 'failed saves must not mutate stored rules');
 
 mkdir($root . '/logs', 0750, true);
 file_put_contents($root . '/logs/data-collector.log', "2026/12/01 03:45:00 SYN+ diagnostic stage=AUTHORIZING\n"
