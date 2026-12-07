@@ -886,7 +886,7 @@ func regularMarketSessionActive(at time.Time) bool {
 	)
 	closeAt := time.Date(
 		local.Year(), local.Month(), local.Day(),
-		definition.RegularClose.Hour, definition.RegularClose.Minute,
+		definition.RegularClose.Hour, marketcalendar.EquityDerivativeCloseMinute(at),
 		0, 0, location,
 	)
 	return !local.Before(open) && local.Before(closeAt)
