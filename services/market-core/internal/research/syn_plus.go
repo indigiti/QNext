@@ -30,6 +30,7 @@ type SynPlusConfig struct {
 	MaxLegTimeSkew         time.Duration
 	ChartTimeframes        []string
 	OnSnapshot             func(SynPlusSnapshot)
+	OnSnapshotChecked      func(SynPlusSnapshot) error
 	OnChartError           func(error)
 }
 
@@ -437,6 +438,9 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 	}
 	if c.cfg.OnSnapshot != nil {
 		c.cfg.OnSnapshot(snapshot)
+	}
+	if c.cfg.OnSnapshotChecked != nil {
+		return c.cfg.OnSnapshotChecked(snapshot)
 	}
 	return nil
 }
