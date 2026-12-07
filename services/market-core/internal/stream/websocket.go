@@ -53,6 +53,7 @@ type synPlusShadowBridge struct {
 	recoveryAt        time.Time // guarded by volumeMu
 	recoveryWatermark time.Time // guarded by volumeMu
 	recoverySnapshots int       // guarded by volumeMu
+	activationBlocker string    // guarded by volumeMu
 
 	// Canonical mode is enabled once, before the shared collector starts.
 	// All reads and changes are serialized by volumeMu.
@@ -365,7 +366,7 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // EnableCanonicalSynPlus installs one price/candle pipeline for local live
-// delivery and finalized history. It is opt-in until staging parity is certified.
+// delivery and finalized history. Runtime activation also checks recovery.
 // The legacy HTTP collector path must not write the same instrument.
 func (h *WebSocketHandler) EnableCanonicalSynPlus(id string, timeframes []string, writer pipeline.AsyncHistoryWriter) error {
 	bridge := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
@@ -837,34 +838,36 @@ func (b *synPlusShadowBridge) status() any {
 	canonical := b.canonical != nil
 	recoveryAt := b.recoveryAt
 	recoverySnapshots := b.recoverySnapshots
+	activationBlocker := b.activationBlocker
 	b.volumeMu.Unlock()
 
 	return map[string]any{
-		"mode":                      "SHADOW",
-		"authority":                 false,
-		"chart_visible":             true,
-		"instrument_id":             b.instrumentID,
-		"version":                   latest.Version,
-		"snapshot_at_ms":            latest.SnapshotAtMS,
-		"source_current_ts_ms":      latest.SourceCurrentTSMS,
-		"received_at_ms":            receivedAt.UnixMilli(),
-		"expiry":                    latest.Expiry,
-		"atm":                       latest.ATM,
-		"spot":                      latest.Spot,
-		"value":                     latest.Value,
-		"basis_to_spot":             latest.BasisToSpot,
-		"quality":                   latest.Quality,
-		"valid_candidates":          latest.ValidCandidates,
-		"rejected_candidates":       latest.RejectedCandidates,
-		"microprice_legs":           latest.MicropriceLegs,
-		"mid_legs":                  latest.MidLegs,
-		"ltp_legs":                  latest.LTPLegs,
-		"median_absolute_deviation": latest.MedianAbsoluteDeviation,
-		"chart_timeframes":          frames,
-		"canonical_candle_pipeline": canonical,
-		"recovery_at":               recoveryAt,
-		"recovery_snapshots":        recoverySnapshots,
-		"volume_source":             b.volumeSourceID,
+		"mode":                         "SHADOW",
+		"authority":                    false,
+		"chart_visible":                true,
+		"instrument_id":                b.instrumentID,
+		"version":                      latest.Version,
+		"snapshot_at_ms":               latest.SnapshotAtMS,
+		"source_current_ts_ms":         latest.SourceCurrentTSMS,
+		"received_at_ms":               receivedAt.UnixMilli(),
+		"expiry":                       latest.Expiry,
+		"atm":                          latest.ATM,
+		"spot":                         latest.Spot,
+		"value":                        latest.Value,
+		"basis_to_spot":                latest.BasisToSpot,
+		"quality":                      latest.Quality,
+		"valid_candidates":             latest.ValidCandidates,
+		"rejected_candidates":          latest.RejectedCandidates,
+		"microprice_legs":              latest.MicropriceLegs,
+		"mid_legs":                     latest.MidLegs,
+		"ltp_legs":                     latest.LTPLegs,
+		"median_absolute_deviation":    latest.MedianAbsoluteDeviation,
+		"chart_timeframes":             frames,
+		"canonical_candle_pipeline":    canonical,
+		"recovery_at":                  recoveryAt,
+		"recovery_snapshots":           recoverySnapshots,
+		"canonical_activation_blocker": activationBlocker,
+		"volume_source":                b.volumeSourceID,
 	}
 }
 
