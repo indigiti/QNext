@@ -219,6 +219,32 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 	if err != nil {
 		return result, err
 	}
+	// Use only observed expiry identity; never infer expiry from the weekday.
+	if instrument.Synthetic && (instrument.CalendarID == "NSE_FO" || instrument.CalendarID == "BSE_FO") {
+		expiryClose := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 15, 30, 0, 0, location)
+		expiring := false
+		for _, bar := range bars {
+			if marketcalendar.IndexExpiryClosed(expiryClose, bar.SourceExpiry) {
+				expiring = true
+				break
+			}
+		}
+		if !expiring && s.options.LiveBars != nil {
+			if latest, ok := s.options.LiveBars.LatestBar(instrument.ID, "5s"); ok &&
+				latest.OpenTime.In(location).Format("2006-01-02") == localNow.Format("2006-01-02") {
+				expiring = marketcalendar.IndexExpiryClosed(expiryClose, latest.SourceExpiry)
+			}
+		}
+		if expiring && expiryClose.Before(window.End) {
+			window.End = expiryClose.UTC()
+			result.SessionEndMS = window.End.UnixMilli()
+			if elapsedEnd.After(window.End) {
+				elapsedEnd = window.End
+			}
+			result.Expected = int(elapsedEnd.Sub(window.Start) / fiveSecondHealthBucket)
+			result.ElapsedEndMS = elapsedEnd.UnixMilli()
+		}
+	}
 	return buildFiveSecondSymbolHealth(result, window.Start, elapsedEnd, bars), nil
 }
 
