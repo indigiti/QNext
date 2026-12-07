@@ -89,9 +89,13 @@ func main() {
 			log.Fatalf("load QNext market config: %v", err)
 		}
 		config = &loaded
-		if err := marketcalendar.LoadOptionalPolicy(filepath.Join(filepath.Dir(configPath), "session-policy.json")); err != nil {
+		policyPath := filepath.Join(filepath.Dir(configPath), "session-policy.json")
+		if err := marketcalendar.LoadOptionalPolicy(policyPath); err != nil {
 			log.Fatalf("load market session policy: %v", err)
 		}
+		go marketcalendar.RunPolicyReload(ctx, policyPath, func(err error) {
+			log.Printf("market session policy reload rejected: %v", err)
+		})
 		accessToken = strings.TrimSpace(os.Getenv("UPSTOX_ACCESS_TOKEN"))
 		if accessToken == "" {
 			log.Fatal("UPSTOX_ACCESS_TOKEN is required when QNEXT_MARKET_CONFIG is set")
