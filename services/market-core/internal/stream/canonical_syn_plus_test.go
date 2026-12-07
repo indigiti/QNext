@@ -64,6 +64,25 @@ func TestCanonicalSynPlusLiveHistoryAndExpiryParity(t *testing.T) {
 			t.Fatalf("missing history final for %s", tf)
 		}
 	}
+	// A delayed, independently journaled futures delta must revise the
+	// same final OHLC in both history and the live broker.
+	bridge.observeProxyVolumeTick(domain.Tick{
+		InstrumentID: bridge.volumeSourceID, Provider: "upstox-futures-proxy",
+		Quantity: 25, EventTime: end.Add(-time.Second),
+	})
+	corrected, ok := broker.LatestBar(id, "5s")
+	if !ok || !corrected.Final || corrected.Volume != 25 || corrected.Close != 25059 || !corrected.Corrected {
+		t.Fatalf("late futures delta not applied to final: %+v", corrected)
+	}
+	foundCorrection := false
+	for _, bar := range history.bars {
+		if bar.Timeframe == "5s" && bar.OpenTime.Equal(corrected.OpenTime) && bar.Revision == corrected.Revision && bar.Volume == corrected.Volume && bar.Close == corrected.Close {
+			foundCorrection = true
+		}
+	}
+	if !foundCorrection {
+		t.Fatal("corrected volume not persisted")
+	}
 	count := len(history.bars)
 	if err := bridge.finalizeSession(end.Add(time.Second)); err != nil || len(history.bars) != count {
 		t.Fatalf("duplicate finalization: %v", err)
