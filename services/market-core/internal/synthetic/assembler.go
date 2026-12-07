@@ -24,13 +24,21 @@ type LegBinding struct {
 	Side         LegSide
 }
 
+type strikePair struct {
+	strike float64
+	callID string
+	putID  string
+}
+
 type Assembler struct {
-	mu       sync.Mutex
-	def      Definition
-	bindings map[string]LegBinding
-	byStrike map[float64]map[LegSide]string
-	latest   map[string]domain.Tick
-	nextSeq  func() uint64
+	mu         sync.Mutex
+	def        Definition
+	bindings   map[string]LegBinding
+	pairs      []strikePair
+	latest     map[string]domain.Tick
+	candidates []Candidate
+	values     []float64
+	nextSeq    func() uint64
 }
 
 func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*Assembler, error) {
@@ -71,32 +79,33 @@ func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*As
 		}
 	}
 
+	pairs := make([]strikePair, 0, len(byStrike))
+	for strike, pair := range byStrike {
+		pairs = append(pairs, strikePair{strike: strike, callID: pair[LegCall], putID: pair[LegPut]})
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].strike < pairs[j].strike })
 	return &Assembler{
-		def:      def,
-		bindings: bindings,
-		byStrike: byStrike,
-		latest:   make(map[string]domain.Tick),
-		nextSeq:  nextSeq,
+		def:        def,
+		bindings:   bindings,
+		pairs:      pairs,
+		latest:     make(map[string]domain.Tick, len(bindings)),
+		candidates: make([]Candidate, len(pairs)),
+		values:     make([]float64, 0, len(pairs)),
+		nextSeq:    nextSeq,
 	}, nil
 }
 
 func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
+	// Bindings are immutable after construction. Unrelated ticks need no lock.
 	if _, ok := a.bindings[tick.InstrumentID]; !ok {
 		return domain.Tick{}, false, nil
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if tick.EventTime.IsZero() || tick.Price <= 0 {
 		return domain.Tick{}, false, errors.New("synthetic leg tick requires event time and positive price")
 	}
 	a.latest[tick.InstrumentID] = tick
-
-	strikes := make([]float64, 0, len(a.byStrike))
-	for strike := range a.byStrike {
-		strikes = append(strikes, strike)
-	}
-	sort.Float64s(strikes)
 
 	at := tick.EventTime.UTC()
 	for _, latest := range a.latest {
@@ -105,21 +114,19 @@ func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 		}
 	}
 
-	candidates := make([]Candidate, 0, len(strikes))
-	for _, strike := range strikes {
-		pair := a.byStrike[strike]
-		call := a.latest[pair[LegCall]]
-		put := a.latest[pair[LegPut]]
-		candidates = append(candidates, Candidate{
-			Strike:        strike,
+	for i, pair := range a.pairs {
+		call := a.latest[pair.callID]
+		put := a.latest[pair.putID]
+		a.candidates[i] = Candidate{
+			Strike:        pair.strike,
 			CallPrice:     call.Price,
 			PutPrice:      put.Price,
 			CallEventTime: call.EventTime,
 			PutEventTime:  put.EventTime,
-		})
+		}
 	}
 
-	observation, err := Compute(a.def, at, candidates)
+	observation, err := compute(a.def, at, a.candidates, a.values, false)
 	if err != nil {
 		return domain.Tick{}, false, err
 	}
