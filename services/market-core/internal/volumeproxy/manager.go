@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/symbol"
 )
@@ -447,7 +448,8 @@ func (m *Manager) RepairSilent(ctx context.Context, at time.Time) error {
 			if renew && id != state.activeID {
 				continue
 			}
-			if route, ok := m.byInstrument[id]; ok && route.expiry >= at.In(indiaLocation).Format("2006-01-02") {
+			if route, ok := m.byInstrument[id]; ok && route.expiry >= at.In(indiaLocation).Format("2006-01-02") &&
+				!marketcalendar.IndexExpiryClosed(at, route.expiry) {
 				keys = append(keys, route.providerKey)
 			}
 		}
@@ -508,10 +510,10 @@ func inRegularSession(at time.Time) bool {
 		return false
 	}
 	minute := local.Hour()*60 + local.Minute()
-	return minute >= 9*60+15 && minute < 15*60+40
+	return minute >= 9*60+15 && minute < 15*60+marketcalendar.EquityDerivativeCloseMinute(at)
 }
 
-// Cash-index price stops updating at 15:30. During the last ten minutes
+// Cash-index price stops updating at 15:30. During the post-cash portion
 // of F&O trading, a recent final spot observation is sufficient to continue
 // checking the *independent* futures feed. Do not weaken stale-price checks
 // earlier in the cash session or accept yesterday's spot state.
@@ -524,7 +526,7 @@ func underlyingWasUsable(last, now time.Time) bool {
 	}
 	local := now.In(indiaLocation)
 	closeAt := time.Date(local.Year(), local.Month(), local.Day(), 15, 30, 0, 0, indiaLocation)
-	derivativeClose := closeAt.Add(10 * time.Minute)
+	derivativeClose := closeAt.Add(time.Duration(marketcalendar.EquityDerivativeCloseMinute(now)-30) * time.Minute)
 	lastLocal := last.In(indiaLocation)
 	return !local.Before(closeAt) && local.Before(derivativeClose) &&
 		!lastLocal.Before(closeAt.Add(-2*time.Minute)) &&
@@ -629,7 +631,7 @@ func (m *Manager) Route(tick domain.Tick) (domain.Tick, bool) {
 		}
 	}
 	binding, ok := m.byInstrument[tick.InstrumentID]
-	if !ok {
+	if !ok || marketcalendar.IndexExpiryClosed(tick.EventTime, binding.expiry) {
 		return domain.Tick{}, false
 	}
 	state := m.targets[binding.targetID]
