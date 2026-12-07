@@ -13,7 +13,7 @@ export type FlowFeed = {
     providers?: Record<string, Timed>;
     instruments?: Record<string, Timed>;
     synthetics?: Record<string, Synthetic>;
-    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; calendar_version?: string; certified_until?: string } };
+    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
       history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number } };
