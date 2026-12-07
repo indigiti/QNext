@@ -44,10 +44,12 @@ final class SessionPolicy
         $day = $rule['effective_from'] ?? null;
         $minute = $rule['derivative_close_minute'] ?? null;
         $source = $rule['source'] ?? null;
+        $expiry = $rule['index_expiry_close_minute'] ?? 0;
         if (!is_string($day) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $day) ||
             !checkdate((int) substr($day, 5, 2), (int) substr($day, 8, 2), (int) substr($day, 0, 4)) ||
             $day <= $after || !is_int($minute) || $minute < 30 || $minute > 59 ||
-            !is_string($source) || trim($source) === '' || strlen($source) > 512) {
+            !is_string($source) || trim($source) === '' || strlen($source) > 512 ||
+            !is_int($expiry) || ($expiry !== 0 && ($expiry < 30 || $expiry > $minute))) {
             throw new RuntimeException('require a later effective date, close 15:30–15:59 and an exchange notice reference');
         }
     }
@@ -81,12 +83,13 @@ final class SessionPolicy
                 'effective_from' => $payload['effective_from'] ?? null,
                 'derivative_close_minute' => $payload['derivative_close_minute'] ?? null,
                 'source' => $payload['source'] ?? null,
+                'index_expiry_close_minute' => $payload['index_expiry_close_minute'] ?? 0,
             ];
             self::validateRule($rule, max($today, $last));
             $policy['rules'][] = $rule;
             $policy['version'] = 'session-' . substr(hash('sha256', json_encode($policy['rules'], JSON_THROW_ON_ERROR)), 0, 24);
             AtomicFile::writeJson($this->path, $policy);
-            return ['policy' => $policy, 'activation' => 'restart_required'];
+            return ['policy' => $policy, 'activation' => 'future_reload_pending'];
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
