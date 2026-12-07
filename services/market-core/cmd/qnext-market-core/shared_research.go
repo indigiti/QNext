@@ -57,7 +57,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	}
 	chartTimeframes := config.Timeframes
 	instrumentID := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
-	if strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE")) == "1" {
+	canonicalEnabled := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE")) == "1"
+	if canonicalEnabled {
 		if err := handler.EnableCanonicalSynPlus(instrumentID, chartTimeframes, chartStore); err != nil {
 			_ = options.Close()
 			_ = store.Close()
@@ -77,7 +78,10 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		ChartTimeframes:        chartTimeframes,
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
-				return err
+				if canonicalEnabled {
+					return err
+				}
+				log.Printf("shared SYN+ live snapshot: %v", err)
 			}
 			if time.Since(lastLog) >= 15*time.Second {
 				lastLog = time.Now()
