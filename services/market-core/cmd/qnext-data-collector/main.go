@@ -6,12 +6,14 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/capture"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
@@ -24,6 +26,11 @@ func main() {
 	accessToken := strings.TrimSpace(os.Getenv("UPSTOX_ACCESS_TOKEN"))
 	if accessToken == "" {
 		log.Fatal("UPSTOX_ACCESS_TOKEN is required")
+	}
+	if path := strings.TrimSpace(os.Getenv("QNEXT_MARKET_CONFIG")); path != "" {
+		if err := marketcalendar.LoadOptionalPolicy(filepath.Join(filepath.Dir(path), "session-policy.json")); err != nil {
+			log.Fatalf("load market session policy: %v", err)
+		}
 	}
 	market, candleTimeframes, err := configuredMarket()
 	if err != nil {
