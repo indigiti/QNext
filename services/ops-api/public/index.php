@@ -295,7 +295,7 @@ try {
     if ($path === '/session-policy' && in_array($method, ['GET', 'POST'], true)) {
         $policy = new SessionPolicy(dirname($config->configPath()) . '/session-policy.json');
         if ($method === 'GET') {
-            respond(200, ['policy' => $policy->read(), 'activation' => 'restart_required']);
+            respond(200, ['policy' => $policy->read(), 'activation' => 'future_reload_pending']);
         }
         respond(200, $policy->append(request_body()));
     }
