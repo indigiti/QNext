@@ -46,6 +46,7 @@ type MarketSink struct {
 	Pipeline          TickPipeline
 	Synthetic         SyntheticAssembler
 	Synthetics        []SyntheticAssembler
+	SyntheticRouter   *SyntheticRouter
 	Publisher         BarPublisher
 	DirectInstruments map[string]bool
 	VolumeProxy       VolumeProxyRouter
@@ -127,7 +128,11 @@ func (s *MarketSink) Handle(tick domain.Tick) error {
 			return err
 		}
 	}
-	for _, synthetic := range s.Synthetics {
+	assemblers := s.Synthetics
+	if s.SyntheticRouter != nil {
+		assemblers = s.SyntheticRouter.routes(tick.InstrumentID)
+	}
+	for _, synthetic := range assemblers {
 		if synthetic == nil {
 			continue
 		}
