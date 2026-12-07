@@ -73,6 +73,11 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			_ = store.Close()
 			return err
 		}
+		if err := handler.RecoverCanonicalSynPlus(root, instrumentID, chartStore, time.Now().UTC()); err != nil {
+			_ = options.Close()
+			_ = store.Close()
+			return err
+		}
 		// The bridge now owns formation and history; research stores only
 		// snapshots. The prior shadow/history engines cannot double-write.
 		chartTimeframes = nil
