@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -24,8 +25,9 @@ type SessionRule struct {
 }
 
 type PolicyConfig struct {
-	Version string        `json:"version"`
-	Rules   []SessionRule `json:"rules"`
+	Version       string         `json:"version"`
+	Rules         []SessionRule  `json:"rules"`
+	CalendarYears []CalendarYear `json:"calendar_years,omitempty"`
 }
 
 var activePolicy atomic.Pointer[PolicyConfig]
@@ -33,8 +35,8 @@ var activePolicy atomic.Pointer[PolicyConfig]
 // ValidatePolicy rejects attempts to rewrite the built-in historical regimes.
 // This first version changes only the 15:xx non-expiring derivative close.
 func ValidatePolicy(config PolicyConfig) error {
-	if config.Version == "" || len(config.Version) > 80 || len(config.Rules) == 0 || len(config.Rules) > 256 {
-		return errors.New("session policy requires a version and 1 to 256 rules")
+	if config.Version == "" || len(config.Version) > 80 || (len(config.Rules) == 0 && len(config.CalendarYears) == 0) || len(config.Rules) > 256 {
+		return errors.New("session policy requires a version and rules or calendar extensions")
 	}
 	previous := "2026-12-07"
 	for _, rule := range config.Rules {
@@ -50,7 +52,7 @@ func ValidatePolicy(config PolicyConfig) error {
 		}
 		previous = rule.EffectiveFrom
 	}
-	return nil
+	return validateCalendarYears(config.CalendarYears)
 }
 
 // InstallPolicy is called during process startup before consumers are started.
@@ -62,6 +64,7 @@ func InstallPolicy(config PolicyConfig) error {
 	}
 	copied := config
 	copied.Rules = append([]SessionRule(nil), config.Rules...)
+	copied.CalendarYears = copyCalendarYears(config.CalendarYears)
 	if !activePolicy.CompareAndSwap(nil, &copied) {
 		return errors.New("session policy already installed")
 	}
@@ -139,11 +142,15 @@ func ValidatePolicyAppend(current *PolicyConfig, next PolicyConfig, now time.Tim
 	if err := ValidatePolicy(next); err != nil {
 		return err
 	}
-	count := 0
+	count, yearCount := 0, 0
 	if current != nil {
 		count = len(current.Rules)
-		if len(next.Rules) <= count || next.Version == current.Version {
+		yearCount = len(current.CalendarYears)
+		if len(next.Rules) < count || len(next.CalendarYears) < yearCount || (len(next.Rules) == count && len(next.CalendarYears) == yearCount) || next.Version == current.Version {
 			return errors.New("session reload requires a new version and appended future rules")
+		}
+		if !reflect.DeepEqual(current.CalendarYears, next.CalendarYears[:yearCount]) && yearCount > 0 {
+			return errors.New("session reload cannot rewrite installed calendar years")
 		}
 		for i, rule := range current.Rules {
 			if next.Rules[i] != rule {
@@ -152,6 +159,11 @@ func ValidatePolicyAppend(current *PolicyConfig, next PolicyConfig, now time.Tim
 		}
 	}
 	day := now.In(equityIST).Format("2006-01-02")
+	for _, year := range next.CalendarYears[yearCount:] {
+		if fmt.Sprintf("%04d-01-01", year.Year) <= day {
+			return errors.New("calendar reload rejected a year that has already started")
+		}
+	}
 	for _, rule := range next.Rules[count:] {
 		if rule.EffectiveFrom <= day {
 			return errors.New("session reload rejected a non-future effective date")
@@ -171,7 +183,7 @@ func ReloadFuturePolicy(path string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if current != nil && config.Version == current.Version && len(config.Rules) == len(current.Rules) {
+	if current != nil && config.Version == current.Version && len(config.Rules) == len(current.Rules) && reflect.DeepEqual(config.CalendarYears, current.CalendarYears) {
 		same := true
 		for i, rule := range current.Rules {
 			if config.Rules[i] != rule {
