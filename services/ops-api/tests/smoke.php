@@ -57,6 +57,17 @@ try {
     expect(str_contains($error->getMessage(), 'later effective date'), 'date validation must reject duplicate rules');
 }
 expect(count($sessionPolicy->read()['rules']) === 1, 'failed saves must not mutate stored rules');
+$rolled = $sessionPolicy->append(['expected_version' => $saved['policy']['version'], 'rollback_last' => 'rule']);
+expect($rolled['policy']['rules'] === [] && $rolled['policy']['version'] !== $saved['policy']['version'], 'future rollback must create a new revision');
+expect(count(glob($root . '/config/session-policy-archive/*.json')) === 2, 'prior policy versions must be archived');
+if ((new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d') < '2027-01-01') {
+    $calendar = ['calendar_id' => 'NSE_FO', 'year' => 2027, 'source' => 'test notice', 'holidays' => [['date' => '2027-01-26', 'name' => 'test closure']]];
+    $extension = $sessionPolicy->append(['expected_version' => $rolled['policy']['version'], 'calendar_year' => $calendar]);
+    expect($extension['policy']['calendar_years'][0] === $calendar, 'calendar extension must persist');
+    $removed = $sessionPolicy->append(['expected_version' => $extension['policy']['version'], 'rollback_last' => 'calendar']);
+    expect($removed['policy']['calendar_years'] === [], 'future calendar rollback must preserve prior policy');
+}
+
 
 mkdir($root . '/logs', 0750, true);
 file_put_contents($root . '/logs/data-collector.log', "2026/12/01 03:45:00 SYN+ diagnostic stage=AUTHORIZING\n"
