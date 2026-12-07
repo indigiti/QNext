@@ -278,6 +278,7 @@ func main() {
 	var capturedFlow orderflow.Recent
 	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
+	go streamHandler.RunCloseClock(ctx)
 	handler := httpapi.New(store, httpapi.Options{
 		OrderFlow: &capturedFlow,
 		Version:   version,
