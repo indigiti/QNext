@@ -80,7 +80,7 @@ func (r *Registry) Definition(id string) (Definition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	definition, ok := r.definitions[strings.ToUpper(strings.TrimSpace(id))]
-	return definition, ok
+	return EffectiveDefinition(definition), ok
 }
 
 func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Window, Definition, error) {
