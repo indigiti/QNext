@@ -72,20 +72,20 @@ type clientMessage struct {
 }
 
 type serverMessage struct {
-	Op              string    `json:"op"`
-	Protocol        string    `json:"protocol,omitempty"`
-	Channel         string    `json:"channel,omitempty"`
-	StreamID        string    `json:"stream_id,omitempty"`
-	Seq             uint64    `json:"seq,omitempty"`
-	Symbol          string    `json:"symbol,omitempty"`
-	Timeframe       string    `json:"timeframe,omitempty"`
-	Quality         string    `json:"quality,omitempty"`
-	Reason          string    `json:"reason,omitempty"`
-	Code            string    `json:"code,omitempty"`
-	Message         string    `json:"message,omitempty"`
-	Bar             *wireBar  `json:"bar,omitempty"`
-	LivePublishedAt time.Time `json:"-"`
-	encoded         []byte    `json:"-"`
+	Op              string              `json:"op"`
+	Protocol        string              `json:"protocol,omitempty"`
+	Channel         string              `json:"channel,omitempty"`
+	StreamID        string              `json:"stream_id,omitempty"`
+	Seq             uint64              `json:"seq,omitempty"`
+	Symbol          string              `json:"symbol,omitempty"`
+	Timeframe       string              `json:"timeframe,omitempty"`
+	Quality         string              `json:"quality,omitempty"`
+	Reason          string              `json:"reason,omitempty"`
+	Code            string              `json:"code,omitempty"`
+	Message         string              `json:"message,omitempty"`
+	Bar             *wireBar            `json:"bar,omitempty"`
+	LivePublishedAt time.Time           `json:"-"`
+	encoded         *sharedLiveEncoding `json:"-"`
 }
 
 // Encoding is lazy and shared only by live subscribers to the same event.
@@ -243,8 +243,8 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		var err error
-		if message.encoded != nil {
-			err = connection.WriteMessage(websocket.TextMessage, message.encoded)
+		if message.encoded != nil && message.encoded.data != nil {
+			err = connection.WriteMessage(websocket.TextMessage, message.encoded.data)
 		} else {
 			err = connection.WriteJSON(message)
 		}
@@ -788,7 +788,8 @@ func forwardSubscription(
 			message := updateMessage(event)
 			message.LivePublishedAt = event.PublishedAt
 			if event.encoded != nil {
-				message.encoded = event.encoded.bytes(message)
+				event.encoded.bytes(message)
+				message.encoded = event.encoded
 			}
 			if err := write(message); err != nil {
 				return
