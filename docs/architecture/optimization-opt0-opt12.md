@@ -41,3 +41,13 @@ The same draft PR includes:
 OPT2 remains open: do not remove the separate SYN+ live/history paths until same-input OHLCV, finality, revision and volume-recovery parity is established. OPT10 uses the pre-existing exact-base offline release delta workflow; actual DigiOps incremental activation remains unverified. OPT1 still requires general exchange/segment/expiry/holiday configuration and safe activation.
 
 The integration PR is not a complete OPT0–OPT12 implementation. Run exact-head CI, inspect benchmark evidence, then carry out representative staging acceptance before declaring any phase certified.
+
+## Further development increment
+
+- OPT1: dated index-expiry close is separately configurable from the common derivative close. Both runtimes poll the private policy every 30 seconds, install only strictly future append-only changes atomically, and keep the prior snapshot on rejected reload. The admin reports saved/pending, not active; compare the loaded policy version before effective date. This supersedes the earlier restart-only plan for supported future changes. Holiday calendar extensions, independent NSE/BSE segment rules, CAS and policy rollback remain open. No official future holiday dates are asserted.
+- OPT2: opt-in `QNEXT_SYN_PLUS_CANONICAL_PIPELINE=1` when shared Upstox is active. One existing canonical pipeline forms 5s/rollups and sends the same aligned final to the main history writer and live broker, including observed expiry closure and late futures-volume revisions. The research collector no longer creates a duplicate history pipeline in this mode. Legacy remains default until sparse-feed, restart, historical, volume and live parity are established. Research sampling and price formulas are unchanged. Never switch modes intra-session.
+- OPT4/6/9: exact warm/active/preparing membership limits auto-leg caches and skips unrelated assembler work. Bounded history hydration lock stripes permit unrelated series to hydrate concurrently.
+- OPT8: captured flow indexes are weakly cached per immutable poll payload. Native Vela footprint skips invisible cell projection without changing visible profile inputs or chart OHLC.
+- OPT11: loaded policy and expiry close are reported by the admin; SYN+ status identifies whether the canonical pipeline is enabled.
+
+This does not complete the full development scope: durable group commit and isolated research I/O, full instrument routing and pipeline partitioning, broad calendar configuration, selective activation and runtime recovery integration, and further native Vela/indicator optimization still require implementation. The new candidate must pass exact-head CI; staging/live certification remains independent.
