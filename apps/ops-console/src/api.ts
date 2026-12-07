@@ -457,7 +457,7 @@ export class OpsAPI {
     return this.request<SessionPolicyResponse>('/session-policy');
   }
 
-  appendSessionPolicy(payload: SessionPolicyRule & { expected_version: string }): Promise<SessionPolicyResponse> {
+  appendSessionPolicy(payload: (SessionPolicyRule | { calendar_year: SessionCalendarYear }) & { expected_version: string }): Promise<SessionPolicyResponse> {
     return this.request<SessionPolicyResponse>('/session-policy', {
       method: 'POST', body: JSON.stringify(payload),
     });
@@ -719,7 +719,13 @@ export type SessionPolicyRule = {
   index_expiry_close_minute?: number;
   source: string;
 };
+export type SessionCalendarYear = {
+  calendar_id: string;
+  year: number;
+  source: string;
+  holidays: { date: string; name: string }[];
+};
 export type SessionPolicyResponse = {
-  policy: { version: string; rules: SessionPolicyRule[] };
+  policy: { version: string; rules: SessionPolicyRule[]; calendar_years?: SessionCalendarYear[] };
   activation: 'future_reload_pending';
 };
