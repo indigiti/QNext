@@ -11,11 +11,13 @@ use QNext\Ops\PaperProxy;
 use QNext\Ops\LoginThrottle;
 use QNext\Ops\StorageHealth;
 use QNext\Ops\StorageDays;
+use QNext\Ops\SessionPolicy;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/src/IntelligenceControl.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/LoginThrottle.php';
+require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 
 const QNEXT_OPS_SESSION_COOKIE = 'qnext_ops_session';
 
@@ -289,6 +291,13 @@ try {
     }
     if ($method === 'GET' && $path === '/status') {
         respond(200, $controller->status());
+    }
+    if ($path === '/session-policy' && in_array($method, ['GET', 'POST'], true)) {
+        $policy = new SessionPolicy(dirname($config->configPath()) . '/session-policy.json');
+        if ($method === 'GET') {
+            respond(200, ['policy' => $policy->read(), 'activation' => 'restart_required']);
+        }
+        respond(200, $policy->append(request_body()));
     }
     if ($method === 'GET' && $path === '/config') {
         respond(200, $controller->getConfig());
