@@ -79,6 +79,7 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	// Check all existing intraday finals before performing any writes. A
 	// missing/corrupt journal or prior incompatible candle authority is a
 	// migration blocker, not a reason to silently replace historical prices.
+	persisted := make(map[string]domain.Bar)
 	for _, tf := range b.timeframes {
 		duration, err := candle.ParseTimeframe(tf)
 		if err != nil || duration > 24*time.Hour {
@@ -95,6 +96,7 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 			}
 			// Preserve the original provenance and correction revision.
 			replayed[old.Key()] = old
+			persisted[old.Key()] = old
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].EventTimeMS < entries[j].EventTimeMS })
@@ -120,21 +122,6 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		}
 		return bars[i].OpenTime.Before(bars[j].OpenTime)
 	})
-	// Identify persisted finals independently from their historical metadata.
-	persisted := make(map[string]domain.Bar)
-	for _, tf := range b.timeframes {
-		duration, err := candle.ParseTimeframe(tf)
-		if err != nil || duration > 24*time.Hour {
-			continue
-		}
-		existing, err := store.LoadDay(b.instrumentID, tf, day)
-		if err != nil {
-			return err
-		}
-		for _, old := range existing {
-			persisted[old.Key()] = old
-		}
-	}
 	for _, bar := range bars {
 		old, exists := persisted[bar.Key()]
 		closeAt := bar.CloseTime
@@ -182,6 +169,7 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		}
 	}
 	b.recoveryAt = through.UTC()
+	b.recoveryWatermark = b.lastPriceAt
 	b.recoverySnapshots = len(snapshots)
 	return nil
 }
