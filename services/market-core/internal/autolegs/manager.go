@@ -11,6 +11,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/demand"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/synthetic"
 )
 
@@ -237,7 +238,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 	}
 	m.latestTicks[tick.InstrumentID] = tick
 
-	if m.pending != nil && m.pending.ready != nil {
+	if m.pending != nil && m.pending.ready != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
 		out := *m.pending.ready
 		retire := m.activatePendingLocked()
 		m.mu.Unlock()
@@ -247,7 +248,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 
 	var currentTick domain.Tick
 	var currentEmitted bool
-	if m.current != nil {
+	if m.current != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.current.expiry) {
 		var err error
 		currentTick, currentEmitted, err = m.current.assembler.Apply(tick)
 		if err != nil {
@@ -256,7 +257,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 		}
 	}
 
-	if m.pending != nil {
+	if m.pending != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
 		pendingTick, pendingEmitted, err := m.pending.assembler.Apply(tick)
 		if err != nil {
 			m.mu.Unlock()
