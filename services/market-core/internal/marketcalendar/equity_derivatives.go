@@ -52,7 +52,9 @@ func CashClosingPhase(at time.Time) string {
 		return "CONTINUOUS"
 	case minute >= 15*60+30 && minute < 15*60+40:
 		return "CLOSING_AUCTION"
-	case minute >= 15*60+40 && minute < 15*60+50:
+	case minute >= 15*60+40 && minute < 15*60+45:
+		return "CLOSING_AUCTION_MATCHING"
+	case minute >= 15*60+45 && minute < 15*60+50:
 		return "TRANSITION"
 	case minute >= 15*60+50 && minute < 16*60:
 		return "POST_CLOSE"
