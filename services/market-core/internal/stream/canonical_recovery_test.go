@@ -27,7 +27,7 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		snapshot := research.SynPlusSnapshot{
 			Schema: research.SynPlusSnapshotSchema, InstrumentID: id, Version: "test",
-			Expiry: "2026-12-08", SnapshotAtMS: at.Add(time.Duration(i)*time.Second).UnixMilli(),
+			Expiry: "2026-12-08", SnapshotAtMS: at.Add(time.Duration(i) * time.Second).UnixMilli(),
 			Value: 25000 + float64(i), Quality: "GOOD",
 		}
 		payload, err := json.Marshal(snapshot)
@@ -46,7 +46,7 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	sourceID := handler.shadow.volumeSourceID
 	ledger := volumeledger.New(root)
 	for i := 0; i < 8; i++ {
-		when := at.Add(time.Duration(i)*time.Second)
+		when := at.Add(time.Duration(i) * time.Second)
 		source := domain.Tick{InstrumentID: "futures", Provider: "upstox", EventTime: when, Sequence: uint64(i + 1), CumulativeVolume: float64(i+1) * 5}
 		routed := domain.Tick{InstrumentID: sourceID, Provider: "upstox-futures-proxy", EventTime: when, Quantity: 5}
 		if err := ledger.Record(source, routed); err != nil {
