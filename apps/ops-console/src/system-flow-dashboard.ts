@@ -1,5 +1,5 @@
 import { readLiveFeed } from './live-feed-snapshot';
-import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
+import { buildFlow, describeMissingRanges, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
 import './system-flow-dashboard.css';
 
 const esc = (value: unknown): string => String(value ?? '—').replace(/&/g, '&amp;')
@@ -52,6 +52,7 @@ export function systemFlowMarkup(): string {
     <div class="flow-sideband">
       <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
+      <div><small>Missing 5s ranges (IST)</small><strong id="flow-gap-ranges">—</strong></div>
       <div><small>Research queue</small><strong id="flow-queue">—</strong></div>
       <div><small>Upstox sockets</small><strong id="flow-upstox-sockets">—</strong></div>
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
@@ -143,6 +144,7 @@ function render(): void {
     (sourceClose ?? 'Unknown') + ' close' + (isSynthetic && !expiry ? ' (expiry unverified)' : '') : 'Not reported');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');
+  set('flow-gap-ranges', describeMissingRanges(persisted));
   set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.total_dropped ?? r.dropped ?? 0) + ' dropped' : '—');
   set('flow-connections', String(t?.runtime?.broker?.websocket_connections ?? '—'));
 }
