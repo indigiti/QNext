@@ -1,6 +1,7 @@
 """Measure unchanged reviewed workloads against the pre-OPT main commit.
 
-Both checkouts already contain the benchmark bodies: do not copy them.
+Existing workloads must have identical benchmark bodies in both checkouts.
+A new public-API-only benchmark is copied unchanged into the baseline.
 Baseline-only changes may show no improvement; this is a regression gate,
 not evidence of successful performance optimization.
 """
@@ -14,6 +15,8 @@ from pathlib import Path
 from qnext_certify_microbench import WORKLOADS, REPEATS, compare, parse, run
 
 BASELINE = "28cad42a9ba1ec6e41a10c0ec5d6a64ada41b52e"
+ASSEMBLER_WORKLOAD = "BenchmarkOptAssemblerLiveTick"
+ASSEMBLER_FILE = Path("services/market-core/internal/synthetic/opt_assembler_benchmark_test.go")
 
 
 def benchmark_digest(root, name, package, filename):
@@ -42,6 +45,14 @@ def main():
     for root in roots.values():
         if run(["git", "status", "--porcelain"], root).strip():
             parser.error("clean checkouts required")
+    # This standalone workload uses the same pre-OPT public assembler API.
+    # Copy exact bytes only after validating both checkouts are clean.
+    source = (candidate / ASSEMBLER_FILE).read_bytes()
+    target = baseline / ASSEMBLER_FILE
+    if target.exists():
+        raise ValueError("unexpected existing baseline assembler workload")
+    target.write_bytes(source)
+    WORKLOADS[ASSEMBLER_WORKLOAD] = ("synthetic", ASSEMBLER_FILE.name, ())
     logs = {"baseline": [], "candidate": []}
     digests = {}
     for i, (name, (package, filename, _)) in enumerate(WORKLOADS.items()):
