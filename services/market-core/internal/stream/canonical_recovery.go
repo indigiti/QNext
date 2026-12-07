@@ -10,9 +10,18 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 	"github.com/indigiti/QNext/services/market-core/internal/volumeledger"
 )
+
+// ErrCanonicalRecoveryPreflight identifies a failure before any canonical
+// history writes or publication. Auto activation may retain the legacy path.
+var ErrCanonicalRecoveryPreflight = errors.New("SYN+ canonical recovery preflight failed")
+
+func recoveryPreflight(err error) error {
+	return fmt.Errorf("%w: %v", ErrCanonicalRecoveryPreflight, err)
+}
 
 // RecoverCanonicalSynPlus reconstructs the current trading day's intraday
 // pipeline before the live collector starts. The source journal is the same
@@ -25,18 +34,27 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	}
 	snapshots, err := research.ReadSynPlusDay(root, b.instrumentID, through)
 	if err != nil {
-		return err
+		return recoveryPreflight(err)
 	}
 	day := through.UTC().Truncate(24 * time.Hour)
 	entries, err := volumeledger.New(root).Read(b.volumeSourceID, day, through.Add(time.Millisecond))
 	if err != nil {
-		return err
+		return recoveryPreflight(err)
 	}
 	b.volumeMu.Lock()
 	defer b.volumeMu.Unlock()
 	if b.canonical == nil || !b.lastPriceAt.IsZero() {
 		return errors.New("SYN+ recovery must precede live publication")
 	}
+	// Replay into private candidate state. Incompatible legacy history must
+	// not mutate the active bridge or race its session-close clock.
+	engine := candle.New("candle-v2-session-aligned-shadow")
+	canonical, err := pipeline.New(engine, nil, b.timeframes)
+	if err != nil {
+		return recoveryPreflight(err)
+	}
+	var lastPriceAt, lastClose time.Time
+	sequence := b.sequence.Load()
 	replayed := make(map[string]domain.Bar)
 	remember := func(bars []domain.Bar) {
 		for _, bar := range bars {
@@ -48,32 +66,33 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	}
 	for _, snapshot := range snapshots {
 		at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()
+		sequence++
 		tick := domain.Tick{
 			InstrumentID: b.instrumentID, Provider: "qnext-syn-plus-shadow",
 			Price: snapshot.Value, EventTime: at, ReceivedTime: at,
-			Sequence: b.sequence.Add(1), Quality: domain.QualityGood,
+			Sequence: sequence, Quality: domain.QualityGood,
 			SyntheticVersion: snapshot.Version, SourceExpiry: snapshot.Expiry,
 		}
-		b.engine.ObserveSourceExpiry(tick)
-		if !b.engine.InInstrumentSession(b.instrumentID, at) {
+		engine.ObserveSourceExpiry(tick)
+		if !engine.InInstrumentSession(b.instrumentID, at) {
 			continue
 		}
-		bars, err := b.canonical.ApplyTick(tick)
+		bars, err := canonical.ApplyTick(tick)
 		if err != nil {
-			return err
+			return recoveryPreflight(err)
 		}
 		remember(bars)
-		b.lastPriceAt = at
+		lastPriceAt = at
 	}
-	if !b.lastPriceAt.IsZero() {
-		_, end := b.engine.InstrumentSessionBounds(b.instrumentID, b.lastPriceAt)
+	if !lastPriceAt.IsZero() {
+		_, end := engine.InstrumentSessionBounds(b.instrumentID, lastPriceAt)
 		if !through.Before(end) {
-			bars, err := b.canonical.AdvanceClock(end, func(string, domain.Tick, time.Time) bool { return false })
+			bars, err := canonical.AdvanceClock(end, func(string, domain.Tick, time.Time) bool { return false })
 			if err != nil {
-				return err
+				return recoveryPreflight(err)
 			}
 			remember(bars)
-			b.lastClose = end
+			lastClose = end
 		}
 	}
 	// Check all existing intraday finals before performing any writes. A
@@ -87,12 +106,12 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		}
 		existing, err := store.LoadDay(b.instrumentID, tf, day)
 		if err != nil {
-			return err
+			return recoveryPreflight(err)
 		}
 		for _, old := range existing {
 			next, ok := replayed[old.Key()]
 			if !ok || !next.Final || !sameRecoveredPrice(old, next) {
-				return fmt.Errorf("SYN+ restart history conflict: %s %s", tf, old.OpenTime.Format(time.RFC3339))
+				return recoveryPreflight(fmt.Errorf("SYN+ restart history conflict: %s %s", tf, old.OpenTime.Format(time.RFC3339)))
 			}
 			// Preserve the original provenance and correction revision.
 			replayed[old.Key()] = old
@@ -122,10 +141,10 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		}
 		return bars[i].OpenTime.Before(bars[j].OpenTime)
 	})
-	for _, bar := range bars {
+	for i, bar := range bars {
 		old, exists := persisted[bar.Key()]
 		closeAt := bar.CloseTime
-		_, sessionEnd := b.engine.InstrumentSessionBounds(b.instrumentID, bar.OpenTime)
+		_, sessionEnd := engine.InstrumentSessionBounds(b.instrumentID, bar.OpenTime)
 		if closeAt.After(sessionEnd) {
 			closeAt = sessionEnd
 		}
@@ -146,6 +165,16 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 				return err
 			}
 		}
+		bars[i] = bar
+	}
+	// All validation and required writes succeeded. Install the candidate
+	// while holding volumeMu; no forming bar was published during preflight.
+	b.engine = engine
+	b.canonical = canonical
+	b.sequence.Store(sequence)
+	b.lastPriceAt = lastPriceAt
+	b.lastClose = lastClose
+	for _, bar := range bars {
 		b.rememberBar(bar)
 	}
 	// Seed only recent bucket totals for future live deltas. Start from the
@@ -153,7 +182,7 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	for tf, recent := range b.recentBars {
 		for _, bar := range recent {
 			end := bar.CloseTime
-			_, sessionEnd := b.engine.InstrumentSessionBounds(b.instrumentID, bar.OpenTime)
+			_, sessionEnd := engine.InstrumentSessionBounds(b.instrumentID, bar.OpenTime)
 			if end.After(sessionEnd) {
 				end = sessionEnd
 			}
