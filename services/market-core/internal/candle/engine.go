@@ -380,6 +380,7 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 		current.AuthorityProvider = tick.Provider
 		current.SourceSequence = tick.Sequence
 		current.SyntheticVersion = tick.SyntheticVersion
+		current.SourceExpiry = tick.SourceExpiry
 		e.bars[key] = current
 		return []domain.Bar{current}, nil
 	}
@@ -470,6 +471,7 @@ func newBar(tick domain.Tick, timeframe string, openTime, closeTime time.Time, v
 		SourceSequence:      tick.Sequence,
 		CandleEngineVersion: version,
 		SyntheticVersion:    tick.SyntheticVersion,
+		SourceExpiry:        tick.SourceExpiry,
 		CreatedAt:           tickCreationTime(tick),
 	}
 }
