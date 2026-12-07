@@ -95,3 +95,18 @@ describe('canonical formation and gap evidence', () => {
     expect(describeMissingRanges(healthy)).toBe('No missing 5s candles');
   });
 });
+
+describe('local browser delivery evidence', () => {
+  const receipt = { instrument_id: symbol, timeframe: '5s', received_at_ms: now - 500,
+    dispatch: { samples: 16, p95_us: 1024 }, frame_opportunity: { samples: 4, p95_us: 16384 } };
+  const chart = (value: typeof receipt) => buildFlow(feed, healthy, symbol, now, value).find(n => n.id === 'chart');
+  it('only marks recent matching 5s callback evidence as observed', () => {
+    expect(chart(receipt)?.state).toBe('live');
+    expect(chart(receipt)?.detail).toContain('tab dispatch p95 1.02 ms');
+    expect(chart(receipt)?.detail).toContain('next-frame p95 16.38 ms');
+    expect(chart({ ...receipt, instrument_id: 'other' })?.state).toBe('unknown');
+    expect(chart({ ...receipt, timeframe: '1m' })?.state).toBe('unknown');
+    expect(chart({ ...receipt, received_at_ms: now - 16000 })?.state).toBe('unknown');
+    expect(chart({ ...receipt, received_at_ms: now + 1 })?.state).toBe('unknown');
+  });
+});
