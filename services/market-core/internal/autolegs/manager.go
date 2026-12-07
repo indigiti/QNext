@@ -240,6 +240,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 
 	if m.pending != nil && m.pending.ready != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
 		out := *m.pending.ready
+		out.SourceExpiry = m.pending.expiry
 		retire := m.activatePendingLocked()
 		m.mu.Unlock()
 		m.enqueueRetire(retire)
@@ -251,6 +252,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 	if m.current != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.current.expiry) {
 		var err error
 		currentTick, currentEmitted, err = m.current.assembler.Apply(tick)
+		currentTick.SourceExpiry = m.current.expiry
 		if err != nil {
 			m.mu.Unlock()
 			return domain.Tick{}, false, err
@@ -264,6 +266,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 			return domain.Tick{}, false, err
 		}
 		if pendingEmitted {
+			pendingTick.SourceExpiry = m.pending.expiry
 			retire := m.activatePendingLocked()
 			m.mu.Unlock()
 			m.enqueueRetire(retire)
