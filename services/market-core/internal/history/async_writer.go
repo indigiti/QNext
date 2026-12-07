@@ -22,6 +22,7 @@ type AsyncWriter struct {
 	stop     chan struct{}
 	done     chan struct{}
 	writeFn  func(domain.Bar) error
+	batchFn  func([]domain.Bar) error
 	submitMu sync.Mutex
 	stopOnce sync.Once
 	closed   bool
@@ -55,6 +56,16 @@ var asyncRegistry = struct {
 }{writers: make(map[*Store]*AsyncWriter)}
 
 func NewAsyncWriter(store *Store, capacity int) *AsyncWriter {
+	return newAsyncWriter(store, capacity, false)
+}
+
+// NewBatchAsyncWriter groups only consecutive queued records for one file.
+// No timer delays a lone final and the existing bounded queue backpressures.
+func NewBatchAsyncWriter(store *Store, capacity int) *AsyncWriter {
+	return newAsyncWriter(store, capacity, true)
+}
+
+func newAsyncWriter(store *Store, capacity int, batch bool) *AsyncWriter {
 	if capacity <= 0 {
 		capacity = 4096
 	}
@@ -66,6 +77,9 @@ func NewAsyncWriter(store *Store, capacity int) *AsyncWriter {
 	}
 	if store != nil {
 		writer.writeFn = store.appendBarDisk
+		if batch {
+			writer.batchFn = store.appendSameFileBatch
+		}
 	}
 	go writer.run()
 	return writer
@@ -139,7 +153,7 @@ func asyncWriterFor(store *Store) *AsyncWriter {
 	if writer := asyncRegistry.writers[store]; writer != nil {
 		return writer
 	}
-	writer := NewAsyncWriter(store, 4096)
+	writer := NewBatchAsyncWriter(store, 4096)
 	asyncRegistry.writers[store] = writer
 	observability.SetHistorySource(func() any {
 		return map[string]any{
@@ -202,17 +216,19 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 	return nil
 }
 
+const maxHistoryBatch = 32
+
 func (w *AsyncWriter) run() {
 	defer close(w.done)
 	for {
 		select {
 		case request := <-w.queue:
-			w.persist(request)
+			w.persistAvailable(request)
 		case <-w.stop:
 			for {
 				select {
 				case request := <-w.queue:
-					w.persist(request)
+					w.persistAvailable(request)
 				default:
 					return
 				}
@@ -221,32 +237,84 @@ func (w *AsyncWriter) run() {
 	}
 }
 
+func (w *AsyncWriter) persistAvailable(first persistRequest) {
+	if w.batchFn == nil {
+		w.persist(first)
+		return
+	}
+	var requests [maxHistoryBatch]persistRequest
+	requests[0] = first
+	count := 1
+drain:
+	for count < len(requests) {
+		select {
+		case next := <-w.queue:
+			requests[count] = next
+			count++
+		default:
+			break drain
+		}
+	}
+	// Preserve global queue order as well as per-file revision order.
+	for i := 0; i < count; {
+		path := w.store.dayPath(requests[i].bar.InstrumentID, requests[i].bar.Timeframe, requests[i].bar.OpenTime)
+		j := i + 1
+		for j < count && w.store.dayPath(requests[j].bar.InstrumentID, requests[j].bar.Timeframe, requests[j].bar.OpenTime) == path {
+			j++
+		}
+		if j-i == 1 {
+			w.persist(requests[i])
+		} else {
+			var bars [maxHistoryBatch]domain.Bar
+			for k := i; k < j; k++ {
+				bars[k-i] = requests[k].bar
+			}
+			w.persistBatch(bars[:j-i])
+		}
+		i = j
+	}
+}
+
+func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
+	for {
+		if err := w.batchFn(bars); err != nil {
+			w.recordWriteError(err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		// All records in this batch belong to one file.
+		w.store.refreshDiskFingerprint(bars[len(bars)-1])
+		w.recordWriteSuccess(uint64(len(bars)))
+		return
+	}
+}
+
 func (w *AsyncWriter) persist(request persistRequest) {
 	for {
-		err := w.writeFn(request.bar)
-		if err == nil {
-			// This process already placed the final in its RAM cache before
-			// queuing persistence. Record the resulting file fingerprint so the
-			// current-day reader stays on the fast RAM path. A different process
-			// appending later changes the fingerprint and triggers a refresh.
-			w.store.refreshDiskFingerprint(request.bar)
-			w.writes.Add(1)
-			w.lastFlushAtMS.Store(time.Now().UTC().UnixMilli())
-			w.errMu.Lock()
-			w.lastError = ""
-			w.errMu.Unlock()
-			return
+		if err := w.writeFn(request.bar); err != nil {
+			w.recordWriteError(err)
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
-
-		// Canonical finalized bars are never silently dropped. A storage error
-		// is retried; if the queue eventually fills, producers backpressure
-		// rather than losing history.
-		w.errors.Add(1)
-		w.errMu.Lock()
-		w.lastError = err.Error()
-		w.errMu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		w.store.refreshDiskFingerprint(request.bar)
+		w.recordWriteSuccess(1)
+		return
 	}
+}
+
+func (w *AsyncWriter) recordWriteSuccess(count uint64) {
+	w.writes.Add(count)
+	w.lastFlushAtMS.Store(time.Now().UTC().UnixMilli())
+	w.errMu.Lock()
+	w.lastError = ""
+	w.errMu.Unlock()
+}
+
+func (w *AsyncWriter) recordWriteError(err error) {
+	w.errors.Add(1)
+	w.errMu.Lock()
+	w.lastError = err.Error()
+	w.errMu.Unlock()
 }
 
 func (w *AsyncWriter) Flush(ctx context.Context) error {
