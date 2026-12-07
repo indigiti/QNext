@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFlow, type FlowFeed, type FlowHealth } from './system-flow-model';
+import { buildFlow, describeMissingRanges, type FlowFeed, type FlowHealth } from './system-flow-model';
 
 const now = 1_800_000_000_000;
 const symbol = 'QNEXT:NIFTY-SYN+';
@@ -71,5 +71,27 @@ describe('live system flow evidence', () => {
 
   it('does not mark a closed market stale for quiet prices', () => {
     expect(state('price', feed, { ...healthy, status: 'CLOSED' })).toBe('closed');
+  });
+});
+
+describe('canonical formation and gap evidence', () => {
+  it('uses the active SYN+ pipeline rather than the unrelated main ledger', () => {
+    const active: FlowFeed = { telemetry: { ...feed.telemetry,
+      synthetics: { [symbol]: { canonical_candle_pipeline: true,
+        canonical_formation: { state: 'GOOD', close_time_ms: now - 1000 } } },
+      runtime: { subminute: { integrity: { latest: { [symbol]: { state: 'MISSING', close_time_ms: now - 1000 } } } } },
+    } };
+    expect(state('formation', active)).toBe('live');
+    expect(state('formation', { telemetry: { ...active.telemetry,
+      synthetics: { [symbol]: { canonical_candle_pipeline: true, canonical_formation: null } },
+    } })).toBe('unknown');
+  });
+  it('displays missing ranges in exchange time without inventing timestamps', () => {
+    const start = Date.parse('2026-12-07T03:45:00Z');
+    expect(describeMissingRanges({ ...healthy, missing: 3, timeline: [
+      { start_ms: start, end_ms: start + 15000, state: 'MISSING', buckets: 3 },
+    ] })).toBe('09:15:00–09:15:15 (3) IST');
+    expect(describeMissingRanges({ ...healthy, missing: 3 })).toContain('timestamps unavailable');
+    expect(describeMissingRanges(healthy)).toBe('No missing 5s candles');
   });
 });
