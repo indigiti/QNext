@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 )
 
@@ -82,6 +83,11 @@ func TestCanonicalSynPlusLiveHistoryAndExpiryParity(t *testing.T) {
 	}
 	if !foundCorrection {
 		t.Fatal("corrected volume not persisted")
+	}
+	status := bridge.status().(map[string]any)
+	formation, ok := status["canonical_formation"].(*pipeline.IntegrityEntry)
+	if !ok || formation == nil || formation.State != pipeline.IntegrityGood || formation.CloseTimeMS != end.UnixMilli() {
+		t.Fatalf("canonical formation telemetry missing: %+v", formation)
 	}
 	count := len(history.bars)
 	if err := bridge.finalizeSession(end.Add(time.Second)); err != nil || len(history.bars) != count {
