@@ -8,7 +8,7 @@ import type { VelaWorkspace as VelaWorkspaceInstance } from '@luxalgo/vela/works
 import type { VelaSignalTrace as VelaSignalTraceInstance } from './charts/vela-signal-trace';
 import { QNextProvider } from './qnext-provider';
 import { BrowserTabQuotes, installBrowserTab } from './browser-tab';
-import { qnextBrowserLatencySnapshot } from './live-latency';
+import { qnextBrowserLatencySnapshot, qnextFrameOpportunitySnapshot } from './live-latency';
 import './style.css';
 import { applyTheme, currentTheme } from './theme';
 import { createScreenAwakeController } from './screen-awake';
@@ -323,6 +323,8 @@ async function bootstrap() {
   // Browser-local DevTools diagnostic. Never mixes server/client clocks.
   (window as Window & { __QNEXT_LATENCY__?: typeof qnextBrowserLatencySnapshot }).__QNEXT_LATENCY__ =
     qnextBrowserLatencySnapshot;
+  (window as Window & { __QNEXT_FRAME_OPPORTUNITY__?: typeof qnextFrameOpportunitySnapshot }).__QNEXT_FRAME_OPPORTUNITY__ =
+    qnextFrameOpportunitySnapshot;
   const [timeframes, settings] = await Promise.all([
     loadEnabledTimeframes(),
     loadWorkspaceSettings(),

@@ -453,6 +453,16 @@ export class OpsAPI {
     });
   }
 
+  getSessionPolicy(): Promise<SessionPolicyResponse> {
+    return this.request<SessionPolicyResponse>('/session-policy');
+  }
+
+  appendSessionPolicy(payload: (SessionPolicyRule | { calendar_year: SessionCalendarYear } | { rollback_last: 'rule' | 'calendar' }) & { expected_version: string }): Promise<SessionPolicyResponse> {
+    return this.request<SessionPolicyResponse>('/session-policy', {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+  }
+
   getConfig(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>('/config');
   }
@@ -702,3 +712,20 @@ export class OpsAPI {
     return payload as T;
   }
 }
+
+export type SessionPolicyRule = {
+  effective_from: string;
+  derivative_close_minute: number;
+  index_expiry_close_minute?: number;
+  source: string;
+};
+export type SessionCalendarYear = {
+  calendar_id: string;
+  year: number;
+  source: string;
+  holidays: { date: string; name: string }[];
+};
+export type SessionPolicyResponse = {
+  policy: { version: string; rules: SessionPolicyRule[]; calendar_years?: SessionCalendarYear[] };
+  activation: 'future_reload_pending';
+};

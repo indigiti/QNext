@@ -5,6 +5,12 @@ on:
     paths:
       - "deploy/**"
       - "apps/workspace/**"
+      - "apps/ops-console/**"
+      - "services/ops-api/**"
+      - "services/strategy-lab/**"
+      - "scripts/release/**"
+      - "tests/certification/**"
+      - "config/**"
       - "services/market-core/**"
       - "services/intelligence/**"
       - ".github/workflows/qnext-release.yml"

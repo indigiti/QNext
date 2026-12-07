@@ -3,8 +3,8 @@ export type FlowNode = { id: string; title: string; state: FlowState; detail: st
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
 type WireSlot = { http_status?: number; slot?: number; active?: boolean; stage?: string; desired_keys?: number; subscriptions?: number; last_frame_ms?: number };
 type Wire = { http_status?: number; subscription_mode_counts?: Record<string, number>; pool?: boolean; active?: boolean; active_connections?: number; desired_connections?: number; max_connections?: number; desired_keys?: number; plan_error?: string; repair_drops?: number; slots?: WireSlot[]; stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
-type Research = { current_expiry?: string; next_expiry?: string; full_keys?: number; greek_keys?: number; last_full_option_ms?: number; contract_http_status?: number; retry_at_ms?: number; recovery_at_ms?: number; restarts?: number; total_dropped?: number; stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
-type Synthetic = { snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
+type Research = { canonical_pipeline_requested?: string; canonical_pipeline_active?: boolean; parallel_boundary_writes?: boolean; current_expiry?: string; next_expiry?: string; full_keys?: number; greek_keys?: number; last_full_option_ms?: number; contract_http_status?: number; retry_at_ms?: number; recovery_at_ms?: number; restarts?: number; total_dropped?: number; stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
+type Synthetic = { canonical_candle_pipeline?: boolean; canonical_activation_blocker?: string; recovery_snapshots?: number; recovery_at?: string; snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
 type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
 export type FlowFeed = {
@@ -13,7 +13,7 @@ export type FlowFeed = {
     providers?: Record<string, Timed>;
     instruments?: Record<string, Timed>;
     synthetics?: Record<string, Synthetic>;
-    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; calendar_version?: string; certified_until?: string } };
+    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
       history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number } };

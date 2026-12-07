@@ -29,7 +29,7 @@ type cachedSeries struct {
 
 type currentDayCache struct {
 	mu        sync.Mutex
-	loadMu    sync.Mutex
+	loadLocks [16]sync.Mutex
 	now       func() time.Time
 	activeDay string
 	series    map[string]*cachedSeries
@@ -88,6 +88,17 @@ func (s *Store) observeBar(bar domain.Bar) {
 	s.cache.mu.Unlock()
 }
 
+// Bound the number of hydration locks while allowing unrelated series to
+// load in parallel. The cache mutex still protects immutable snapshots.
+func (c *currentDayCache) loadLock(key string) *sync.Mutex {
+	hash := uint32(2166136261)
+	for i := 0; i < len(key); i++ {
+		hash ^= uint32(key[i])
+		hash *= 16777619
+	}
+	return &c.loadLocks[hash%uint32(len(c.loadLocks))]
+}
+
 func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
 	dayKey := day.UTC().Format("2006-01-02")
 	seriesKey := cacheSeriesKey(instrumentID, timeframe)
@@ -101,9 +112,11 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time) ([
 	}
 	s.cache.misses.Add(1)
 
-	// Only one current-day request hydrates or refreshes a series at a time.
-	s.cache.loadMu.Lock()
-	defer s.cache.loadMu.Unlock()
+	// Same-series hydration remains single-flight; unrelated stripes do
+	// not wait for a slow disk scan of another market.
+	lock := s.cache.loadLock(seriesKey)
+	lock.Lock()
+	defer lock.Unlock()
 	bars, loaded, fresh, err = s.cachedBarsFresh(dayKey, seriesKey, instrumentID, timeframe, day)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ use QNext\Ops\ServiceControl;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
+require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 
 function expect(bool $condition, string $message): void
 {
@@ -33,6 +34,40 @@ $config = new OpsConfig(
     'token',
     $root . '/missing-helper',
 );
+
+$sessionPolicy = new \QNext\Ops\SessionPolicy($root . '/config/session-policy.json');
+$initial = $sessionPolicy->read();
+expect($initial['version'] === 'builtin-dec07-2026', 'missing policy must use built-in rules');
+$future = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->modify('+1 year')->format('Y-m-d');
+$rule = ['expected_version' => $initial['version'], 'effective_from' => $future, 'derivative_close_minute' => 50, 'index_expiry_close_minute' => 35, 'source' => 'test notice'];
+$saved = $sessionPolicy->append($rule);
+expect($saved['activation'] === 'future_reload_pending', 'policy must not claim live activation');
+expect($sessionPolicy->read()['rules'][0]['derivative_close_minute'] === 50, 'policy must persist');
+try {
+    $sessionPolicy->append($rule);
+    expect(false, 'stale policy version must be rejected');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'reload'), 'stale version must require reload');
+}
+$rule['expected_version'] = $saved['policy']['version'];
+try {
+    $sessionPolicy->append($rule);
+    expect(false, 'historical/duplicate effective date must be rejected');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'later effective date'), 'date validation must reject duplicate rules');
+}
+expect(count($sessionPolicy->read()['rules']) === 1, 'failed saves must not mutate stored rules');
+$rolled = $sessionPolicy->append(['expected_version' => $saved['policy']['version'], 'rollback_last' => 'rule']);
+expect($rolled['policy']['rules'] === [] && $rolled['policy']['version'] !== $saved['policy']['version'], 'future rollback must create a new revision');
+expect(count(glob($root . '/config/session-policy-archive/*.json')) === 2, 'prior policy versions must be archived');
+if ((new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d') < '2027-01-01') {
+    $calendar = ['calendar_id' => 'NSE_FO', 'year' => 2027, 'source' => 'test notice', 'holidays' => [['date' => '2027-01-26', 'name' => 'test closure']]];
+    $extension = $sessionPolicy->append(['expected_version' => $rolled['policy']['version'], 'calendar_year' => $calendar]);
+    expect($extension['policy']['calendar_years'][0] === $calendar, 'calendar extension must persist');
+    $removed = $sessionPolicy->append(['expected_version' => $extension['policy']['version'], 'rollback_last' => 'calendar']);
+    expect($removed['policy']['calendar_years'] === [], 'future calendar rollback must preserve prior policy');
+}
+
 
 mkdir($root . '/logs', 0750, true);
 file_put_contents($root . '/logs/data-collector.log', "2026/12/01 03:45:00 SYN+ diagnostic stage=AUTHORIZING\n"

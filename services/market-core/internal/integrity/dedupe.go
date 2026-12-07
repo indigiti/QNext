@@ -15,6 +15,7 @@ type DedupeSink struct {
 	capacity int
 	seen     map[tickFingerprint]struct{}
 	order    []tickFingerprint
+	evict    int
 	next     TickSink
 }
 
@@ -33,6 +34,7 @@ func NewDedupeSink(capacity int, next TickSink) *DedupeSink {
 	return &DedupeSink{
 		capacity: capacity,
 		seen:     make(map[tickFingerprint]struct{}, capacity),
+		order:    make([]tickFingerprint, 0, capacity),
 		next:     next,
 	}
 }
@@ -51,13 +53,16 @@ func (d *DedupeSink) Handle(tick domain.Tick) error {
 		d.mu.Unlock()
 		return nil
 	}
-	d.seen[fingerprint] = struct{}{}
-	d.order = append(d.order, fingerprint)
-	if len(d.order) > d.capacity {
-		oldest := d.order[0]
-		d.order = d.order[1:]
-		delete(d.seen, oldest)
+	// Fixed-capacity FIFO: do not repeatedly exhaust the backing slice
+	// while sliding the deduplication window. Exact fingerprints only.
+	if len(d.order) < d.capacity {
+		d.order = append(d.order, fingerprint)
+	} else {
+		delete(d.seen, d.order[d.evict])
+		d.order[d.evict] = fingerprint
+		d.evict = (d.evict + 1) % d.capacity
 	}
+	d.seen[fingerprint] = struct{}{}
 	d.mu.Unlock()
 
 	if d.next == nil {

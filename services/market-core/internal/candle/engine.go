@@ -173,7 +173,10 @@ func (e *Engine) expirySession(id string, at time.Time) bool {
 
 func (e *Engine) InstrumentSessionBounds(id string, at time.Time) (time.Time, time.Time) {
 	if e.expirySession(id, at) {
-		return RegularSessionBounds(at)
+		open, _ := RegularSessionBounds(at)
+		local := at.In(indiaLocation)
+		closeAt := time.Date(local.Year(), local.Month(), local.Day(), 15, marketcalendar.IndexExpiryCloseMinute(at), 0, 0, indiaLocation)
+		return open, closeAt.UTC()
 	}
 	if e != nil && e.utcInstruments[id] {
 		start := at.UTC().Truncate(24 * time.Hour)
@@ -192,12 +195,38 @@ func (e *Engine) InInstrumentSession(id string, at time.Time) bool {
 
 func (e *Engine) BucketForInstrument(id string, at time.Time, timeframe string) (time.Time, time.Time, error) {
 	if e.expirySession(id, at) {
-		return Bucket(at, timeframe)
+		start, end := e.InstrumentSessionBounds(id, at)
+		return bucketInSession(at, timeframe, start, end)
 	}
 	if e != nil && e.utcInstruments[id] {
 		return cryptoBucketUTC(at, timeframe)
 	}
 	return BucketForInstrument(id, at, timeframe)
+}
+
+// Preserve non-intraday calendar identities while applying a separately
+// configured source-expiry boundary to intraday buckets.
+func bucketInSession(at time.Time, timeframe string, start, end time.Time) (time.Time, time.Time, error) {
+	spec, err := parseTimeframe(timeframe)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if spec.unit != 's' && spec.unit != 'm' && spec.unit != 'h' {
+		return Bucket(at, timeframe)
+	}
+	if at.Before(start) || !at.Before(end) {
+		return time.Time{}, time.Time{}, ErrOutsideSession
+	}
+	duration, err := ParseTimeframe(timeframe)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	open := start.Add(at.Sub(start) / duration * duration)
+	closeAt := open.Add(duration)
+	if closeAt.After(end) {
+		closeAt = end
+	}
+	return open, closeAt, nil
 }
 
 func SupportedTimeframes() []string {

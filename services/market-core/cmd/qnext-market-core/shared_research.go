@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
+	"github.com/indigiti/QNext/services/market-core/internal/history"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
@@ -19,7 +20,7 @@ import (
 // attachSharedResearch is an opt-in staging migration. The existing collector
 // retains only its paper runtime in this mode. The existing research price,
 // canonical history and live volume reconciliation implementations are reused.
-func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker) error {
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
 	found := false
@@ -45,31 +46,65 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return errors.New("shared research strike wings are invalid")
 	}
 
-	store, err := research.NewJSONLStore(env("QNEXT_STORAGE_ROOT", "./storage"))
+	root := env("QNEXT_STORAGE_ROOT", "./storage")
+	canonicalMode, parallelWrites, err := sharedResearchModes(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE"), os.Getenv("QNEXT_RESEARCH_PARALLEL_WRITES"))
 	if err != nil {
 		return err
 	}
-	options, err := research.NewOptionsCollectorWithStore(store)
+	store, err := research.NewJSONLStore(root)
+	if err != nil {
+		return err
+	}
+	var options *research.OptionsCollector
+	if parallelWrites {
+		// Separate files and locks: option snapshots and SYN+ snapshots
+		// retain their own durable append guarantees.
+		options, err = research.NewOptionsCollector(root)
+	} else {
+		options, err = research.NewOptionsCollectorWithStore(store)
+	}
 	if err != nil {
 		_ = store.Close()
 		return err
 	}
+	chartTimeframes := config.Timeframes
+	instrumentID := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
+	canonicalEnabled := false
+	if canonicalMode != "0" {
+		canonicalEnabled, err = handler.ActivateCanonicalSynPlus(root, instrumentID, chartTimeframes, chartStore, time.Now().UTC(), canonicalMode == "1")
+		if err != nil {
+			_ = options.Close()
+			_ = store.Close()
+			return err
+		}
+		if canonicalEnabled {
+			// The bridge owns formation and history; research stores only
+			// snapshots. The prior shadow/history engines cannot double-write.
+			chartTimeframes = nil
+		} else {
+			log.Printf("SYN+ automatic activation blocked by recovery preflight; retaining existing chart path (see synthetic status)")
+		}
+	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
-		InstrumentID:           env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
+		InstrumentID:           instrumentID,
 		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
 		MinimumValidCandidates: market.Synthetic.MinimumValidCandidates,
 		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
 		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
-		ChartTimeframes:        config.Timeframes,
-		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
+		ChartTimeframes:        chartTimeframes,
+		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
+				if canonicalEnabled {
+					return err
+				}
 				log.Printf("shared SYN+ live snapshot: %v", err)
 			}
 			if time.Since(lastLog) >= 15*time.Second {
 				lastLog = time.Now()
 				log.Printf("shared SYN+ snapshot quality=%s valid=%d rejected=%d", snapshot.Quality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
 			}
+			return nil
 		},
 		OnChartError: func(err error) {
 			log.Printf("shared SYN+ chart persistence: %v", err)
@@ -92,7 +127,13 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		worker.OptionTimeout = 30 * time.Second
 		worker.UnderlyingKey = market.Underlying.ProviderKey
 	})
-	tracker.SetFlowSource("shared_research", func() any { return worker.Status() })
+	tracker.SetFlowSource("shared_research", func() any {
+		status := worker.Status()
+		status["parallel_boundary_writes"] = parallelWrites
+		status["canonical_pipeline_requested"] = canonicalMode
+		status["canonical_pipeline_active"] = canonicalEnabled
+		return status
+	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
 		return upstox.SharedSubscriptionDemand{Production: subscriptions.ProductionDemand(), Research: worker.Demand()}
 	}
@@ -105,6 +146,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		reset := func() upstox.ResearchSink {
 			options.ResetLiveState()
 			plus.ResetLiveState()
+			if parallelWrites {
+				return research.NewParallelResearchStateHub(options, plus)
+			}
 			return research.NewResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
@@ -123,4 +167,24 @@ func sharedResearchInt(key string, fallback int) int {
 		return fallback
 	}
 	return value
+}
+
+// Automatic canonical activation is the default for the shared-feed path.
+// Explicit 1 requires successful recovery; 0 is the off-session rollback.
+func sharedResearchModes(canonical, parallel string) (string, bool, error) {
+	canonical = strings.ToLower(strings.TrimSpace(canonical))
+	if canonical == "" {
+		canonical = "auto"
+	}
+	if canonical != "auto" && canonical != "0" && canonical != "1" {
+		return "", false, errors.New("QNEXT_SYN_PLUS_CANONICAL_PIPELINE must be auto, 0 or 1")
+	}
+	switch strings.TrimSpace(parallel) {
+	case "", "1":
+		return canonical, true, nil
+	case "0":
+		return canonical, false, nil
+	default:
+		return "", false, errors.New("QNEXT_RESEARCH_PARALLEL_WRITES must be 0 or 1")
+	}
 }

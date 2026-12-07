@@ -18,6 +18,8 @@ import (
 
 const schema = "QNEXT.FUTURES_VOLUME/1"
 
+var pathReplacer = strings.NewReplacer(":", "_", "/", "_", "\\", "_", "..", "_")
+
 // Entry is an independently persisted traded-volume delta. No synthetic or
 // cash-index quote is authoritative for this record.
 type Entry struct {
@@ -133,31 +135,27 @@ func (l *Ledger) Read(targetID string, from, to time.Time) ([]Entry, error) {
 		!from.Before(to) || to.Sub(from) > 32*24*time.Hour {
 		return nil, errors.New("invalid futures volume query")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	from, to = from.UTC(), to.UTC()
-	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	files, err := l.snapshotFiles(targetID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		for _, snapshot := range files {
+			_ = snapshot.file.Close()
+		}
+	}()
 	var result []Entry
 	seen := make(map[string]bool)
-	for day.Before(to) {
-		file, err := os.Open(l.path(targetID, day))
-		if errors.Is(err, os.ErrNotExist) {
-			day = day.AddDate(0, 0, 1)
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		scanner := bufio.NewScanner(file)
+	for _, snapshot := range files {
+		scanner := bufio.NewScanner(io.NewSectionReader(snapshot.file, 0, snapshot.size))
 		scanner.Buffer(make([]byte, 4096), 1024*1024)
 		for scanner.Scan() {
 			var entry Entry
 			if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-				_ = file.Close()
 				return nil, fmt.Errorf("corrupted volume ledger: %w", err)
 			}
 			if entry.Schema != schema || entry.TargetID != targetID {
-				_ = file.Close()
 				return nil, errors.New("invalid volume ledger provenance")
 			}
 			at := time.UnixMilli(entry.EventTimeMS)
@@ -165,7 +163,6 @@ func (l *Ledger) Read(targetID string, from, to time.Time) ([]Entry, error) {
 				continue
 			}
 			if entry.Quantity <= 0 || math.IsNaN(entry.Quantity) || math.IsInf(entry.Quantity, 0) {
-				_ = file.Close()
 				return nil, errors.New("invalid stored futures quantity")
 			}
 			key := fmt.Sprintf("%s|%d|%.9f|%.9f", entry.SourceID, entry.EventTimeMS, entry.CumulativeVolume, entry.Quantity)
@@ -175,18 +172,53 @@ func (l *Ledger) Read(targetID string, from, to time.Time) ([]Entry, error) {
 			seen[key] = true
 			result = append(result, entry)
 		}
-		scanErr := scanner.Err()
-		closeErr := file.Close()
-		if scanErr != nil || closeErr != nil {
-			return nil, errors.Join(scanErr, closeErr)
+		if err := scanner.Err(); err != nil {
+			return nil, err
 		}
-		day = day.AddDate(0, 0, 1)
 	}
 	return result, nil
 }
 
+type ledgerFileSnapshot struct {
+	file *os.File
+	size int64
+}
+
+// Snapshot durable byte boundaries under the same lock as Record. The
+// append-only file descriptors can be scanned outside it without waiting
+// for unrelated historical reconciliation to finish.
+func (l *Ledger) snapshotFiles(targetID string, from, to time.Time) ([]ledgerFileSnapshot, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var files []ledgerFileSnapshot
+	success := false
+	defer func() {
+		if !success {
+			for _, snapshot := range files {
+				_ = snapshot.file.Close()
+			}
+		}
+	}()
+	for day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC); day.Before(to); day = day.AddDate(0, 0, 1) {
+		file, err := os.Open(l.path(targetID, day))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		info, err := file.Stat()
+		if err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+		files = append(files, ledgerFileSnapshot{file: file, size: info.Size()})
+	}
+	success = true
+	return files, nil
+}
+
 func (l *Ledger) path(targetID string, at time.Time) string {
-	replacer := strings.NewReplacer(":", "_", "/", "_", "\\", "_", "..", "_")
-	name := replacer.Replace(targetID)
+	name := pathReplacer.Replace(targetID)
 	return filepath.Join(l.root, name, at.UTC().Format("2006-01-02")+".jsonl")
 }

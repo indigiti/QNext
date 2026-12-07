@@ -7,6 +7,9 @@ var equityIST = time.FixedZone("IST", 19800)
 // EquityDerivativeCloseMinute returns the segment-level close at 15:xx IST.
 func EquityDerivativeCloseMinute(at time.Time) int {
 	day := at.In(equityIST).Format("2006-01-02")
+	if minute, ok := configuredDerivativeClose(activePolicy.Load(), day); ok {
+		return minute
+	}
 	switch {
 	case day < "2026-08-03":
 		return 30
@@ -15,6 +18,15 @@ func EquityDerivativeCloseMinute(at time.Time) int {
 	default:
 		return 45
 	}
+}
+
+// IndexExpiryCloseMinute resolves the separately configured index expiry
+// cutoff, with the original December regime as the compatibility default.
+func IndexExpiryCloseMinute(at time.Time) int {
+	if rule, ok := configuredRule(activePolicy.Load(), at.In(equityIST).Format("2006-01-02")); ok && rule.ExpiryClose != 0 {
+		return rule.ExpiryClose
+	}
+	return 30
 }
 
 // IndexExpiryClosed identifies the revised expiry-day cutoff for index F&O.
@@ -26,7 +38,7 @@ func IndexExpiryClosed(at time.Time, expiry string) bool {
 	local := at.In(equityIST)
 	day := local.Format("2006-01-02")
 	return day >= "2026-12-07" && expiry == day &&
-		local.Hour()*60+local.Minute() >= 15*60+30
+		local.Hour()*60+local.Minute() >= 15*60+IndexExpiryCloseMinute(at)
 }
 
 // RegularCloseOn resolves the date-versioned close without modifying the

@@ -22,6 +22,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 )
 
@@ -49,6 +50,15 @@ type synPlusShadowBridge struct {
 	lastPriceAt time.Time // guarded by volumeMu
 	lastClose   time.Time // guarded by volumeMu
 
+	recoveryAt        time.Time // guarded by volumeMu
+	recoveryWatermark time.Time // guarded by volumeMu
+	recoverySnapshots int       // guarded by volumeMu
+	activationBlocker string    // guarded by volumeMu
+
+	// Canonical mode is enabled once, before the shared collector starts.
+	// All reads and changes are serialized by volumeMu.
+	canonical    *pipeline.Pipeline
+	history      pipeline.AsyncHistoryWriter
 	volumeMu     sync.Mutex
 	volumeMirror map[string][]synPlusVolumeMirror
 	volumeDirect map[string][]synPlusVolumeMirror
@@ -72,19 +82,37 @@ type clientMessage struct {
 }
 
 type serverMessage struct {
-	Op              string    `json:"op"`
-	Protocol        string    `json:"protocol,omitempty"`
-	Channel         string    `json:"channel,omitempty"`
-	StreamID        string    `json:"stream_id,omitempty"`
-	Seq             uint64    `json:"seq,omitempty"`
-	Symbol          string    `json:"symbol,omitempty"`
-	Timeframe       string    `json:"timeframe,omitempty"`
-	Quality         string    `json:"quality,omitempty"`
-	Reason          string    `json:"reason,omitempty"`
-	Code            string    `json:"code,omitempty"`
-	Message         string    `json:"message,omitempty"`
-	Bar             *wireBar  `json:"bar,omitempty"`
-	LivePublishedAt time.Time `json:"-"`
+	Op              string              `json:"op"`
+	Protocol        string              `json:"protocol,omitempty"`
+	Channel         string              `json:"channel,omitempty"`
+	StreamID        string              `json:"stream_id,omitempty"`
+	Seq             uint64              `json:"seq,omitempty"`
+	Symbol          string              `json:"symbol,omitempty"`
+	Timeframe       string              `json:"timeframe,omitempty"`
+	Quality         string              `json:"quality,omitempty"`
+	Reason          string              `json:"reason,omitempty"`
+	Code            string              `json:"code,omitempty"`
+	Message         string              `json:"message,omitempty"`
+	Bar             *wireBar            `json:"bar,omitempty"`
+	LivePublishedAt time.Time           `json:"-"`
+	encoded         *sharedLiveEncoding `json:"-"`
+}
+
+// Encoding is lazy and shared only by live subscribers to the same event.
+// Replay retains the existing bar representation and bounded ring size.
+type sharedLiveEncoding struct {
+	once sync.Once
+	data []byte
+}
+
+func (e *sharedLiveEncoding) bytes(message serverMessage) []byte {
+	e.once.Do(func() {
+		data, err := json.Marshal(message)
+		if err == nil {
+			e.data = append(data, '\n')
+		}
+	})
+	return e.data
 }
 
 type wireBar struct {
@@ -224,7 +252,12 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		err := connection.WriteJSON(message)
+		var err error
+		if message.encoded != nil && message.encoded.data != nil {
+			err = connection.WriteMessage(websocket.TextMessage, message.encoded.data)
+		} else {
+			err = connection.WriteJSON(message)
+		}
 		h.Broker.writeLatency.observe(time.Since(started))
 		if err == nil && !message.LivePublishedAt.IsZero() {
 			h.Broker.publishToWriteLatency.observe(time.Since(message.LivePublishedAt))
@@ -332,6 +365,41 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// EnableCanonicalSynPlus installs one price/candle pipeline for local live
+// delivery and finalized history. Runtime activation also checks recovery.
+// The legacy HTTP collector path must not write the same instrument.
+func (h *WebSocketHandler) EnableCanonicalSynPlus(id string, timeframes []string, writer pipeline.AsyncHistoryWriter) error {
+	bridge := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
+	if bridge == nil || writer == nil {
+		return errors.New("canonical SYN+ requires enabled market and history writer")
+	}
+	bridge.volumeMu.Lock()
+	defer bridge.volumeMu.Unlock()
+	if bridge.canonical != nil || !bridge.lastPriceAt.IsZero() {
+		return errors.New("canonical SYN+ must be configured before live snapshots")
+	}
+	canonical, err := pipeline.New(bridge.engine, nil, timeframes)
+	if err != nil {
+		return err
+	}
+	bridge.canonical = canonical
+	bridge.history = writer
+	bridge.timeframes = append([]string(nil), timeframes...)
+	// The canonical pipeline always builds 5s children for minute rollups.
+	// Keep volume provenance for that base even if it is hidden in the UI.
+	hasFive := false
+	for _, tf := range bridge.timeframes {
+		if tf == "5s" {
+			hasFive = true
+			break
+		}
+	}
+	if !hasFive {
+		bridge.timeframes = append([]string{"5s"}, bridge.timeframes...)
+	}
+	return nil
+}
+
 // ObserveLocalSynPlus delivers a shared-feed snapshot through the existing
 // live candle and volume reconciliation path without an HTTP round trip.
 func (h *WebSocketHandler) ObserveLocalSynPlus(snapshot research.SynPlusSnapshot) error {
@@ -426,6 +494,29 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 	if !b.engine.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
 		return nil
 	}
+	if b.canonical != nil {
+		if !b.recoveryWatermark.IsZero() && !tick.EventTime.After(b.recoveryWatermark) {
+			return nil
+		}
+		for _, timeframe := range b.timeframes {
+			if source, ok := b.broker.LatestBar(b.volumeSourceID, timeframe); ok {
+				b.rememberVolume(source)
+			}
+		}
+		bars, err := b.canonical.ApplyTick(tick)
+		if err != nil {
+			return err
+		}
+		for _, bar := range bars {
+			if err := b.publishCanonicalBar(bar); err != nil {
+				return err
+			}
+		}
+		if tick.EventTime.After(b.lastPriceAt) {
+			b.lastPriceAt = tick.EventTime
+		}
+		return nil
+	}
 	for _, timeframe := range b.timeframes {
 		// On restart, the source may already have a forming bar before the
 		// first SYN+ snapshot. Seed the bounded cache from its live state.
@@ -486,6 +577,24 @@ func (b *synPlusShadowBridge) finalizeSession(at time.Time) error {
 		return nil
 	}
 	_, end := b.engine.InstrumentSessionBounds(b.instrumentID, b.lastPriceAt)
+	if b.canonical != nil {
+		// Snapshot event time is sampled; do not advance forming buckets
+		// ahead of delayed source observations. Only finalize at session end.
+		if at.Before(end) || end.Equal(b.lastClose) {
+			return nil
+		}
+		bars, err := b.canonical.AdvanceClock(end, func(string, domain.Tick, time.Time) bool { return false })
+		if err != nil {
+			return err
+		}
+		for _, bar := range bars {
+			if err := b.publishCanonicalBar(bar); err != nil {
+				return err
+			}
+		}
+		b.lastClose = end
+		return nil
+	}
 	if at.Before(end) || end.Equal(b.lastClose) {
 		return nil
 	}
@@ -602,7 +711,7 @@ func (b *synPlusShadowBridge) observeProxyVolumeTick(tick domain.Tick) {
 	b.volumeMu.Lock()
 	defer b.volumeMu.Unlock()
 	for _, timeframe := range b.timeframes {
-		open, _, err := candle.BucketForInstrument(b.instrumentID, tick.EventTime, timeframe)
+		open, _, err := b.engine.BucketForInstrument(b.instrumentID, tick.EventTime, timeframe)
 		if err != nil {
 			continue
 		}
@@ -638,6 +747,28 @@ func (b *synPlusShadowBridge) observeProxyVolumeTick(tick domain.Tick) {
 	}
 }
 
+// publishCanonicalBar is called under volumeMu. The same aligned final bar
+// is queued for history and delivered over the broker; no second price engine.
+func (b *synPlusShadowBridge) publishCanonicalBar(bar domain.Bar) error {
+	if volume, ok := b.sourceVolume(bar.Timeframe, bar.OpenTime); ok {
+		bar.Volume = volume
+		if volume > 0 {
+			bar.VolumeSource, bar.VolumeStatus = "FUTURES_PROXY", "OBSERVED"
+		}
+	}
+	if previous, ok := b.recentBar(bar.Timeframe, bar.OpenTime); ok && previous.Revision > bar.Revision {
+		bar.Revision = previous.Revision
+	}
+	if bar.Final {
+		if err := b.history.AppendBarAsync(bar); err != nil {
+			return err
+		}
+	}
+	b.rememberBar(bar)
+	b.broker.PublishBar(bar)
+	return nil
+}
+
 // Called only under volumeMu. Corrections preserve SYN+ OHLC/finality,
 // and keep the current candle chronological after late prior-bucket deltas.
 func (b *synPlusShadowBridge) publishVolumeCorrection(timeframe string, open time.Time) {
@@ -655,6 +786,12 @@ func (b *synPlusShadowBridge) publishVolumeCorrection(timeframe string, open tim
 	if bar.Final {
 		bar.Corrected = true
 		bar.CorrectedAt = time.Now().UTC()
+	}
+	if b.history != nil && bar.Final {
+		if err := b.history.AppendBarAsync(bar); err != nil {
+			log.Printf("SYN+ volume correction persistence: %v", err)
+			return
+		}
 	}
 	b.rememberBar(bar)
 	b.broker.PublishBar(bar)
@@ -696,30 +833,41 @@ func (b *synPlusShadowBridge) status() any {
 	latest := b.latest
 	receivedAt := b.receivedAt
 	b.mu.RUnlock()
+	b.volumeMu.Lock()
+	frames := append([]string(nil), b.timeframes...)
+	canonical := b.canonical != nil
+	recoveryAt := b.recoveryAt
+	recoverySnapshots := b.recoverySnapshots
+	activationBlocker := b.activationBlocker
+	b.volumeMu.Unlock()
 
 	return map[string]any{
-		"mode":                      "SHADOW",
-		"authority":                 false,
-		"chart_visible":             true,
-		"instrument_id":             b.instrumentID,
-		"version":                   latest.Version,
-		"snapshot_at_ms":            latest.SnapshotAtMS,
-		"source_current_ts_ms":      latest.SourceCurrentTSMS,
-		"received_at_ms":            receivedAt.UnixMilli(),
-		"expiry":                    latest.Expiry,
-		"atm":                       latest.ATM,
-		"spot":                      latest.Spot,
-		"value":                     latest.Value,
-		"basis_to_spot":             latest.BasisToSpot,
-		"quality":                   latest.Quality,
-		"valid_candidates":          latest.ValidCandidates,
-		"rejected_candidates":       latest.RejectedCandidates,
-		"microprice_legs":           latest.MicropriceLegs,
-		"mid_legs":                  latest.MidLegs,
-		"ltp_legs":                  latest.LTPLegs,
-		"median_absolute_deviation": latest.MedianAbsoluteDeviation,
-		"chart_timeframes":          append([]string(nil), b.timeframes...),
-		"volume_source":             b.volumeSourceID,
+		"mode":                         "SHADOW",
+		"authority":                    false,
+		"chart_visible":                true,
+		"instrument_id":                b.instrumentID,
+		"version":                      latest.Version,
+		"snapshot_at_ms":               latest.SnapshotAtMS,
+		"source_current_ts_ms":         latest.SourceCurrentTSMS,
+		"received_at_ms":               receivedAt.UnixMilli(),
+		"expiry":                       latest.Expiry,
+		"atm":                          latest.ATM,
+		"spot":                         latest.Spot,
+		"value":                        latest.Value,
+		"basis_to_spot":                latest.BasisToSpot,
+		"quality":                      latest.Quality,
+		"valid_candidates":             latest.ValidCandidates,
+		"rejected_candidates":          latest.RejectedCandidates,
+		"microprice_legs":              latest.MicropriceLegs,
+		"mid_legs":                     latest.MidLegs,
+		"ltp_legs":                     latest.LTPLegs,
+		"median_absolute_deviation":    latest.MedianAbsoluteDeviation,
+		"chart_timeframes":             frames,
+		"canonical_candle_pipeline":    canonical,
+		"recovery_at":                  recoveryAt,
+		"recovery_snapshots":           recoverySnapshots,
+		"canonical_activation_blocker": activationBlocker,
+		"volume_source":                b.volumeSourceID,
 	}
 }
 
@@ -764,6 +912,10 @@ func forwardSubscription(
 			}
 			message := updateMessage(event)
 			message.LivePublishedAt = event.PublishedAt
+			if event.encoded != nil {
+				event.encoded.bytes(message)
+				message.encoded = event.encoded
+			}
 			if err := write(message); err != nil {
 				return
 			}

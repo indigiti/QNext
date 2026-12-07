@@ -33,9 +33,11 @@ type ResearchStateConsumer interface {
 type ResearchStateHub struct {
 	mu sync.Mutex
 
-	spot      float64
-	state     map[string]ResearchStateEntry
-	consumers []ResearchStateConsumer
+	spot             float64
+	state            map[string]ResearchStateEntry
+	consumers        []ResearchStateConsumer
+	parallelBoundary bool
+	lastBucket       time.Time
 }
 
 func NewResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
@@ -43,6 +45,16 @@ func NewResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
 		state:     make(map[string]ResearchStateEntry),
 		consumers: append([]ResearchStateConsumer(nil), consumers...),
 	}
+}
+
+// NewParallelResearchStateHub is restricted to independent consumers that
+// treat normalized updates as read-only and own distinct persistence paths.
+// It overlaps second-boundary durable writes without accepting unflushed
+// snapshots or changing per-consumer event order.
+func NewParallelResearchStateHub(options *OptionsCollector, plus *SynPlusCollector) *ResearchStateHub {
+	hub := NewResearchStateHub(options, plus)
+	hub.parallelBoundary = true
+	return hub
 }
 
 func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.ResearchPlan) error {
@@ -91,6 +103,29 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 		update.Updates[providerKey] = entry
 	}
 
+	bucket := sourceTime.Truncate(time.Second)
+	boundary := !h.lastBucket.IsZero() && bucket.After(h.lastBucket)
+	if bucket.After(h.lastBucket) {
+		h.lastBucket = bucket
+	}
+	if h.parallelBoundary && boundary {
+		// Exactly two independent consumers, and only one outstanding
+		// boundary per hub. Wait for both durable results before next frame.
+		var results [2]error
+		var wg sync.WaitGroup
+		for i, consumer := range h.consumers {
+			if consumer == nil {
+				continue
+			}
+			wg.Add(1)
+			go func(i int, consumer ResearchStateConsumer) {
+				defer wg.Done()
+				results[i] = consumer.ObserveState(update)
+			}(i, consumer)
+		}
+		wg.Wait()
+		return errors.Join(results[:]...)
+	}
 	for _, consumer := range h.consumers {
 		if consumer == nil {
 			continue

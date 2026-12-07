@@ -413,6 +413,37 @@ root.innerHTML = `
         <div class="actions">
           <button id="save-config">Validate & save</button>
         </div>
+        <hr />
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Exchange rules</p>
+            <h2>Derivative session policy</h2>
+            <p class="muted">NSE/BSE shared derivative and index expiry closes. Future dates only; historical rules are immutable. Verify the loaded policy version before the effective date.</p>
+          </div>
+          <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
+        </div>
+        <pre id="session-policy-status" aria-live="polite">Not loaded</pre>
+        <form id="session-policy-form" class="stack">
+          <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
+          <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
+          <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
+          <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
+          <button type="submit" disabled>Append future rule</button>
+        </form>
+        <hr />
+        <form id="session-calendar-form" class="stack">
+          <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
+          <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
+          <label>Year<input name="year" type="number" min="2027" max="2036" value="2027" required /></label>
+          <label>Official notice<input name="source" type="text" maxlength="512" required /></label>
+          <label>Holiday list (one YYYY-MM-DD,Name per line)<textarea name="holidays" rows="8" required></textarea></label>
+          <button type="submit" disabled>Append calendar year</button>
+        </form>
+        <div class="card-head">
+          <p class="muted">Rollback only the last future entry. Active and historical rules cannot be removed.</p>
+          <button id="rollback-session-rule" class="secondary" type="button" disabled>Undo last future rule</button>
+          <button id="rollback-calendar-year" class="secondary" type="button" disabled>Undo last future calendar</button>
+        </div>
       </section>
     </main>
 
@@ -1431,6 +1462,119 @@ async function loadCustomIndicators() {
   }
 }
 
+let sessionPolicyVersion = '';
+const sessionPolicyForm = document.querySelector<HTMLFormElement>('#session-policy-form')!;
+const sessionPolicySubmit = sessionPolicyForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+const sessionCalendarForm = document.querySelector<HTMLFormElement>('#session-calendar-form')!;
+const sessionCalendarSubmit = sessionCalendarForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+const rollbackRule = document.querySelector<HTMLButtonElement>('#rollback-session-rule')!;
+const rollbackCalendar = document.querySelector<HTMLButtonElement>('#rollback-calendar-year')!;
+
+async function loadSessionPolicy(): Promise<void> {
+  sessionPolicySubmit.disabled = true;
+  sessionCalendarSubmit.disabled = true;
+  rollbackRule.disabled = true;
+  rollbackCalendar.disabled = true;
+  sessionPolicyVersion = '';
+  const status = document.querySelector<HTMLElement>('#session-policy-status')!;
+  try {
+    const result = await api.getSessionPolicy();
+    sessionPolicyVersion = result.policy.version;
+    status.textContent = result.policy.version + '\n' + (result.policy.rules.length
+      ? result.policy.rules.map(rule => rule.effective_from + ' · 15:' + String(rule.derivative_close_minute).padStart(2, '0') + ' · expiry 15:' + String(rule.index_expiry_close_minute || 30).padStart(2, '0') + ' · ' + rule.source).join('\n')
+      : 'Built-in historical rules; no custom rule.');
+    status.textContent += '\n' + (result.policy.calendar_years ?? []).map(year => year.calendar_id + ' · ' + year.year + ' · ' + year.holidays.length + ' holidays · ' + year.source).join('\n');
+    sessionPolicySubmit.disabled = false;
+    sessionCalendarSubmit.disabled = false;
+    rollbackRule.disabled = result.policy.rules.length === 0;
+    rollbackCalendar.disabled = (result.policy.calendar_years?.length ?? 0) === 0;
+  } catch (error) {
+    status.textContent = 'Policy unavailable: ' + (error as Error).message;
+  }
+}
+
+document.querySelector('#session-policy-reload')!.addEventListener('click', () => void loadSessionPolicy());
+sessionPolicyForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!sessionPolicyVersion) return;
+  const form = new FormData(sessionPolicyForm);
+  const close = String(form.get('close') ?? '');
+  if (!/^15:(3[0-9]|4[0-9]|5[0-9])$/.test(close)) {
+    toast('Close must be between 15:30 and 15:59 IST.', true);
+    return;
+  }
+  const expiry = String(form.get('expiry') ?? '');
+  if (!/^15:(3[0-9]|4[0-9]|5[0-9])$/.test(expiry) || expiry > close) {
+    toast('Expiry close must be at or before derivative close.', true);
+    return;
+  }
+  sessionPolicySubmit.disabled = true;
+  try {
+    await api.appendSessionPolicy({
+      expected_version: sessionPolicyVersion,
+      effective_from: String(form.get('effective_from') ?? ''),
+      derivative_close_minute: Number(close.slice(3)),
+      index_expiry_close_minute: Number(expiry.slice(3)),
+      source: String(form.get('source') ?? '').trim(),
+    });
+    sessionPolicyForm.reset();
+    toast('Future rule saved. Verify the loaded runtime policy version before its effective date.');
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    await loadSessionPolicy();
+  }
+});
+
+sessionCalendarForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!sessionPolicyVersion) return;
+  const form = new FormData(sessionCalendarForm);
+  const holidays = String(form.get('holidays') ?? '').split(/\r?\n/).filter(line => line.trim()).map(line => {
+    const comma = line.indexOf(',');
+    return { date: comma < 0 ? '' : line.slice(0, comma).trim(), name: comma < 0 ? '' : line.slice(comma + 1).trim() };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  sessionCalendarSubmit.disabled = true;
+  sessionPolicySubmit.disabled = true;
+  try {
+    await api.appendSessionPolicy({
+      expected_version: sessionPolicyVersion,
+      calendar_year: {
+        calendar_id: String(form.get('calendar_id') ?? ''),
+        year: Number(form.get('year')),
+        source: String(form.get('source') ?? '').trim(),
+        holidays,
+      },
+    });
+    sessionCalendarForm.reset();
+    toast('Calendar saved. Verify loaded policy version and official notice before activation.');
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    await loadSessionPolicy();
+  }
+});
+
+async function rollbackSessionEntry(kind: 'rule' | 'calendar'): Promise<void> {
+  if (!sessionPolicyVersion || !window.confirm('Remove the last future ' + kind + '? Active and historical entries will be rejected.')) return;
+  rollbackRule.disabled = true;
+  rollbackCalendar.disabled = true;
+  sessionPolicySubmit.disabled = true;
+  sessionCalendarSubmit.disabled = true;
+  try {
+    await api.appendSessionPolicy({ expected_version: sessionPolicyVersion, rollback_last: kind });
+    toast('Future entry removed. Verify the loaded runtime policy version.');
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    await loadSessionPolicy();
+  }
+}
+rollbackRule.addEventListener('click', () => void rollbackSessionEntry('rule'));
+rollbackCalendar.addEventListener('click', () => void rollbackSessionEntry('calendar'));
+
 async function loadConfig() {
   try {
     const config = await api.getConfig();
@@ -1799,6 +1943,7 @@ async function bootstrapAuthenticatedAdmin() {
   await loadStorageHealth();
   await loadStorageDays();
   await loadConfig();
+  await loadSessionPolicy();
   await loadActiveMarkets();
   await loadOKXGold();
   await loadOKXSwap();

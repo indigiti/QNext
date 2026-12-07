@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -88,6 +89,13 @@ func main() {
 			log.Fatalf("load QNext market config: %v", err)
 		}
 		config = &loaded
+		policyPath := filepath.Join(filepath.Dir(configPath), "session-policy.json")
+		if err := marketcalendar.LoadOptionalPolicy(policyPath); err != nil {
+			log.Fatalf("load market session policy: %v", err)
+		}
+		go marketcalendar.RunPolicyReload(ctx, policyPath, func(err error) {
+			log.Printf("market session policy reload rejected: %v", err)
+		})
 		accessToken = strings.TrimSpace(os.Getenv("UPSTOX_ACCESS_TOKEN"))
 		if accessToken == "" {
 			log.Fatal("UPSTOX_ACCESS_TOKEN is required when QNEXT_MARKET_CONFIG is set")
@@ -170,7 +178,7 @@ func main() {
 	feedTracker.SetFlowSource("market_session", func() any {
 		now := time.Now().In(time.FixedZone("IST", 19800))
 		day := now.Format("2006-01-02")
-		definition := marketcalendar.NSEDerivatives2026()
+		definition := marketcalendar.EffectiveDefinition(marketcalendar.NSEDerivatives2026())
 		phase := marketcalendar.CashClosingPhase(now)
 		if _, holiday := definition.ClosedDates[day]; holiday || now.Weekday() == time.Saturday || now.Weekday() == time.Sunday {
 			phase = "CLOSED"
@@ -179,12 +187,14 @@ func main() {
 			phase = "CALENDAR_UNVERIFIED"
 		}
 		return map[string]any{
-			"date_ist":         day,
-			"cash_phase":       phase,
-			"cash_close":       "15:30",
-			"derivative_close": fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
-			"calendar_version": definition.Version,
-			"certified_until":  definition.SupportedTo,
+			"date_ist":           day,
+			"cash_phase":         phase,
+			"cash_close":         "15:30",
+			"derivative_close":   fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
+			"index_expiry_close": fmt.Sprintf("15:%02d", marketcalendar.IndexExpiryCloseMinute(now)),
+			"calendar_version":   definition.Version,
+			"policy_version":     marketcalendar.PolicyVersion(),
+			"certified_until":    definition.SupportedTo,
 		}
 	})
 
@@ -758,7 +768,7 @@ func runMarket(
 
 	marketSink := &qruntime.MarketSink{
 		Pipeline:          canonicalPipeline,
-		Synthetics:        syntheticEngines,
+		SyntheticRouter:   qruntime.NewSyntheticRouter(syntheticEngines),
 		Publisher:         broker,
 		DirectInstruments: directInstruments,
 		VolumeProxy:       volumeRouter,
@@ -795,7 +805,7 @@ func runMarket(
 		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
 			return errors.New("shared Upstox requires the existing stream handler")
 		}
-		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker); err != nil {
+		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker, store); err != nil {
 			return err
 		}
 	}
@@ -888,12 +898,16 @@ func derivativeCalendarID(exchange, fallback string) string {
 }
 
 func regularMarketSessionActive(at time.Time) bool {
-	definition := marketcalendar.NSEDerivatives2026()
+	definition := marketcalendar.EffectiveDefinition(marketcalendar.NSEDerivatives2026())
 	location, err := time.LoadLocation(definition.Timezone)
 	if err != nil {
 		return false
 	}
 	local := at.In(location)
+	day := local.Format("2006-01-02")
+	if day < definition.SupportedFrom || day >= definition.SupportedTo {
+		return false
+	}
 	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
 		return false
 	}

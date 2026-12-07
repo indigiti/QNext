@@ -22,6 +22,7 @@ type BarEvent struct {
 	ResyncRequired bool
 	Reason         string
 	PublishedAt    time.Time
+	encoded        *sharedLiveEncoding
 }
 
 type Broker struct {
@@ -256,6 +257,11 @@ func (b *Broker) PublishBar(bar domain.Bar) {
 	}
 	state.replay.Append(event)
 
+	// Retain only the bar in replay; share encoding among live consumers.
+	// Single-subscriber and no-subscriber paths allocate no encoding cache.
+	if len(state.subs) > 1 {
+		event.encoded = &sharedLiveEncoding{}
+	}
 	var released int
 	for id, subscriber := range state.subs {
 		result := subscriber.enqueue(event)
@@ -606,13 +612,10 @@ func newSubscriberState(buffer int) *subscriberState {
 	if protectedBurst < 8 {
 		protectedBurst = 8
 	}
-	storage := make([]BarEvent, 0, buffer+protectedBurst)
 	return &subscriberState{
 		out:          make(chan BarEvent),
 		wake:         make(chan struct{}, 1),
 		done:         make(chan struct{}),
-		queue:        storage,
-		queueStorage: storage,
 		maxQueued:    buffer,
 		maxProtected: buffer + protectedBurst,
 	}
@@ -668,6 +671,12 @@ func (s *subscriberState) enqueue(event BarEvent) enqueueResult {
 // is exhausted, reusing the original bounded backing array rather than
 // allocating a new array on every long-running subscription.
 func (s *subscriberState) appendQueued(event BarEvent) {
+	// A replay-only or immediately cancelled subscription need not reserve
+	// the full live backlog. Allocate once on its first live event.
+	if s.queueStorage == nil {
+		s.queueStorage = make([]BarEvent, 0, s.maxProtected)
+		s.queue = s.queueStorage
+	}
 	wasEmpty := len(s.queue) == 0
 	if len(s.queue) == cap(s.queue) && len(s.queue) < cap(s.queueStorage) {
 		copy(s.queueStorage[:len(s.queue)], s.queue)

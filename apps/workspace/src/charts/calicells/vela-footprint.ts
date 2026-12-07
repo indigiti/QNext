@@ -32,22 +32,35 @@ const status = (ctx: CanvasRenderingContext2D, args: RendererLayerArgs, text: st
   ctx.textAlign = 'left'; ctx.fillStyle = args.theme.textColor; ctx.font = '10px sans-serif';
   ctx.fillText(text, 8, args.bounds.top + offset);
 };
+// Flow payloads are replaced on each validated poll, not mutated by painters.
+// Share the per-bar index across panes; weak keys release old snapshots.
+const flowIndexes = new WeakMap<Flow, ReadonlyMap<number, PriceRow[]>>();
+function flowIndex(flow: Flow): ReadonlyMap<number, PriceRow[]> {
+  let index = flowIndexes.get(flow);
+  if (!index) {
+    index = new Map(flow.bars.map(bar => [bar.time, bar.rows]));
+    flowIndexes.set(flow, index);
+  }
+  return index;
+}
 function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow: Flow, profileOnly: boolean, settings: Record<string, unknown>): void {
   const { coords, bounds, scale, bars } = args;
   const range = coords.visibleLogicalRange();
-  const byTime = new Map(flow.bars.map(b => [b.time,b.rows]));
+  const byTime = flowIndex(flow);
   const visible: PriceRow[] = [];
   const proxy = flow.coverage === 'FUTURES_PROXY_ESTIMATED';
+  const showCells = !proxy && !profileOnly && coords.pxPerBar() >= 62;
   ctx.save(); ctx.beginPath(); ctx.rect(0,bounds.top,coords.width,bounds.height); ctx.clip();
   ctx.font = '10px sans-serif';
   for (let i=Math.max(0,Math.floor(range.from)); i<=Math.min(bars.length-1,Math.ceil(range.to)); i++) {
     const b = bars[i]!;
-    const x = coords.logicalToX(i);
+    const x = showCells ? coords.logicalToX(i) : 0;
     let previousY = -Infinity;
     for (const row of byTime.get(b.time) ?? []) {
       visible.push(row);
+      if (!showCells) continue;
       const y = coords.priceToY(row.price,scale,bounds);
-      if (proxy || profileOnly || !Number.isFinite(y) || Math.abs(y-previousY)<11 || coords.pxPerBar()<62) continue;
+      if (!Number.isFinite(y) || Math.abs(y-previousY)<11) continue;
       previousY=y;
       ctx.textAlign='right'; ctx.fillStyle='#ef4444'; ctx.fillText(row.sell.toPrecision(3),x-6,y);
       ctx.textAlign='left'; ctx.fillStyle='#22c55e'; ctx.fillText(row.buy.toPrecision(3),x+6,y);

@@ -1,0 +1,46 @@
+name: QNext OPT Performance Baseline
+
+on:
+  pull_request:
+    paths:
+      - 'services/market-core/**'
+      - 'scripts/diagnostics/**'
+      - '.github/workflows/qnext-optimization-baseline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 28cad42a9ba1ec6e41a10c0ec5d6a64ada41b52e
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: candidate/services/market-core/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test diagnostics
+        working-directory: candidate
+        run: python -m unittest discover -s scripts/diagnostics -p 'test_*.py' -v
+      - name: Compare current optimization baseline
+        run: python candidate/scripts/diagnostics/qnext_opt_compare.py baseline candidate "${RUNNER_TEMP}/opt-comparison"
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qnext-opt-comparison
+          path: ${{ runner.temp }}/opt-comparison/
+          if-no-files-found: error

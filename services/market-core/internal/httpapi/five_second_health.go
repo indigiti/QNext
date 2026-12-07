@@ -221,7 +221,7 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 	}
 	// Use only observed expiry identity; never infer expiry from the weekday.
 	if instrument.Synthetic && (instrument.CalendarID == "NSE_FO" || instrument.CalendarID == "BSE_FO") {
-		expiryClose := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 15, 30, 0, 0, location)
+		expiryClose := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 15, marketcalendar.IndexExpiryCloseMinute(localNow), 0, 0, location)
 		expiring := false
 		for _, bar := range bars {
 			if marketcalendar.IndexExpiryClosed(expiryClose, bar.SourceExpiry) {
