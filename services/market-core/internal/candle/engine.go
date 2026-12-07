@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 )
 
 var ErrLateTick = errors.New("tick belongs to an already closed candle")
@@ -40,7 +41,7 @@ func InRegularSession(at time.Time) bool {
 }
 
 // QNext SYN and SYN+ are option-derived prices and follow the equity
-// derivatives session (09:15–15:40), not their cash-index underlying's
+// date-versioned derivatives session, not their cash-index underlying's
 // 09:15–15:30 session. The cash index itself must not create phantom ticks.
 func SyntheticDerivative(instrumentID string) bool {
 	id := strings.ToUpper(strings.TrimSpace(instrumentID))
@@ -51,12 +52,8 @@ func SyntheticDerivative(instrumentID string) bool {
 func DerivativesSessionBounds(at time.Time) (time.Time, time.Time) {
 	open, _ := RegularSessionBounds(at)
 	local := at.In(indiaLocation)
-	// NSE/FAOP/74467 and BSE notice 20260612-9 took effect on 2026-08-03.
-	// Older historical derivative candles must retain their 15:30 boundary.
-	minute := 40
-	if local.Format("2006-01-02") < "2026-08-03" {
-		minute = 30
-	}
+	// Preserve all historical derivative-session regimes.
+	minute := marketcalendar.EquityDerivativeCloseMinute(at)
 	closeAt := time.Date(local.Year(), local.Month(), local.Day(), 15, minute, 0, 0, indiaLocation)
 	return open, closeAt.UTC()
 }
