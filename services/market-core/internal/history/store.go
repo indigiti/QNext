@@ -64,6 +64,7 @@ type barRecord struct {
 	CarryForward        bool           `json:"carry_forward,omitempty"`
 	CandleEngineVersion string         `json:"candle_engine_version"`
 	SyntheticVersion    string         `json:"synthetic_version,omitempty"`
+	SourceExpiry        string         `json:"source_expiry,omitempty"`
 	SourceSequence      uint64         `json:"source_sequence,omitempty"`
 	CreatedAtMS         int64          `json:"created_at_ms,omitempty"`
 	CorrectedAtMS       int64          `json:"corrected_at_ms,omitempty"`
@@ -277,6 +278,7 @@ func fromBar(bar domain.Bar) barRecord {
 		CarryForward:        bar.CarryForward,
 		CandleEngineVersion: bar.CandleEngineVersion,
 		SyntheticVersion:    bar.SyntheticVersion,
+		SourceExpiry:        bar.SourceExpiry,
 		SourceSequence:      bar.SourceSequence,
 		CreatedAtMS:         createdAt.UnixMilli(),
 		CorrectedAtMS:       unixMilliOrZero(correctedAt),
@@ -305,6 +307,7 @@ func (r barRecord) toBar() domain.Bar {
 		CarryForward:        r.CarryForward,
 		CandleEngineVersion: r.CandleEngineVersion,
 		SyntheticVersion:    r.SyntheticVersion,
+		SourceExpiry:        r.SourceExpiry,
 		SourceSequence:      r.SourceSequence,
 		CreatedAt:           timeFromMilli(r.CreatedAtMS),
 		CorrectedAt:         timeFromMilli(r.CorrectedAtMS),
