@@ -46,11 +46,20 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return errors.New("shared research strike wings are invalid")
 	}
 
-	store, err := research.NewJSONLStore(env("QNEXT_STORAGE_ROOT", "./storage"))
+	root := env("QNEXT_STORAGE_ROOT", "./storage")
+	parallelWrites := strings.TrimSpace(os.Getenv("QNEXT_RESEARCH_PARALLEL_WRITES")) == "1"
+	store, err := research.NewJSONLStore(root)
 	if err != nil {
 		return err
 	}
-	options, err := research.NewOptionsCollectorWithStore(store)
+	var options *research.OptionsCollector
+	if parallelWrites {
+		// Separate files and locks: option snapshots and SYN+ snapshots
+		// retain their own durable append guarantees.
+		options, err = research.NewOptionsCollector(root)
+	} else {
+		options, err = research.NewOptionsCollectorWithStore(store)
+	}
 	if err != nil {
 		_ = store.Close()
 		return err
@@ -110,7 +119,11 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		worker.OptionTimeout = 30 * time.Second
 		worker.UnderlyingKey = market.Underlying.ProviderKey
 	})
-	tracker.SetFlowSource("shared_research", func() any { return worker.Status() })
+	tracker.SetFlowSource("shared_research", func() any {
+		status := worker.Status()
+		status["parallel_boundary_writes"] = parallelWrites
+		return status
+	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
 		return upstox.SharedSubscriptionDemand{Production: subscriptions.ProductionDemand(), Research: worker.Demand()}
 	}
@@ -123,6 +136,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		reset := func() upstox.ResearchSink {
 			options.ResetLiveState()
 			plus.ResetLiveState()
+			if parallelWrites {
+				return research.NewParallelResearchStateHub(options, plus)
+			}
 			return research.NewResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
