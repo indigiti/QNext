@@ -29,6 +29,8 @@ type AsyncWriter struct {
 
 	enqueued       atomic.Uint64
 	writes         atomic.Uint64
+	durableBatches atomic.Uint64
+	batchedRecords atomic.Uint64
 	errors         atomic.Uint64
 	lastQueuedAtMS atomic.Int64
 	lastFlushAtMS  atomic.Int64
@@ -43,6 +45,8 @@ type PersistenceStats struct {
 	Pending        uint64 `json:"pending"`
 	Enqueued       uint64 `json:"enqueued"`
 	Writes         uint64 `json:"writes"`
+	DurableBatches uint64 `json:"durable_batches"`
+	BatchedRecords uint64 `json:"batched_records"`
 	Errors         uint64 `json:"errors"`
 	LastQueuedAtMS int64  `json:"last_queued_at_ms,omitempty"`
 	LastFlushAtMS  int64  `json:"last_flush_at_ms,omitempty"`
@@ -238,7 +242,7 @@ func (w *AsyncWriter) run() {
 }
 
 func (w *AsyncWriter) persistAvailable(first persistRequest) {
-	if w.batchFn == nil {
+	if w.batchFn == nil || len(w.queue) == 0 {
 		w.persist(first)
 		return
 	}
@@ -284,6 +288,8 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 		}
 		// All records in this batch belong to one file.
 		w.store.refreshDiskFingerprint(bars[len(bars)-1])
+		w.durableBatches.Add(1)
+		w.batchedRecords.Add(uint64(len(bars)))
 		w.recordWriteSuccess(uint64(len(bars)))
 		return
 	}
@@ -386,6 +392,8 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		Pending:        pending,
 		Enqueued:       enqueued,
 		Writes:         writes,
+		DurableBatches: w.durableBatches.Load(),
+		BatchedRecords: w.batchedRecords.Load(),
 		Errors:         w.errors.Load(),
 		LastQueuedAtMS: lastQueued,
 		LastFlushAtMS:  lastFlush,
