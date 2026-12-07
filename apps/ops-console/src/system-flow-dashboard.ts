@@ -32,6 +32,8 @@ export function systemFlowMarkup(): string {
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
       <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
       <div><small>Loaded market policy</small><strong id="flow-policy">Not observed</strong></div>
+      <div><small>SYN+ candle authority</small><strong id="flow-canonical">Not observed</strong></div>
+      <div><small>Research persistence</small><strong id="flow-research-writes">Not observed</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
     <div class="flow-legend" aria-label="Flow state legend">
@@ -124,7 +126,15 @@ function render(): void {
   const session = t?.system_flow?.market_session;
   set('flow-policy', session ? (session.policy_version ?? session.calendar_version ?? 'Unknown') +
     (session.certified_until ? ' · certified until ' + session.certified_until + ' (exclusive)' : '') : 'Not reported');
-  const expiry = t?.synthetics?.[selected]?.expiry;
+  const selectedSynthetic = t?.synthetics?.[selected];
+  const canonicalActive = selected.endsWith('-SYN+') ? selectedSynthetic?.canonical_candle_pipeline : undefined;
+  set('flow-canonical', !selected.endsWith('-SYN+') ? 'Select SYN+ to inspect' :
+    canonicalActive === true ? 'Canonical active · ' + (selectedSynthetic?.recovery_snapshots ?? 0) + ' replayed snapshots' :
+      selectedSynthetic?.canonical_activation_blocker ? 'Legacy retained · ' + selectedSynthetic.canonical_activation_blocker :
+        canonicalActive === false ? 'Legacy active' : 'Not reported');
+  set('flow-research-writes', r?.parallel_boundary_writes === true ? 'Parallel durable writes active' :
+    r?.parallel_boundary_writes === false ? 'Serial durable writes active' : 'Not reported');
+  const expiry = selectedSynthetic?.expiry;
   const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
   const sourceClose = isSynthetic
     ? expiry && expiry === session?.date_ist && expiry >= '2026-12-07' ? (session?.index_expiry_close ?? '15:30') + ' (expiry)' : session?.derivative_close
