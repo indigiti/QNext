@@ -7,6 +7,9 @@ var equityIST = time.FixedZone("IST", 19800)
 // EquityDerivativeCloseMinute returns the segment-level close at 15:xx IST.
 func EquityDerivativeCloseMinute(at time.Time) int {
 	day := at.In(equityIST).Format("2006-01-02")
+	if minute, ok := configuredDerivativeClose(activePolicy.Load(), day); ok {
+		return minute
+	}
 	switch {
 	case day < "2026-08-03":
 		return 30
