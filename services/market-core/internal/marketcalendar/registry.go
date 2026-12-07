@@ -163,13 +163,10 @@ func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Wi
 				0,
 				location,
 			)
-			// Equity derivatives extended their close on 2026-08-03.
-			// A single 2026 calendar ID must still answer earlier historical
-			// sessions with the previous 15:30 boundary.
+			// Resolve the date-versioned segment close without rewriting historical windows.
 			dayClose := closeClock
-			if (definition.ID == "NSE_FO" || definition.ID == "BSE_FO") &&
-				dateKey < "2026-08-03" {
-				dayClose = Clock{Hour: 15, Minute: 30}
+			if definition.ID == "NSE_FO" || definition.ID == "BSE_FO" {
+				dayClose = Clock{Hour: 15, Minute: EquityDerivativeCloseMinute(cursor)}
 			}
 			end := time.Date(
 				cursor.Year(),
@@ -267,8 +264,8 @@ func BSEEquities2026() Definition {
 func NSEDerivatives2026() Definition {
 	definition := NSEEquities2026()
 	definition.ID = "NSE_FO"
-	definition.Version = "nse-equity-derivatives-2026-v2-aug03"
-	definition.RegularClose = Clock{Hour: 15, Minute: 40}
+	definition.Version = "nse-equity-derivatives-2026-v3-dec07"
+	definition.RegularClose = Clock{Hour: 15, Minute: 45}
 	definition.ExtendedClose = definition.RegularClose
 	return definition
 }
@@ -278,8 +275,8 @@ func NSEDerivatives2026() Definition {
 func BSEDerivatives2026() Definition {
 	definition := BSEEquities2026()
 	definition.ID = "BSE_FO"
-	definition.Version = "bse-equity-derivatives-2026-v2-aug03"
-	definition.RegularClose = Clock{Hour: 15, Minute: 40}
+	definition.Version = "bse-equity-derivatives-2026-v3-dec07"
+	definition.RegularClose = Clock{Hour: 15, Minute: 45}
 	definition.ExtendedClose = definition.RegularClose
 	return definition
 }
