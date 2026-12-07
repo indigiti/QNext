@@ -97,6 +97,7 @@ type generation struct {
 	number    uint64
 	assembler *synthetic.Assembler
 	warmKeys  map[string]bool
+	warmIDs   map[string]bool
 	activeIDs map[string]bool
 	ready     *domain.Tick
 }
@@ -121,6 +122,7 @@ type Manager struct {
 	candidateSince time.Time
 	latestSpot     observation
 	latestTicks    map[string]domain.Tick
+	preparingIDs   map[string]bool
 	planCounter    uint64
 }
 
@@ -211,6 +213,7 @@ func (m *Manager) Deactivate(ctx context.Context) error {
 	m.candidateATM = 0
 	m.candidateSince = time.Time{}
 	m.latestTicks = make(map[string]domain.Tick)
+	m.preparingIDs = nil
 	m.mu.Unlock()
 
 	if len(keys) == 0 {
@@ -236,7 +239,9 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 		m.mu.Unlock()
 		return domain.Tick{}, false, nil
 	}
-	m.latestTicks[tick.InstrumentID] = tick
+	if m.relevantLegLocked(tick.InstrumentID) {
+		m.latestTicks[tick.InstrumentID] = tick
+	}
 
 	if m.pending != nil && m.pending.ready != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
 		out := *m.pending.ready
@@ -249,7 +254,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 
 	var currentTick domain.Tick
 	var currentEmitted bool
-	if m.current != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.current.expiry) {
+	if m.current != nil && m.current.activeIDs[tick.InstrumentID] && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.current.expiry) {
 		var err error
 		currentTick, currentEmitted, err = m.current.assembler.Apply(tick)
 		currentTick.SourceExpiry = m.current.expiry
@@ -259,7 +264,7 @@ func (m *Manager) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 		}
 	}
 
-	if m.pending != nil && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
+	if m.pending != nil && m.pending.activeIDs[tick.InstrumentID] && !marketcalendar.IndexExpiryClosed(tick.EventTime, m.pending.expiry) {
 		pendingTick, pendingEmitted, err := m.pending.assembler.Apply(tick)
 		if err != nil {
 			m.mu.Unlock()
@@ -369,9 +374,11 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 
 	warmSet := strikeSet(warm)
 	warmKeys := make(map[string]bool, len(basket.Legs))
+	warmIDs := make(map[string]bool, len(basket.Legs))
 	for _, leg := range basket.Legs {
 		if warmSet[leg.Strike] && leg.InstrumentID != "" && leg.ProviderKey != "" {
 			warmKeys[leg.ProviderKey] = true
+			warmIDs[leg.InstrumentID] = true
 		}
 	}
 	if len(warmKeys) != m.cfg.WarmStrikes*2 {
@@ -381,10 +388,21 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 	keys := sortedKeys(warmKeys)
 	m.mu.Lock()
 	active = m.active
+	if active {
+		// Register exact membership before Subscribe: callbacks can arrive
+		// while the provider acknowledgement is still in flight.
+		m.preparingIDs = warmIDs
+	}
 	m.mu.Unlock()
 	if !active {
 		return nil
 	}
+	defer func() {
+		m.mu.Lock()
+		m.preparingIDs = nil
+		m.pruneTicksLocked()
+		m.mu.Unlock()
+	}()
 	if err := m.subs.Subscribe(ctx, keys); err != nil {
 		return fmt.Errorf("subscribe synthetic warm basket: %w", err)
 	}
@@ -449,6 +467,7 @@ func (m *Manager) prepare(ctx context.Context, atm float64, at time.Time) error 
 		number:    number,
 		assembler: assembler,
 		warmKeys:  warmKeys,
+		warmIDs:   warmIDs,
 		activeIDs: activeIDs,
 	}
 
@@ -488,6 +507,7 @@ func (m *Manager) activatePendingLocked() []string {
 	m.pending = nil
 	m.candidateATM = 0
 	m.candidateSince = time.Time{}
+	m.pruneTicksLocked()
 
 	if old == nil {
 		return nil
@@ -500,6 +520,22 @@ func (m *Manager) activatePendingLocked() []string {
 	}
 	sort.Strings(retire)
 	return retire
+}
+
+// Membership covers the current, pending and subscription-in-flight warm
+// baskets. Unrelated instruments and retired legs are not retained.
+func (m *Manager) relevantLegLocked(id string) bool {
+	return m.preparingIDs[id] ||
+		(m.current != nil && m.current.warmIDs[id]) ||
+		(m.pending != nil && m.pending.warmIDs[id])
+}
+
+func (m *Manager) pruneTicksLocked() {
+	for id := range m.latestTicks {
+		if !m.relevantLegLocked(id) {
+			delete(m.latestTicks, id)
+		}
+	}
 }
 
 func (m *Manager) observe(obs observation) {
