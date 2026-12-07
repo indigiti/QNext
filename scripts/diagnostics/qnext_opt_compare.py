@@ -78,7 +78,9 @@ def main():
     # invalid measurements and regressions are never waived.
     no_gain_only = result["inconclusive"] == ["no measured improvement of at least 10%"]
     result["regression_gate"] = "PASS" if result["status"] == "PASS" or no_gain_only else "FAIL"
-    (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    report = json.dumps(result, indent=2, sort_keys=True)
+    (output / "comparison.json").write_text(report + "\n")
+    print(report, flush=True)
     return 0 if result["regression_gate"] == "PASS" else 1
 
 
