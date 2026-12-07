@@ -50,6 +50,9 @@ type synPlusShadowBridge struct {
 	lastPriceAt time.Time // guarded by volumeMu
 	lastClose   time.Time // guarded by volumeMu
 
+	recoveryAt        time.Time // guarded by volumeMu
+	recoverySnapshots int       // guarded by volumeMu
+
 	// Canonical mode is enabled once, before the shared collector starts.
 	// All reads and changes are serialized by volumeMu.
 	canonical    *pipeline.Pipeline
@@ -490,6 +493,9 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 		return nil
 	}
 	if b.canonical != nil {
+		if !b.recoveryAt.IsZero() && !tick.EventTime.After(b.lastPriceAt) {
+			return nil
+		}
 		for _, timeframe := range b.timeframes {
 			if source, ok := b.broker.LatestBar(b.volumeSourceID, timeframe); ok {
 				b.rememberVolume(source)
