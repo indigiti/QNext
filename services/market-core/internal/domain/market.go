@@ -86,6 +86,7 @@ type Bar struct {
 	SourceSequence      uint64
 	CandleEngineVersion string
 	SyntheticVersion    string
+	SourceExpiry        string
 	CreatedAt           time.Time
 	CorrectedAt         time.Time
 }
