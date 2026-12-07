@@ -47,7 +47,10 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	}
 
 	root := env("QNEXT_STORAGE_ROOT", "./storage")
-	parallelWrites := strings.TrimSpace(os.Getenv("QNEXT_RESEARCH_PARALLEL_WRITES")) == "1"
+	canonicalMode, parallelWrites, err := sharedResearchModes(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE"), os.Getenv("QNEXT_RESEARCH_PARALLEL_WRITES"))
+	if err != nil {
+		return err
+	}
 	store, err := research.NewJSONLStore(root)
 	if err != nil {
 		return err
@@ -66,21 +69,21 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	}
 	chartTimeframes := config.Timeframes
 	instrumentID := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
-	canonicalEnabled := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE")) == "1"
-	if canonicalEnabled {
-		if err := handler.EnableCanonicalSynPlus(instrumentID, chartTimeframes, chartStore); err != nil {
+	canonicalEnabled := false
+	if canonicalMode != "0" {
+		canonicalEnabled, err = handler.ActivateCanonicalSynPlus(root, instrumentID, chartTimeframes, chartStore, time.Now().UTC(), canonicalMode == "1")
+		if err != nil {
 			_ = options.Close()
 			_ = store.Close()
 			return err
 		}
-		if err := handler.RecoverCanonicalSynPlus(root, instrumentID, chartStore, time.Now().UTC()); err != nil {
-			_ = options.Close()
-			_ = store.Close()
-			return err
+		if canonicalEnabled {
+			// The bridge owns formation and history; research stores only
+			// snapshots. The prior shadow/history engines cannot double-write.
+			chartTimeframes = nil
+		} else {
+			log.Printf("SYN+ automatic activation blocked by recovery preflight; retaining existing chart path (see synthetic status)")
 		}
-		// The bridge now owns formation and history; research stores only
-		// snapshots. The prior shadow/history engines cannot double-write.
-		chartTimeframes = nil
 	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
@@ -127,6 +130,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	tracker.SetFlowSource("shared_research", func() any {
 		status := worker.Status()
 		status["parallel_boundary_writes"] = parallelWrites
+		status["canonical_pipeline_requested"] = canonicalMode
+		status["canonical_pipeline_active"] = canonicalEnabled
 		return status
 	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
@@ -162,4 +167,24 @@ func sharedResearchInt(key string, fallback int) int {
 		return fallback
 	}
 	return value
+}
+
+// Automatic canonical activation is the default for the shared-feed path.
+// Explicit 1 requires successful recovery; 0 is the off-session rollback.
+func sharedResearchModes(canonical, parallel string) (string, bool, error) {
+	canonical = strings.ToLower(strings.TrimSpace(canonical))
+	if canonical == "" {
+		canonical = "auto"
+	}
+	if canonical != "auto" && canonical != "0" && canonical != "1" {
+		return "", false, errors.New("QNEXT_SYN_PLUS_CANONICAL_PIPELINE must be auto, 0 or 1")
+	}
+	switch strings.TrimSpace(parallel) {
+	case "", "1":
+		return canonical, true, nil
+	case "0":
+		return canonical, false, nil
+	default:
+		return "", false, errors.New("QNEXT_RESEARCH_PARALLEL_WRITES must be 0 or 1")
+	}
 }
