@@ -208,3 +208,36 @@ func sameRecoveredPrice(a, b domain.Bar) bool {
 		a.Open == b.Open && a.High == b.High && a.Low == b.Low && a.Close == b.Close &&
 		(a.SourceExpiry == "" || a.SourceExpiry == b.SourceExpiry)
 }
+
+// ActivateCanonicalSynPlus is called before provider subscriptions start.
+// Auto mode retains the existing chart path only on a pre-write recovery
+// conflict. Strict mode rejects any failure. Neither mode switches a live
+// pipeline or falls back after a potentially partial history write.
+func (h *WebSocketHandler) ActivateCanonicalSynPlus(root, id string, timeframes []string, store *history.Store, through time.Time, strict bool) (bool, error) {
+	b := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
+	if b == nil {
+		return false, errors.New("canonical SYN+ market unavailable")
+	}
+	b.volumeMu.Lock()
+	legacyFrames := append([]string(nil), b.timeframes...)
+	b.volumeMu.Unlock()
+	if err := h.EnableCanonicalSynPlus(id, timeframes, store); err != nil {
+		return false, err
+	}
+	if err := h.RecoverCanonicalSynPlus(root, id, store, through); err != nil {
+		if strict || !errors.Is(err, ErrCanonicalRecoveryPreflight) {
+			return false, err
+		}
+		b.volumeMu.Lock()
+		defer b.volumeMu.Unlock()
+		if !b.lastPriceAt.IsZero() || !b.recoveryAt.IsZero() {
+			return false, err
+		}
+		b.canonical = nil
+		b.history = nil
+		b.timeframes = legacyFrames
+		b.activationBlocker = err.Error()
+		return false, nil
+	}
+	return true, nil
+}
