@@ -54,7 +54,7 @@ func TestBatchWriterRetainsRevisionsAndRetriesBeforeAcknowledgement(t *testing.T
 	if largest != 16 || attempts != 2 {
 		t.Fatalf("batch behavior largest=%d attempts=%d", largest, attempts)
 	}
-	if stats := writer.Stats(); stats.Pending != 0 || stats.Writes != 17 || stats.Errors != 1 {
+	if stats := writer.Stats(); stats.Pending != 0 || stats.Writes != 17 || stats.Errors != 1 || stats.DurableBatches != 1 || stats.BatchedRecords != 16 {
 		t.Fatalf("incorrect durable acknowledgements: %+v", stats)
 	}
 	bars, err := New(store.root).LoadDay("NSE:NIFTY50", "30s", at)
