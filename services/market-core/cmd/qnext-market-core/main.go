@@ -768,7 +768,7 @@ func runMarket(
 
 	marketSink := &qruntime.MarketSink{
 		Pipeline:          canonicalPipeline,
-		Synthetics:        syntheticEngines,
+		SyntheticRouter:   qruntime.NewSyntheticRouter(syntheticEngines),
 		Publisher:         broker,
 		DirectInstruments: directInstruments,
 		VolumeProxy:       volumeRouter,
