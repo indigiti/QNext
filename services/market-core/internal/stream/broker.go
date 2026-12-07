@@ -22,6 +22,7 @@ type BarEvent struct {
 	ResyncRequired bool
 	Reason         string
 	PublishedAt    time.Time
+	encoded        *sharedLiveEncoding
 }
 
 type Broker struct {
@@ -256,6 +257,11 @@ func (b *Broker) PublishBar(bar domain.Bar) {
 	}
 	state.replay.Append(event)
 
+	// Retain only the bar in replay; share encoding among live consumers.
+	// Single-subscriber and no-subscriber paths allocate no encoding cache.
+	if len(state.subs) > 1 {
+		event.encoded = &sharedLiveEncoding{}
+	}
 	var released int
 	for id, subscriber := range state.subs {
 		result := subscriber.enqueue(event)
