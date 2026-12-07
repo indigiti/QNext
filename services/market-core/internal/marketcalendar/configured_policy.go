@@ -1,8 +1,11 @@
 package marketcalendar
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -78,4 +81,34 @@ func PolicyVersion() string {
 		return config.Version
 	}
 	return "builtin-dec07-2026"
+}
+
+// LoadOptionalPolicy loads a private runtime policy; a missing file keeps the
+// certified built-in default. Invalid files fail startup rather than guessing.
+func LoadOptionalPolicy(path string) error {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 256*1024 {
+		return errors.New("invalid session policy file")
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, 256*1024+1))
+	decoder.DisallowUnknownFields()
+	var config PolicyConfig
+	if err := decoder.Decode(&config); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("unexpected trailing session policy data")
+	}
+	return InstallPolicy(config)
 }
