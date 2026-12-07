@@ -628,7 +628,7 @@ func aggregateMinuteBars(
 		)
 		sessionClose := time.Date(
 			local.Year(), local.Month(), local.Day(),
-			definition.RegularClose.Hour, definition.RegularClose.Minute,
+			definition.RegularCloseOn(local).Hour, definition.RegularCloseOn(local).Minute,
 			0, 0, location,
 		)
 		if local.Before(sessionOpen) || !local.Before(sessionClose) {
@@ -661,7 +661,7 @@ func aggregateMinuteBars(
 		groupStartLocal := group.start.In(location)
 		sessionClose := time.Date(
 			groupStartLocal.Year(), groupStartLocal.Month(), groupStartLocal.Day(),
-			definition.RegularClose.Hour, definition.RegularClose.Minute,
+			definition.RegularCloseOn(groupStartLocal).Hour, definition.RegularCloseOn(groupStartLocal).Minute,
 			0, 0, location,
 		).UTC()
 		closeTime := group.start.Add(time.Duration(interval) * time.Minute)
@@ -760,7 +760,7 @@ func aggregateDailyBars(
 		)
 		sessionClose := time.Date(
 			local.Year(), local.Month(), local.Day(),
-			definition.RegularClose.Hour, definition.RegularClose.Minute,
+			definition.RegularCloseOn(local).Hour, definition.RegularCloseOn(local).Minute,
 			0, 0, location,
 		)
 		expected := int(sessionClose.Sub(sessionOpen) / time.Minute)

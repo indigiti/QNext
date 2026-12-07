@@ -1,12 +1,14 @@
 package stream
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,6 +45,9 @@ type synPlusShadowBridge struct {
 	mu         sync.RWMutex
 	latest     research.SynPlusSnapshot
 	receivedAt time.Time
+
+	lastPriceAt time.Time // guarded by volumeMu
+	lastClose   time.Time // guarded by volumeMu
 
 	volumeMu     sync.Mutex
 	volumeMirror map[string][]synPlusVolumeMirror
@@ -406,6 +411,7 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 		Sequence:         b.sequence.Add(1),
 		Quality:          quality,
 		SyntheticVersion: snapshot.Version,
+		SourceExpiry:     snapshot.Expiry,
 	}
 	feedstatus.ObserveDefault(tick)
 	if quality != domain.QualityGood {
@@ -416,6 +422,10 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 	// later price snapshot cannot overwrite already-mirrored candle volume.
 	b.volumeMu.Lock()
 	defer b.volumeMu.Unlock()
+	b.engine.ObserveSourceExpiry(tick)
+	if !b.engine.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
+		return nil
+	}
 	for _, timeframe := range b.timeframes {
 		// On restart, the source may already have a forming bar before the
 		// first SYN+ snapshot. Seed the bounded cache from its live state.
@@ -444,6 +454,62 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 			b.broker.PublishBar(bar)
 		}
 	}
+	if tick.EventTime.After(b.lastPriceAt) {
+		b.lastPriceAt = tick.EventTime
+	}
+	return nil
+}
+
+// RunCloseClock finalizes genuine SYN+ intraday bars at the source session
+// boundary even when the provider sends no subsequent tick. No carry bars.
+func (h *WebSocketHandler) RunCloseClock(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case at := <-ticker.C:
+			for _, bridge := range h.shadows {
+				if err := bridge.finalizeSession(at); err != nil {
+					log.Printf("SYN+ session finalization: %v", err)
+				}
+			}
+		}
+	}
+}
+
+func (b *synPlusShadowBridge) finalizeSession(at time.Time) error {
+	b.volumeMu.Lock()
+	defer b.volumeMu.Unlock()
+	if b.lastPriceAt.IsZero() {
+		return nil
+	}
+	_, end := b.engine.InstrumentSessionBounds(b.instrumentID, b.lastPriceAt)
+	if at.Before(end) || end.Equal(b.lastClose) {
+		return nil
+	}
+	for _, timeframe := range b.timeframes {
+		duration, err := candle.ParseTimeframe(timeframe)
+		if err != nil || duration >= 24*time.Hour {
+			continue
+		}
+		bars, err := b.engine.Advance(b.instrumentID, timeframe, end, false)
+		if err != nil {
+			return err
+		}
+		for _, bar := range bars {
+			if previous, ok := b.recentBar(bar.Timeframe, bar.OpenTime); ok {
+				bar.Volume = previous.Volume
+				bar.VolumeSource = previous.VolumeSource
+				bar.VolumeStatus = previous.VolumeStatus
+				bar.Revision = previous.Revision
+			}
+			b.rememberBar(bar)
+			b.broker.PublishBar(bar)
+		}
+	}
+	b.lastClose = end
 	return nil
 }
 

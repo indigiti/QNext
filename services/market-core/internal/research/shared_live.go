@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 )
 
@@ -202,6 +203,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				// A healthy spot stream does not prove that the option lane
 				// is alive. Recover only during the configured live session.
 				if r.OptionTimeout > 0 && r.WatchdogActive != nil && r.WatchdogActive(now) &&
+					!marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
 					!lastSpotAt.IsZero() && now.Sub(lastSpotAt) <= 10*time.Second &&
 					!lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
 					r.mark("OPTION_FEED_STALE")

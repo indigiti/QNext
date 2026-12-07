@@ -15,6 +15,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 )
@@ -157,6 +158,12 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 	}
 
 	plan := update.Plan
+	if marketcalendar.IndexExpiryClosed(update.SourceTime, plan.CurrentExpiry) {
+		clear(c.legs)
+		c.lastBucket = time.Time{}
+		c.lastSource = 0
+		return nil
+	}
 	for key := range c.legs {
 		contract, selected := plan.Contracts[key]
 		if !selected || contract.Expiry != plan.CurrentExpiry {
@@ -371,6 +378,9 @@ func absDuration(value time.Duration) time.Duration {
 }
 
 func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
+	if marketcalendar.IndexExpiryClosed(time.UnixMilli(snapshot.SnapshotAtMS), snapshot.Expiry) {
+		return nil
+	}
 	var buffer bytes.Buffer
 	if err := json.NewEncoder(&buffer).Encode(snapshot); err != nil {
 		return err
@@ -400,6 +410,7 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 			Sequence:         c.chartSequence,
 			Quality:          domain.QualityGood,
 			SyntheticVersion: snapshot.Version,
+			SourceExpiry:     snapshot.Expiry,
 		})
 		if err != nil && c.cfg.OnChartError != nil {
 			c.cfg.OnChartError(err)

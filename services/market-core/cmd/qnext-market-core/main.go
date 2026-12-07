@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -166,6 +167,26 @@ func main() {
 	// or recently published stream keeps its full replay/resume window.
 	go broker.RunMaintenance(ctx, 5*time.Minute, 45*time.Minute)
 	feedTracker := feedstatus.New()
+	feedTracker.SetFlowSource("market_session", func() any {
+		now := time.Now().In(time.FixedZone("IST", 19800))
+		day := now.Format("2006-01-02")
+		definition := marketcalendar.NSEDerivatives2026()
+		phase := marketcalendar.CashClosingPhase(now)
+		if _, holiday := definition.ClosedDates[day]; holiday || now.Weekday() == time.Saturday || now.Weekday() == time.Sunday {
+			phase = "CLOSED"
+		}
+		if day >= definition.SupportedTo || day < definition.SupportedFrom {
+			phase = "CALENDAR_UNVERIFIED"
+		}
+		return map[string]any{
+			"date_ist":         day,
+			"cash_phase":       phase,
+			"cash_close":       "15:30",
+			"derivative_close": fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
+			"calendar_version": definition.Version,
+			"certified_until":  definition.SupportedTo,
+		}
+	})
 
 	// Explicit NSE one-minute symbols use historical polling rather than
 	// joining index options/futures subscriptions. Disabled by default.
@@ -278,6 +299,7 @@ func main() {
 	var capturedFlow orderflow.Recent
 	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
+	go streamHandler.RunCloseClock(ctx)
 	handler := httpapi.New(store, httpapi.Options{
 		OrderFlow: &capturedFlow,
 		Version:   version,
@@ -886,7 +908,7 @@ func regularMarketSessionActive(at time.Time) bool {
 	)
 	closeAt := time.Date(
 		local.Year(), local.Month(), local.Day(),
-		definition.RegularClose.Hour, definition.RegularClose.Minute,
+		definition.RegularClose.Hour, marketcalendar.EquityDerivativeCloseMinute(at),
 		0, 0, location,
 	)
 	return !local.Before(open) && local.Before(closeAt)

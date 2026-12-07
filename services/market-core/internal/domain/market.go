@@ -59,6 +59,9 @@ type Tick struct {
 	Sequence         uint64
 	Quality          Quality
 	SyntheticVersion string
+
+	// SourceExpiry identifies the option basket behind an index synthetic.
+	SourceExpiry string `json:",omitempty"`
 }
 
 type Bar struct {
@@ -83,6 +86,7 @@ type Bar struct {
 	SourceSequence      uint64
 	CandleEngineVersion string
 	SyntheticVersion    string
+	SourceExpiry        string
 	CreatedAt           time.Time
 	CorrectedAt         time.Time
 }
