@@ -19,6 +19,7 @@ import (
 type SessionRule struct {
 	EffectiveFrom   string `json:"effective_from"`
 	DerivativeClose int    `json:"derivative_close_minute"`
+	ExpiryClose     int    `json:"index_expiry_close_minute,omitempty"`
 	Source          string `json:"source"`
 }
 
@@ -44,6 +45,9 @@ func ValidatePolicy(config PolicyConfig) error {
 		if rule.DerivativeClose < 30 || rule.DerivativeClose > 59 || strings.TrimSpace(rule.Source) == "" || len(rule.Source) > 512 {
 			return errors.New("session policy requires 15:30–15:59 derivative close and exchange notice reference")
 		}
+		if rule.ExpiryClose != 0 && (rule.ExpiryClose < 30 || rule.ExpiryClose > rule.DerivativeClose) {
+			return errors.New("index expiry close must be between 15:30 and derivative close")
+		}
 		previous = rule.EffectiveFrom
 	}
 	return nil
@@ -64,17 +68,22 @@ func InstallPolicy(config PolicyConfig) error {
 	return nil
 }
 
-func configuredDerivativeClose(config *PolicyConfig, day string) (int, bool) {
+func configuredRule(config *PolicyConfig, day string) (SessionRule, bool) {
 	if config == nil {
-		return 0, false
+		return SessionRule{}, false
 	}
 	index := sort.Search(len(config.Rules), func(i int) bool {
 		return config.Rules[i].EffectiveFrom > day
 	})
 	if index == 0 {
-		return 0, false
+		return SessionRule{}, false
 	}
-	return config.Rules[index-1].DerivativeClose, true
+	return config.Rules[index-1], true
+}
+
+func configuredDerivativeClose(config *PolicyConfig, day string) (int, bool) {
+	rule, ok := configuredRule(config, day)
+	return rule.DerivativeClose, ok
 }
 
 // PolicyVersion reports the loaded configuration, not an unvalidated draft.
