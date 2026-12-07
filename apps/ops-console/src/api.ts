@@ -716,9 +716,10 @@ export class OpsAPI {
 export type SessionPolicyRule = {
   effective_from: string;
   derivative_close_minute: number;
+  index_expiry_close_minute?: number;
   source: string;
 };
 export type SessionPolicyResponse = {
   policy: { version: string; rules: SessionPolicyRule[] };
-  activation: 'restart_required';
+  activation: 'future_reload_pending';
 };
