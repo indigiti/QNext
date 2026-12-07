@@ -122,6 +122,7 @@ func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 	// capture still see them via MarketSink.Observer, but they must not create
 	// invalid 5s/15s buckets or turn a healthy provider connection into a
 	// reconnect/recovery loop.
+	p.candles.ObserveSourceExpiry(tick)
 	if p.hasCanonical5s && !tick.EventTime.IsZero() && !p.candles.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
 		p.stats.OutOfSessionTicks++
 		return nil, nil
@@ -220,6 +221,9 @@ func (p *Pipeline) AdvanceClock(at time.Time, healthy CarryHealth) ([]domain.Bar
 		carry := defaultCarryHealthy(lastTick, at)
 		if healthy != nil {
 			carry = healthy(instrumentID, lastTick, at)
+		}
+		if !p.candles.InInstrumentSession(instrumentID, at) {
+			carry = false
 		}
 		bars, err := p.candles.Advance(instrumentID, "5s", at, carry)
 		if err != nil {
