@@ -99,29 +99,45 @@ func (s *Store) AppendBar(bar domain.Bar) error {
 }
 
 func (s *Store) appendBarDisk(bar domain.Bar) error {
-	record := fromBar(bar)
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
+	return s.appendSameFileBatch([]domain.Bar{bar})
+}
+
+// appendSameFileBatch persists an ordered batch under the same file lock
+// used by normal appends. Acknowledgement follows fsync, not enqueue.
+func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
+	if len(bars) == 0 {
+		return nil
 	}
-	data = append(data, '\n')
-
-	path := s.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime)
-
+	if s.root == "" {
+		return errors.New("history root is required")
+	}
+	path := s.dayPath(bars[0].InstrumentID, bars[0].Timeframe, bars[0].OpenTime)
+	var data []byte
+	for _, bar := range bars {
+		if err := validateBar(bar); err != nil {
+			return err
+		}
+		if s.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime) != path {
+			return errors.New("history batch must target one file")
+		}
+		record, err := json.Marshal(fromBar(bar))
+		if err != nil {
+			return err
+		}
+		data = append(data, record...)
+		data = append(data, '\n')
+	}
 	lock := s.diskLock(path)
 	lock.Lock()
 	defer lock.Unlock()
-
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-
 	n, err := file.Write(data)
 	if err != nil {
 		return err
