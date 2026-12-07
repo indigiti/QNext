@@ -22,6 +22,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/feedstatus"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 )
 
@@ -49,6 +50,10 @@ type synPlusShadowBridge struct {
 	lastPriceAt time.Time // guarded by volumeMu
 	lastClose   time.Time // guarded by volumeMu
 
+	// Canonical mode is enabled once, before the shared collector starts.
+	// All reads and changes are serialized by volumeMu.
+	canonical    *pipeline.Pipeline
+	history      pipeline.AsyncHistoryWriter
 	volumeMu     sync.Mutex
 	volumeMirror map[string][]synPlusVolumeMirror
 	volumeDirect map[string][]synPlusVolumeMirror
@@ -355,6 +360,29 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// EnableCanonicalSynPlus installs one price/candle pipeline for local live
+// delivery and finalized history. It is opt-in until staging parity is certified.
+// The legacy HTTP collector path must not write the same instrument.
+func (h *WebSocketHandler) EnableCanonicalSynPlus(id string, timeframes []string, writer pipeline.AsyncHistoryWriter) error {
+	bridge := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
+	if bridge == nil || writer == nil {
+		return errors.New("canonical SYN+ requires enabled market and history writer")
+	}
+	bridge.volumeMu.Lock()
+	defer bridge.volumeMu.Unlock()
+	if bridge.canonical != nil || !bridge.lastPriceAt.IsZero() {
+		return errors.New("canonical SYN+ must be configured before live snapshots")
+	}
+	canonical, err := pipeline.New(bridge.engine, nil, timeframes)
+	if err != nil {
+		return err
+	}
+	bridge.canonical = canonical
+	bridge.history = writer
+	bridge.timeframes = append([]string(nil), timeframes...)
+	return nil
+}
+
 // ObserveLocalSynPlus delivers a shared-feed snapshot through the existing
 // live candle and volume reconciliation path without an HTTP round trip.
 func (h *WebSocketHandler) ObserveLocalSynPlus(snapshot research.SynPlusSnapshot) error {
@@ -449,6 +477,26 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 	if !b.engine.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
 		return nil
 	}
+	if b.canonical != nil {
+		for _, timeframe := range b.timeframes {
+			if source, ok := b.broker.LatestBar(b.volumeSourceID, timeframe); ok {
+				b.rememberVolume(source)
+			}
+		}
+		bars, err := b.canonical.ApplyTick(tick)
+		if err != nil {
+			return err
+		}
+		for _, bar := range bars {
+			if err := b.publishCanonicalBar(bar); err != nil {
+				return err
+			}
+		}
+		if tick.EventTime.After(b.lastPriceAt) {
+			b.lastPriceAt = tick.EventTime
+		}
+		return nil
+	}
 	for _, timeframe := range b.timeframes {
 		// On restart, the source may already have a forming bar before the
 		// first SYN+ snapshot. Seed the bounded cache from its live state.
@@ -509,6 +557,24 @@ func (b *synPlusShadowBridge) finalizeSession(at time.Time) error {
 		return nil
 	}
 	_, end := b.engine.InstrumentSessionBounds(b.instrumentID, b.lastPriceAt)
+	if b.canonical != nil {
+		// Snapshot event time is sampled; do not advance forming buckets
+		// ahead of delayed source observations. Only finalize at session end.
+		if at.Before(end) || end.Equal(b.lastClose) {
+			return nil
+		}
+		bars, err := b.canonical.AdvanceClock(end, func(string, domain.Tick, time.Time) bool { return false })
+		if err != nil {
+			return err
+		}
+		for _, bar := range bars {
+			if err := b.publishCanonicalBar(bar); err != nil {
+				return err
+			}
+		}
+		b.lastClose = end
+		return nil
+	}
 	if at.Before(end) || end.Equal(b.lastClose) {
 		return nil
 	}
@@ -625,7 +691,7 @@ func (b *synPlusShadowBridge) observeProxyVolumeTick(tick domain.Tick) {
 	b.volumeMu.Lock()
 	defer b.volumeMu.Unlock()
 	for _, timeframe := range b.timeframes {
-		open, _, err := candle.BucketForInstrument(b.instrumentID, tick.EventTime, timeframe)
+		open, _, err := b.engine.BucketForInstrument(b.instrumentID, tick.EventTime, timeframe)
 		if err != nil {
 			continue
 		}
@@ -661,6 +727,28 @@ func (b *synPlusShadowBridge) observeProxyVolumeTick(tick domain.Tick) {
 	}
 }
 
+// publishCanonicalBar is called under volumeMu. The same aligned final bar
+// is queued for history and delivered over the broker; no second price engine.
+func (b *synPlusShadowBridge) publishCanonicalBar(bar domain.Bar) error {
+	if volume, ok := b.sourceVolume(bar.Timeframe, bar.OpenTime); ok {
+		bar.Volume = volume
+		if volume > 0 {
+			bar.VolumeSource, bar.VolumeStatus = "FUTURES_PROXY", "OBSERVED"
+		}
+	}
+	if previous, ok := b.recentBar(bar.Timeframe, bar.OpenTime); ok && previous.Revision > bar.Revision {
+		bar.Revision = previous.Revision
+	}
+	if bar.Final {
+		if err := b.history.AppendBarAsync(bar); err != nil {
+			return err
+		}
+	}
+	b.rememberBar(bar)
+	b.broker.PublishBar(bar)
+	return nil
+}
+
 // Called only under volumeMu. Corrections preserve SYN+ OHLC/finality,
 // and keep the current candle chronological after late prior-bucket deltas.
 func (b *synPlusShadowBridge) publishVolumeCorrection(timeframe string, open time.Time) {
@@ -678,6 +766,12 @@ func (b *synPlusShadowBridge) publishVolumeCorrection(timeframe string, open tim
 	if bar.Final {
 		bar.Corrected = true
 		bar.CorrectedAt = time.Now().UTC()
+	}
+	if b.history != nil && bar.Final {
+		if err := b.history.AppendBarAsync(bar); err != nil {
+			log.Printf("SYN+ volume correction persistence: %v", err)
+			return
+		}
 	}
 	b.rememberBar(bar)
 	b.broker.PublishBar(bar)
