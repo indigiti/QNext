@@ -64,3 +64,24 @@ func TestFuturePolicyReloadCannotChangeHistoricalRules(t *testing.T) {
 		t.Fatal("reload accepted a missed effective date")
 	}
 }
+
+func TestRollbackOnlyFuturePolicySuffix(t *testing.T) {
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	current := PolicyConfig{Version: "old", Rules: []SessionRule{
+		{EffectiveFrom: "2026-12-08", DerivativeClose: 50, Source: "active"},
+		{EffectiveFrom: "2026-12-09", DerivativeClose: 45, Source: "future"},
+	}, CalendarYears: []CalendarYear{{
+		CalendarID: "NSE_FO", Year: 2027, Source: "fixture",
+		Holidays: []Holiday{{Date: "2027-01-26", Name: "fixture"}},
+	}}}
+	next := PolicyConfig{Version: "rollback", Rules: current.Rules[:1]}
+	if err := ValidatePolicyAppend(&current, next, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidatePolicyAppend(&current, PolicyConfig{Version: "bad"}, now); err == nil {
+		t.Fatal("rollback removed an active rule")
+	}
+	if err := ValidatePolicyAppend(&current, next, now.AddDate(1, 0, 0)); err == nil {
+		t.Fatal("rollback removed an already effective entry")
+	}
+}
