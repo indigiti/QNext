@@ -51,3 +51,20 @@ export const liveWSSDispatchLatency = new SampledBrowserLatency();
 export function qnextBrowserLatencySnapshot(): BrowserDispatchLatency {
   return liveWSSDispatchLatency.snapshot();
 }
+
+// A sampled next-frame opportunity is not proof that Vela painted a bar.
+// Bound the probe to one pending animation callback per browser tab.
+const nextFrameLatency = new SampledBrowserLatency();
+let framePending = false;
+export function observeNextFrameOpportunity(started: number): void {
+  if (framePending || typeof requestAnimationFrame !== 'function' ||
+      typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  framePending = true;
+  requestAnimationFrame(() => {
+    framePending = false;
+    if (document.visibilityState === 'visible') nextFrameLatency.observe(performance.now() - started);
+  });
+}
+export function qnextFrameOpportunitySnapshot(): BrowserDispatchLatency {
+  return nextFrameLatency.snapshot();
+}
