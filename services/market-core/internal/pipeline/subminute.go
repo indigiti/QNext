@@ -174,6 +174,7 @@ func aggregateSubminute(state *subminuteState, timeframe string) domain.Bar {
 		SourceSequence:      last.SourceSequence,
 		CandleEngineVersion: subminuteRollupVersion,
 		SyntheticVersion:    last.SyntheticVersion,
+		SourceExpiry:        last.SourceExpiry,
 		CreatedAt:           last.CreatedAt,
 	}
 }
