@@ -299,6 +299,7 @@ func aggregateRollup(state *rollupState, timeframe, version string) domain.Bar {
 		SourceSequence:      state.last.SourceSequence,
 		CandleEngineVersion: version,
 		SyntheticVersion:    state.last.SyntheticVersion,
+		SourceExpiry:        state.last.SourceExpiry,
 		CreatedAt:           state.last.CreatedAt,
 	}
 }
