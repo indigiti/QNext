@@ -85,6 +85,24 @@ type serverMessage struct {
 	Message         string    `json:"message,omitempty"`
 	Bar             *wireBar  `json:"bar,omitempty"`
 	LivePublishedAt time.Time `json:"-"`
+	encoded         []byte    `json:"-"`
+}
+
+// Encoding is lazy and shared only by live subscribers to the same event.
+// Replay retains the existing bar representation and bounded ring size.
+type sharedLiveEncoding struct {
+	once sync.Once
+	data []byte
+}
+
+func (e *sharedLiveEncoding) bytes(message serverMessage) []byte {
+	e.once.Do(func() {
+		data, err := json.Marshal(message)
+		if err == nil {
+			e.data = append(data, '\n')
+		}
+	})
+	return e.data
 }
 
 type wireBar struct {
@@ -224,7 +242,12 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		err := connection.WriteJSON(message)
+		var err error
+		if message.encoded != nil {
+			err = connection.WriteMessage(websocket.TextMessage, message.encoded)
+		} else {
+			err = connection.WriteJSON(message)
+		}
 		h.Broker.writeLatency.observe(time.Since(started))
 		if err == nil && !message.LivePublishedAt.IsZero() {
 			h.Broker.publishToWriteLatency.observe(time.Since(message.LivePublishedAt))
@@ -764,6 +787,9 @@ func forwardSubscription(
 			}
 			message := updateMessage(event)
 			message.LivePublishedAt = event.PublishedAt
+			if event.encoded != nil {
+				message.encoded = event.encoded.bytes(message)
+			}
 			if err := write(message); err != nil {
 				return
 			}
