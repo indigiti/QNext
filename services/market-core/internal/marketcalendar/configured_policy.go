@@ -1,12 +1,14 @@
 package marketcalendar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -39,7 +41,7 @@ func ValidatePolicy(config PolicyConfig) error {
 		if err != nil || day.Format("2006-01-02") != rule.EffectiveFrom || rule.EffectiveFrom <= previous {
 			return fmt.Errorf("session policy dates must strictly increase after 2026-12-07: %q", rule.EffectiveFrom)
 		}
-		if rule.DerivativeClose < 30 || rule.DerivativeClose > 59 || rule.Source == "" || len(rule.Source) > 512 {
+		if rule.DerivativeClose < 30 || rule.DerivativeClose > 59 || strings.TrimSpace(rule.Source) == "" || len(rule.Source) > 512 {
 			return errors.New("session policy requires 15:30–15:59 derivative close and exchange notice reference")
 		}
 		previous = rule.EffectiveFrom
@@ -86,29 +88,121 @@ func PolicyVersion() string {
 // LoadOptionalPolicy loads a private runtime policy; a missing file keeps the
 // certified built-in default. Invalid files fail startup rather than guessing.
 func LoadOptionalPolicy(path string) error {
-	file, err := os.Open(path)
+	config, err := readPolicy(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	return InstallPolicy(config)
+}
+
+func readPolicy(path string) (PolicyConfig, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return PolicyConfig{}, err
+	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return err
+		return PolicyConfig{}, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 256*1024 {
-		return errors.New("invalid session policy file")
+		return PolicyConfig{}, errors.New("invalid session policy file")
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, 256*1024+1))
 	decoder.DisallowUnknownFields()
 	var config PolicyConfig
 	if err := decoder.Decode(&config); err != nil {
-		return err
+		return PolicyConfig{}, err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return errors.New("unexpected trailing session policy data")
+		return PolicyConfig{}, errors.New("unexpected trailing session policy data")
 	}
-	return InstallPolicy(config)
+	return config, ValidatePolicy(config)
+}
+
+// ValidatePolicyAppend prevents a running process from accepting historical
+// edits, removals or a missed effective date. Future changes can be installed
+// atomically without interrupting a live session or changing its buckets.
+func ValidatePolicyAppend(current *PolicyConfig, next PolicyConfig, now time.Time) error {
+	if err := ValidatePolicy(next); err != nil {
+		return err
+	}
+	count := 0
+	if current != nil {
+		count = len(current.Rules)
+		if len(next.Rules) <= count || next.Version == current.Version {
+			return errors.New("session reload requires a new version and appended future rules")
+		}
+		for i, rule := range current.Rules {
+			if next.Rules[i] != rule {
+				return errors.New("session reload cannot rewrite installed rules")
+			}
+		}
+	}
+	day := now.In(equityIST).Format("2006-01-02")
+	for _, rule := range next.Rules[count:] {
+		if rule.EffectiveFrom <= day {
+			return errors.New("session reload rejected a non-future effective date")
+		}
+	}
+	return nil
+}
+
+// ReloadFuturePolicy performs no disk work on the tick path. Failed validation
+// leaves the last approved immutable snapshot active.
+func ReloadFuturePolicy(path string, now time.Time) error {
+	config, err := readPolicy(path)
+	current := activePolicy.Load()
+	if errors.Is(err, os.ErrNotExist) && current == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current != nil && config.Version == current.Version && len(config.Rules) == len(current.Rules) {
+		same := true
+		for i, rule := range current.Rules {
+			if config.Rules[i] != rule {
+				same = false
+				break
+			}
+		}
+		if same {
+			return nil
+		}
+	}
+	if err := ValidatePolicyAppend(current, config, now); err != nil {
+		return err
+	}
+	if !activePolicy.CompareAndSwap(current, &config) {
+		return errors.New("session policy changed during reload")
+	}
+	return nil
+}
+
+// RunPolicyReload is context-bound and uses a single low-rate timer per
+// runtime. It cannot change the effective rules of the current trading day.
+func RunPolicyReload(ctx context.Context, path string, onError func(error)) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	lastError := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			err := ReloadFuturePolicy(path, now)
+			if err == nil {
+				lastError = ""
+				continue
+			}
+			if onError != nil && err.Error() != lastError {
+				lastError = err.Error()
+				onError(err)
+			}
+		}
+	}
 }
