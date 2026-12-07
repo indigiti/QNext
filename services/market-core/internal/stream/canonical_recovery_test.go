@@ -64,10 +64,10 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	if !ok || forming.Final || forming.Open != 25005 || forming.Close != 25007 || forming.Volume != 15 {
 		t.Fatalf("restored forming state: %+v", forming)
 	}
-	handler.shadow.observeProxyVolumeTick(domain.Tick{InstrumentID: sourceID, Provider: "upstox-futures-proxy", EventTime: at.Add(8*time.Second), Quantity: 7})
+	handler.shadow.observeProxyVolumeTick(domain.Tick{InstrumentID: sourceID, Provider: "upstox-futures-proxy", EventTime: at.Add(8 * time.Second), Quantity: 7})
 	if err := handler.ObserveLocalSynPlus(research.SynPlusSnapshot{
 		Schema: research.SynPlusSnapshotSchema, InstrumentID: id, Version: "test",
-		Expiry: "2026-12-08", SnapshotAtMS: at.Add(8*time.Second).UnixMilli(), Value: 25008, Quality: "GOOD",
+		Expiry: "2026-12-08", SnapshotAtMS: at.Add(8 * time.Second).UnixMilli(), Value: 25008, Quality: "GOOD",
 	}); err != nil {
 		t.Fatal(err)
 	}
