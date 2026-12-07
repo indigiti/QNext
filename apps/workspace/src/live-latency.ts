@@ -74,8 +74,8 @@ export function qnextFrameOpportunitySnapshot(): BrowserDispatchLatency {
 let deliveryChannel: BroadcastChannel | undefined;
 const lastDeliveryReport = new Map<string, number>();
 export function reportLocalChartDelivery(instrumentID: string, timeframe: string): void {
-  if (typeof window === 'undefined' || typeof BroadcastChannel !== 'function' ||
-      typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  if (typeof window === 'undefined' || typeof window.BroadcastChannel !== 'function' ||
+      typeof document === 'undefined') return;
   const now = Date.now();
   const key = instrumentID + '|' + timeframe;
   if (now - (lastDeliveryReport.get(key) ?? 0) < 2000) return;
@@ -85,7 +85,7 @@ export function reportLocalChartDelivery(instrumentID: string, timeframe: string
   }
   lastDeliveryReport.set(key, now);
   try {
-    deliveryChannel ??= new BroadcastChannel('qnext-local-chart-delivery-v1');
+    deliveryChannel ??= new window.BroadcastChannel('qnext-local-chart-delivery-v1');
     deliveryChannel.postMessage({
       instrument_id: instrumentID, timeframe, received_at_ms: now,
       dispatch: qnextBrowserLatencySnapshot(), frame_opportunity: qnextFrameOpportunitySnapshot(),
