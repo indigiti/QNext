@@ -140,7 +140,7 @@ final class PerformanceReport
             'broker' => $counts,
             'latencies' => $latencies,
             'provider_observations' => $observed,
-            'persistence' => self::selectNumbers($persistence, ['queued', 'pending', 'errors', 'flush_lag_ms']),
+            'persistence' => self::selectNumbers($persistence, ['queued', 'pending', 'errors', 'flush_lag_ms', 'durable_batches', 'batched_records']),
             'capture' => self::selectNumbers($capture, ['dropped', 'errors', 'queued']),
         ];
     }
