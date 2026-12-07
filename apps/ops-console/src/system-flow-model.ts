@@ -35,7 +35,13 @@ function freshness(at: number | undefined, now: number, closed: boolean, limit =
   return now - at <= limit && at <= now + 5_000 ? 'live' : 'fault';
 }
 
-export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number): FlowNode[] {
+export type LocalChartDelivery = {
+  instrument_id: string; timeframe: string; received_at_ms: number;
+  dispatch?: { samples: number; p95_us: number };
+  frame_opportunity?: { samples: number; p95_us: number };
+};
+
+export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number, delivery?: LocalChartDelivery): FlowNode[] {
   const t = feed?.telemetry;
   const w = t?.system_flow?.upstox;
   const r = t?.system_flow?.shared_research;
@@ -87,6 +93,12 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');
   const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
   const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
+  const receipt = delivery?.instrument_id === symbol && delivery.timeframe === '5s' &&
+    Number.isFinite(delivery.received_at_ms) && delivery.received_at_ms <= now && now - delivery.received_at_ms <= 15000 ? delivery : undefined;
+  const chartDetail = receipt ? 'Local 5s callback delivery · ' + age(receipt.received_at_ms, now) +
+    (receipt.dispatch && receipt.dispatch.samples > 0 ? ' · tab dispatch p95 ' + (receipt.dispatch.p95_us / 1000).toFixed(2) + ' ms' : '') +
+    (receipt.frame_opportunity && receipt.frame_opportunity.samples > 0 ? ' · next-frame p95 ' + (receipt.frame_opportunity.p95_us / 1000).toFixed(2) + ' ms' : '') :
+    'No recent local 5s receipt; open the matching chart in this browser';
   return [
     n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + selectedProvider : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + (w?.http_status ? ' · HTTP ' + w.http_status : '') + poolDetail, 'market'),
     n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
@@ -98,7 +110,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) + (formation.reason ? ' · ' + formation.reason : '') : 'No per-symbol formation evidence', 'candles'),
     n('storage', 'Canonical persistence', persistState, health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample', 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
-    n('chart', 'Browser chart', 'unknown', 'Chart receipt not instrumented; broker publish is not delivery proof', 'diagnostics'),
+    n('chart', 'Browser chart receipt', receipt ? 'live' : 'unknown', chartDetail, 'diagnostics'),
   ];
 }
 
