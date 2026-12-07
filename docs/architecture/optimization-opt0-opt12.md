@@ -28,3 +28,16 @@ Baseline source: 28cad42a9ba1ec6e41a10c0ec5d6a64ada41b52e. Do not compare stagin
 | OPT12 | Exact candidate CI, artifact verification, live exchange close, expiry, CAS, volume, recovery and browser acceptance |
 
 Do not skip gates, weaken persistence semantics, change synthetic formulas, silently switch Vela, or label CI as live certification.
+
+## Integration increment: safe hot-path changes
+
+The same draft PR includes:
+- OPT3/6/9: futures ledger reads capture append-only file byte boundaries under the writer lock, then scan those bounded snapshots outside it. Per-record fsync, provenance and fail-closed writes remain unchanged; group commit and research persistence decoupling are not implemented.
+- OPT4/5: fixed SYN basket membership is checked before taking the assembler lock. Sorted strike pairs and private scratch buffers are prepared once per basket, and live evaluation omits unused diagnostics through the same pricing/quality function. SYN+ reuses private pair/strike/value buffers without reusing published candidates. Auto-leg routing, incremental per-strike validity and full pipeline partitioning remain open.
+- OPT7: shared lazy JSON encoding for live multi-subscriber events. The replay ring retains bars, not cached encoded payloads. Existing sequence/finality/replay contracts and single-client delivery remain.
+- OPT8/11: sampled browser next-frame opportunity is exposed separately as window.__QNEXT_FRAME_OPPORTUNITY__(); it is not proof of actual Vela paint. Admin flow shows loaded policy identity and calendar horizon. No chart engine switch or indicator scheduling changes.
+- OPT0/12: compare the same existing five workloads plus a public-API-only SYN assembler workload copied byte-for-byte into the exact baseline. No before/after gain is claimed until evidence exists.
+
+OPT2 remains open: do not remove the separate SYN+ live/history paths until same-input OHLCV, finality, revision and volume-recovery parity is established. OPT10 uses the pre-existing exact-base offline release delta workflow; actual DigiOps incremental activation remains unverified. OPT1 still requires general exchange/segment/expiry/holiday configuration and safe activation.
+
+The integration PR is not a complete OPT0–OPT12 implementation. Run exact-head CI, inspect benchmark evidence, then carry out representative staging acceptance before declaring any phase certified.
