@@ -410,7 +410,7 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 			Sequence:         c.chartSequence,
 			Quality:          domain.QualityGood,
 			SyntheticVersion: snapshot.Version,
-			SourceExpiry:      snapshot.Expiry,
+			SourceExpiry:     snapshot.Expiry,
 		})
 		if err != nil && c.cfg.OnChartError != nil {
 			c.cfg.OnChartError(err)
