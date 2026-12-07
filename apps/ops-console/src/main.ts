@@ -430,6 +430,15 @@ root.innerHTML = `
           <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
           <button type="submit" disabled>Append future rule</button>
         </form>
+        <hr />
+        <form id="session-calendar-form" class="stack">
+          <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
+          <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
+          <label>Year<input name="year" type="number" min="2027" max="2036" value="2027" required /></label>
+          <label>Official notice<input name="source" type="text" maxlength="512" required /></label>
+          <label>Holiday list (one YYYY-MM-DD,Name per line)<textarea name="holidays" rows="8" required></textarea></label>
+          <button type="submit" disabled>Append certified calendar year</button>
+        </form>
       </section>
     </main>
 
@@ -1452,8 +1461,12 @@ let sessionPolicyVersion = '';
 const sessionPolicyForm = document.querySelector<HTMLFormElement>('#session-policy-form')!;
 const sessionPolicySubmit = sessionPolicyForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
+const sessionCalendarForm = document.querySelector<HTMLFormElement>('#session-calendar-form')!;
+const sessionCalendarSubmit = sessionCalendarForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
 async function loadSessionPolicy(): Promise<void> {
   sessionPolicySubmit.disabled = true;
+  sessionCalendarSubmit.disabled = true;
   sessionPolicyVersion = '';
   const status = document.querySelector<HTMLElement>('#session-policy-status')!;
   try {
@@ -1462,7 +1475,9 @@ async function loadSessionPolicy(): Promise<void> {
     status.textContent = result.policy.version + '\n' + (result.policy.rules.length
       ? result.policy.rules.map(rule => rule.effective_from + ' · 15:' + String(rule.derivative_close_minute).padStart(2, '0') + ' · expiry 15:' + String(rule.index_expiry_close_minute || 30).padStart(2, '0') + ' · ' + rule.source).join('\n')
       : 'Built-in historical rules; no custom rule.');
+    status.textContent += '\n' + (result.policy.calendar_years ?? []).map(year => year.calendar_id + ' · ' + year.year + ' · ' + year.holidays.length + ' holidays · ' + year.source).join('\n');
     sessionPolicySubmit.disabled = false;
+    sessionCalendarSubmit.disabled = false;
   } catch (error) {
     status.textContent = 'Policy unavailable: ' + (error as Error).message;
   }
@@ -1494,6 +1509,35 @@ sessionPolicyForm.addEventListener('submit', async event => {
     });
     sessionPolicyForm.reset();
     toast('Future rule saved. Verify the loaded runtime policy version before its effective date.');
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    await loadSessionPolicy();
+  }
+});
+
+sessionCalendarForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!sessionPolicyVersion) return;
+  const form = new FormData(sessionCalendarForm);
+  const holidays = String(form.get('holidays') ?? '').split(/\r?\n/).filter(line => line.trim()).map(line => {
+    const comma = line.indexOf(',');
+    return { date: comma < 0 ? '' : line.slice(0, comma).trim(), name: comma < 0 ? '' : line.slice(comma + 1).trim() };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  sessionCalendarSubmit.disabled = true;
+  sessionPolicySubmit.disabled = true;
+  try {
+    await api.appendSessionPolicy({
+      expected_version: sessionPolicyVersion,
+      calendar_year: {
+        calendar_id: String(form.get('calendar_id') ?? ''),
+        year: Number(form.get('year')),
+        source: String(form.get('source') ?? '').trim(),
+        holidays,
+      },
+    });
+    sessionCalendarForm.reset();
+    toast('Calendar saved. Verify loaded policy version and official notice before activation.');
   } catch (error) {
     toast((error as Error).message, true);
   } finally {
