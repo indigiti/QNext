@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -88,6 +89,9 @@ func main() {
 			log.Fatalf("load QNext market config: %v", err)
 		}
 		config = &loaded
+		if err := marketcalendar.LoadOptionalPolicy(filepath.Join(filepath.Dir(configPath), "session-policy.json")); err != nil {
+			log.Fatalf("load market session policy: %v", err)
+		}
 		accessToken = strings.TrimSpace(os.Getenv("UPSTOX_ACCESS_TOKEN"))
 		if accessToken == "" {
 			log.Fatal("UPSTOX_ACCESS_TOKEN is required when QNEXT_MARKET_CONFIG is set")
@@ -184,6 +188,7 @@ func main() {
 			"cash_close":       "15:30",
 			"derivative_close": fmt.Sprintf("15:%02d", marketcalendar.EquityDerivativeCloseMinute(now)),
 			"calendar_version": definition.Version,
+			"policy_version":   marketcalendar.PolicyVersion(),
 			"certified_until":  definition.SupportedTo,
 		}
 	})
