@@ -28,3 +28,35 @@ func IndexExpiryClosed(at time.Time, expiry string) bool {
 	return day >= "2026-12-07" && expiry == day &&
 		local.Hour()*60+local.Minute() >= 15*60+30
 }
+
+// RegularCloseOn resolves the date-versioned close without modifying the
+// published segment definition or reinterpreting existing history.
+func (d Definition) RegularCloseOn(at time.Time) Clock {
+	if d.ID == "NSE_FO" || d.ID == "BSE_FO" {
+		return Clock{Hour: 15, Minute: EquityDerivativeCloseMinute(at)}
+	}
+	return d.RegularClose
+}
+
+// CashClosingPhase is deliberately separate from continuous chart candles.
+// It is a time classification, not an assertion that a broker tick is an
+// official auction or settlement price.
+func CashClosingPhase(at time.Time) string {
+	local := at.In(equityIST)
+	minute := local.Hour()*60 + local.Minute()
+	if local.Format("2006-01-02") < "2026-12-07" {
+		return "LEGACY"
+	}
+	switch {
+	case minute >= 9*60+15 && minute < 15*60+30:
+		return "CONTINUOUS"
+	case minute >= 15*60+30 && minute < 15*60+40:
+		return "CLOSING_AUCTION"
+	case minute >= 15*60+40 && minute < 15*60+50:
+		return "TRANSITION"
+	case minute >= 15*60+50 && minute < 16*60:
+		return "POST_CLOSE"
+	default:
+		return "OUTSIDE_SESSION"
+	}
+}
