@@ -215,8 +215,8 @@ func sameRecoveredPrice(a, b domain.Bar) bool {
 // pipeline or falls back after a potentially partial history write.
 func (h *WebSocketHandler) ActivateCanonicalSynPlus(root, id string, timeframes []string, store *history.Store, through time.Time, strict bool) (bool, error) {
 	b := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
-	if b == nil {
-		return false, errors.New("canonical SYN+ market unavailable")
+	if b == nil || store == nil {
+		return false, errors.New("canonical SYN+ market or history unavailable")
 	}
 	b.volumeMu.Lock()
 	legacyFrames := append([]string(nil), b.timeframes...)
