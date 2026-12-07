@@ -95,6 +95,18 @@ func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*As
 	}, nil
 }
 
+// SetRouteObserver publishes the immutable fixed-basket input membership.
+func (a *Assembler) SetRouteObserver(observer func([]string, bool)) {
+	if observer == nil {
+		return
+	}
+	ids := make([]string, 0, len(a.bindings))
+	for id := range a.bindings {
+		ids = append(ids, id)
+	}
+	observer(ids, false)
+}
+
 func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 	// Bindings are immutable after construction. Unrelated ticks need no lock.
 	if _, ok := a.bindings[tick.InstrumentID]; !ok {
