@@ -418,7 +418,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Exchange rules</p>
             <h2>Derivative session policy</h2>
-            <p class="muted">NSE/BSE shared non-expiring close. Future dates only; historical rules are immutable. Apply with an approved off-session restart.</p>
+            <p class="muted">NSE/BSE shared derivative and index expiry closes. Future dates only; historical rules are immutable. Verify the loaded policy version before the effective date.</p>
           </div>
           <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
         </div>
@@ -426,6 +426,7 @@ root.innerHTML = `
         <form id="session-policy-form" class="stack">
           <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
           <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
+          <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
           <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
           <button type="submit" disabled>Append future rule</button>
         </form>
@@ -1459,7 +1460,7 @@ async function loadSessionPolicy(): Promise<void> {
     const result = await api.getSessionPolicy();
     sessionPolicyVersion = result.policy.version;
     status.textContent = result.policy.version + '\n' + (result.policy.rules.length
-      ? result.policy.rules.map(rule => rule.effective_from + ' · 15:' + String(rule.derivative_close_minute).padStart(2, '0') + ' · ' + rule.source).join('\n')
+      ? result.policy.rules.map(rule => rule.effective_from + ' · 15:' + String(rule.derivative_close_minute).padStart(2, '0') + ' · expiry 15:' + String(rule.index_expiry_close_minute || 30).padStart(2, '0') + ' · ' + rule.source).join('\n')
       : 'Built-in historical rules; no custom rule.');
     sessionPolicySubmit.disabled = false;
   } catch (error) {
@@ -1477,16 +1478,22 @@ sessionPolicyForm.addEventListener('submit', async event => {
     toast('Close must be between 15:30 and 15:59 IST.', true);
     return;
   }
+  const expiry = String(form.get('expiry') ?? '');
+  if (!/^15:(3[0-9]|4[0-9]|5[0-9])$/.test(expiry) || expiry > close) {
+    toast('Expiry close must be at or before derivative close.', true);
+    return;
+  }
   sessionPolicySubmit.disabled = true;
   try {
     await api.appendSessionPolicy({
       expected_version: sessionPolicyVersion,
       effective_from: String(form.get('effective_from') ?? ''),
       derivative_close_minute: Number(close.slice(3)),
+      index_expiry_close_minute: Number(expiry.slice(3)),
       source: String(form.get('source') ?? '').trim(),
     });
     sessionPolicyForm.reset();
-    toast('Future rule saved. Schedule an approved off-session Market Core restart.');
+    toast('Future rule saved. Verify the loaded runtime policy version before its effective date.');
   } catch (error) {
     toast((error as Error).message, true);
   } finally {
