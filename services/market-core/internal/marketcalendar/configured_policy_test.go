@@ -2,6 +2,7 @@ package marketcalendar
 
 import (
 	"testing"
+	"time"
 )
 
 func TestConfiguredDerivativeRules(t *testing.T) {
@@ -40,5 +41,26 @@ func TestRejectInvalidSessionPolicy(t *testing.T) {
 		if err := ValidatePolicy(PolicyConfig{Version: "test", Rules: []SessionRule{rule}}); err == nil {
 			t.Fatalf("accepted invalid rule %+v", rule)
 		}
+	}
+}
+
+func TestFuturePolicyReloadCannotChangeHistoricalRules(t *testing.T) {
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	current := PolicyConfig{Version: "old", Rules: []SessionRule{
+		{EffectiveFrom: "2026-12-08", DerivativeClose: 50, Source: "notice 1"},
+	}}
+	next := PolicyConfig{Version: "new", Rules: append(append([]SessionRule(nil), current.Rules...), SessionRule{
+		EffectiveFrom: "2026-12-09", DerivativeClose: 45, Source: "notice 2",
+	})}
+	if err := ValidatePolicyAppend(&current, next, now); err != nil {
+		t.Fatal(err)
+	}
+	next.Rules[0].DerivativeClose = 51
+	if err := ValidatePolicyAppend(&current, next, now); err == nil {
+		t.Fatal("reload accepted a historical edit")
+	}
+	next.Rules[0] = current.Rules[0]
+	if err := ValidatePolicyAppend(&current, next, now.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("reload accepted a missed effective date")
 	}
 }
