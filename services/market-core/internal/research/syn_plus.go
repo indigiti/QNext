@@ -70,6 +70,11 @@ type synPlusLeg struct {
 	updatedAt time.Time
 }
 
+type synPlusPair struct {
+	callKey string
+	putKey  string
+}
+
 type SynPlusCollector struct {
 	store     *JSONLStore
 	ownsStore bool
@@ -83,6 +88,12 @@ type SynPlusCollector struct {
 	lastSource    int64
 	chartSequence uint64
 	closed        bool
+
+	// Private scratch is reused only under the collector lock. Published
+	// candidate diagnostics are never backed by these buffers.
+	pairScratch   map[float64]synPlusPair
+	strikeScratch []float64
+	valueScratch  []float64
 }
 
 func NewSynPlusCollector(root string, cfg SynPlusConfig) (*SynPlusCollector, error) {
@@ -238,11 +249,11 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		Quality:           "DEGRADED",
 	}
 
-	type pair struct {
-		callKey string
-		putKey  string
+	if c.pairScratch == nil {
+		c.pairScratch = make(map[float64]synPlusPair)
 	}
-	pairs := make(map[float64]pair)
+	pairs := c.pairScratch
+	clear(pairs)
 	for key, contract := range plan.Contracts {
 		if contract.Expiry != plan.CurrentExpiry {
 			continue
@@ -257,12 +268,20 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		pairs[contract.StrikePrice] = entry
 	}
 
-	strikes := make([]float64, 0, len(pairs))
+	strikes := c.strikeScratch[:0]
+	if cap(strikes) < len(pairs) {
+		strikes = make([]float64, 0, len(pairs))
+	}
 	for strike := range pairs {
 		strikes = append(strikes, strike)
 	}
 	sort.Float64s(strikes)
-	values := make([]float64, 0, len(strikes))
+	c.strikeScratch = strikes
+	values := c.valueScratch[:0]
+	if cap(values) < len(strikes) {
+		values = make([]float64, 0, len(strikes))
+	}
+	c.valueScratch = values
 	if len(strikes) > 0 {
 		snapshot.Candidates = make([]SynPlusCandidate, 0, len(strikes))
 	}
