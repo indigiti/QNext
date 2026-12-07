@@ -380,6 +380,18 @@ func (h *WebSocketHandler) EnableCanonicalSynPlus(id string, timeframes []string
 	bridge.canonical = canonical
 	bridge.history = writer
 	bridge.timeframes = append([]string(nil), timeframes...)
+	// The canonical pipeline always builds 5s children for minute rollups.
+	// Keep volume provenance for that base even if it is hidden in the UI.
+	hasFive := false
+	for _, tf := range bridge.timeframes {
+		if tf == "5s" {
+			hasFive = true
+			break
+		}
+	}
+	if !hasFive {
+		bridge.timeframes = append([]string{"5s"}, bridge.timeframes...)
+	}
 	return nil
 }
 
@@ -813,6 +825,10 @@ func (b *synPlusShadowBridge) status() any {
 	latest := b.latest
 	receivedAt := b.receivedAt
 	b.mu.RUnlock()
+	b.volumeMu.Lock()
+	frames := append([]string(nil), b.timeframes...)
+	canonical := b.canonical != nil
+	b.volumeMu.Unlock()
 
 	return map[string]any{
 		"mode":                      "SHADOW",
@@ -835,7 +851,8 @@ func (b *synPlusShadowBridge) status() any {
 		"mid_legs":                  latest.MidLegs,
 		"ltp_legs":                  latest.LTPLegs,
 		"median_absolute_deviation": latest.MedianAbsoluteDeviation,
-		"chart_timeframes":          append([]string(nil), b.timeframes...),
+		"chart_timeframes":          frames,
+		"canonical_candle_pipeline": canonical,
 		"volume_source":             b.volumeSourceID,
 	}
 }
