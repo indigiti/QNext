@@ -149,7 +149,7 @@ func (s *Store) reconstructRetiredDay(id, target string, day time.Time, expected
 		return nil
 	}
 	path := s.dayPath(id, sourceTF, day)
-	if _, err := os.Lstat(path+".ref"); !os.IsNotExist(err) {
+	if _, err := os.Lstat(path + ".ref"); !os.IsNotExist(err) {
 		return nil
 	}
 	before, ok := derivedSourceFiles(path)
