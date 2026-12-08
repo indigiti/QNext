@@ -51,6 +51,36 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(synthetic.exists())
         self.assertEqual(len(list((self.root / "storage/research-archive").rglob("*.gz"))), 1)
 
+    def test_automatic_retirement_requires_verified_backup(self):
+        lane = self.root / "storage/research/options/1s/2026/10"
+        source = lane / "2026-10-01.jsonl"
+        source.write_bytes(b'{"sample":123}\n' * 10000)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p = {**maintenance.DEFAULT, "archive_enabled": True, "research_auto_retire": True}
+        with patch.object(maintenance, "MIN_FREE", 0):
+            report = maintenance.research_pass(self.root, p, self.now, self.helpers)
+        self.assertEqual(report["state"], "ARCHIVED_ORIGINAL_RETAINED")
+        with self.assertRaises((ValueError, OSError)):
+            maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+        self.assertTrue(source.exists())
+        # A same-filesystem folder must not be accepted as an independent backup.
+        backup_root = self.root / "backup"
+        backup_root.mkdir()
+        (self.root / "config/research-backup-root").write_text(str(backup_root))
+        with self.assertRaises(ValueError):
+            maintenance.backup_verified_archive(self.root, "1s", "2026-10-01",
+                self.helpers["paths"](self.root, "1s", "2026-10-01")[1], self.helpers)
+        # Mock only mount selection for the unit test, not the checksum gates.
+        backup = backup_root / "2026-10-01.jsonl.gz"
+        with patch.object(maintenance, "research_backup_path", return_value=backup):
+            report = maintenance.research_pass(self.root, p, self.now, self.helpers)
+            self.assertEqual(report["state"], "BACKED_UP_AWAITING_OFFLINE")
+            self.assertTrue(source.exists())
+            report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+            self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+        self.assertFalse(source.exists())
+        self.assertTrue(backup.exists())
+
     def test_closed_log_compression(self):
         log = self.root / "logs/rotated"
         log.mkdir(parents=True)
