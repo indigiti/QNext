@@ -287,7 +287,9 @@ try {
             : $storageDays->restore($symbol, $date, $stopped));
     }
     if ($method === 'GET' && $path === '/storage-health') {
-        respond(200, StorageHealth::snapshot($config->privateRoot . '/storage'));
+        respond(200, StorageHealth::snapshot($config->privateRoot . '/storage') + [
+            'full_inventory' => StorageHealth::cachedInventory($config->privateRoot),
+        ]);
     }
     if ($method === 'GET' && $path === '/status') {
         respond(200, $controller->status());
