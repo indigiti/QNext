@@ -871,6 +871,29 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   ].join('  •  ');
   const rows = data.categories.map((c) => `<tr><td>${storageEscape(c.name)}</td><td>${c.scanned_files.toLocaleString()}</td><td>${formatStorageBytes(c.scanned_bytes)}</td><td>${c.last_modified_at ? storageEscape(new Date(c.last_modified_at).toLocaleString()) : '—'}</td></tr>`).join('');
   categories.innerHTML = `<div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Category</th><th>Files scanned</th><th>Bytes scanned</th><th>Latest change</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No files observed.</td></tr>'}</tbody></table></div>`;
+
+  const full = data.full_inventory;
+  if (!full) {
+    categories.insertAdjacentHTML('beforeend', '<p class="muted">Complete private-root inventory is not available yet. The supervisor runs a separate scan every 15 minutes.</p>');
+    return;
+  }
+  const label = full.complete ? 'Complete' : 'Partial';
+  const inventoryRows = (items: typeof full.depth_two) => items.map(([name, count]) =>
+    `<tr><td>${storageEscape(name)}</td><td>${count.files.toLocaleString()}</td><td>${formatStorageBytes(count.allocated_bytes)}</td></tr>`).join('');
+  const table = (items: typeof full.depth_two) => `<div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Category</th><th>Files</th><th>Allocated disk space</th></tr></thead><tbody>${inventoryRows(items)}</tbody></table></div>`;
+  categories.insertAdjacentHTML('beforeend', `
+    <h3>Full QNeXT private-root inventory</h3>
+    <p class="muted">${label}${full.stale ? ' · stale' : ''} · ${storageEscape(new Date(full.checked_at).toLocaleString())}. Metadata only; no deletion. Other mounts and symlinks excluded.</p>
+    <div class="status-grid">
+      <div><span>Private root allocated${full.complete ? '' : ' (partial)'}</span><strong>${formatStorageBytes(full.total.allocated_bytes)}</strong></div>
+      <div><span>Expired raw preview (${full.expired_raw_preview.keep_days} days)</span><strong>${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</strong></div>
+    </div>
+    ${table(full.depth_two)}
+    <h3>Candle storage by timeframe</h3>
+    <p class="muted">Derived files require source coverage and parity verification before removal.</p>
+    ${table(full.market_timeframes)}
+  `);
+
 }
 
 async function loadRawRetentionStatus(): Promise<void> {
