@@ -91,6 +91,20 @@ root.innerHTML = `
         <div id="storage-health-notes" class="muted"></div>
         <div id="storage-health-categories"></div>
         <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
+        <h3>Storage policy &amp; automation</h3>
+        <p class="muted">Research compression stages one closed day, verifies it and retains the original until offline retirement. Raw retention and sampling apply on the next deliberate runtime restart; log rotation only runs when stopped. Capacity alerts are filesystem-wide.</p>
+        <div class="status-grid">
+          <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">Disabled</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option></select></label>
+          <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
+          <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label><input id="policy-logs" type="checkbox"/> Rotate closed logs and expire verified archives</label>
+          <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
+          <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
+        </div>
+        <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button><button id="policy-refresh" type="button" class="secondary">Refresh maintenance status</button></div>
+        <pre id="policy-output" aria-live="polite">Loading storage policy…</pre>
         <h3>Intelligence storage management</h3>
         <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
         <div class="status-grid">
@@ -942,12 +956,69 @@ async function loadStorageHealth(): Promise<void> {
   try {
     renderStorageHealth(await api.storageHealth());
     void loadRawRetentionStatus();
+    void loadStoragePolicy();
   } catch (error) {
     document.querySelector<HTMLDivElement>('#storage-health-summary')!.textContent = `Storage monitoring unavailable: ${(error as Error).message}`;
   }
 }
 
 document.querySelector('#refresh-storage')!.addEventListener('click', () => void loadStorageHealth());
+
+const policyRaw = document.querySelector<HTMLSelectElement>('#policy-raw')!;
+const policySampling = document.querySelector<HTMLSelectElement>('#policy-sampling')!;
+const policyArchive = document.querySelector<HTMLInputElement>('#policy-archive')!;
+const policyArchiveDays = document.querySelector<HTMLSelectElement>('#policy-archive-days')!;
+const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
+const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
+const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning')!;
+const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
+const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
+const policyOutput = document.querySelector<HTMLPreElement>('#policy-output')!;
+let policyActionsEnabled = false;
+async function loadStoragePolicy(): Promise<void> {
+  policySave.disabled = true;
+  try {
+    const response = await api.storagePolicy();
+    const p = response.policy;
+    policyActionsEnabled = response.actions_enabled;
+    policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
+    policySampling.value = p.option_sampling;
+    policyArchive.checked = p.archive_enabled;
+    policyArchiveDays.value = String(p.archive_after_days);
+    policyLogs.checked = p.log_rotation_enabled;
+    policyLogDays.value = String(p.log_keep_days);
+    policyWarning.value = String(p.warning_percent);
+    policyCritical.value = String(p.critical_percent);
+    policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
+    policySave.disabled = false;
+  } catch (error) {
+    policyOutput.textContent = (error as Error).message;
+  }
+}
+policySave.addEventListener('click', async () => {
+  const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
+  if ((raw !== null || policyLogs.checked) && !policyActionsEnabled) {
+    policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
+    return;
+  }
+  if (window.prompt('Review retention and sampling; runtime changes take effect only after a deliberate restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  policySave.disabled = true;
+  try {
+    await api.saveStoragePolicy({
+      schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
+      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
+      archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
+      log_rotation_enabled: policyLogs.checked, log_keep_days: Number(policyLogDays.value),
+      warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
+      confirm: 'APPLY STORAGE POLICY'
+    });
+    await loadStoragePolicy();
+  } catch (error) {
+    policyOutput.textContent = (error as Error).message;
+    policySave.disabled = false;
+  }
+});
+document.querySelector('#policy-refresh')!.addEventListener('click', () => void loadStoragePolicy());
 
 const cleanupScope = document.querySelector<HTMLSelectElement>('#intelligence-cleanup-scope')!;
 const cleanupExperiment = document.querySelector<HTMLInputElement>('#intelligence-cleanup-experiment')!;
