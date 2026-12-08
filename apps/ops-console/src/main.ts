@@ -98,7 +98,8 @@ root.innerHTML = `
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
           <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label><input id="policy-logs" type="checkbox"/> Rotate closed logs and expire verified archives</label>
+          <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
+          <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
           <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
           <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
@@ -969,6 +970,7 @@ const policySampling = document.querySelector<HTMLSelectElement>('#policy-sampli
 const policyArchive = document.querySelector<HTMLInputElement>('#policy-archive')!;
 const policyArchiveDays = document.querySelector<HTMLSelectElement>('#policy-archive-days')!;
 const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
+const policyLogExpiry = document.querySelector<HTMLInputElement>('#policy-log-expiry')!;
 const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
 const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning')!;
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
@@ -986,6 +988,7 @@ async function loadStoragePolicy(): Promise<void> {
     policyArchive.checked = p.archive_enabled;
     policyArchiveDays.value = String(p.archive_after_days);
     policyLogs.checked = p.log_rotation_enabled;
+    policyLogExpiry.checked = p.log_expiry_enabled;
     policyLogDays.value = String(p.log_keep_days);
     policyWarning.value = String(p.warning_percent);
     policyCritical.value = String(p.critical_percent);
@@ -997,7 +1000,7 @@ async function loadStoragePolicy(): Promise<void> {
 }
 policySave.addEventListener('click', async () => {
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
-  if ((raw !== null || policyLogs.checked) && !policyActionsEnabled) {
+  if ((raw !== null || policyLogExpiry.checked) && !policyActionsEnabled) {
     policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
     return;
   }
@@ -1008,7 +1011,7 @@ policySave.addEventListener('click', async () => {
       schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
       option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
       archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
-      log_rotation_enabled: policyLogs.checked, log_keep_days: Number(policyLogDays.value),
+      log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
       warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
       confirm: 'APPLY STORAGE POLICY'
     });
