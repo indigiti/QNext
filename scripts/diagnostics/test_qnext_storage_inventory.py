@@ -1,0 +1,65 @@
+import datetime as dt
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from qnext_storage_inventory import inventory
+
+
+class StorageInventoryTests(unittest.TestCase):
+    def test_full_root_and_raw_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = dt.datetime(2026, 12, 8, tzinfo=dt.timezone.utc)
+
+            def put(relative, size, age=60):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * size)
+                stamp = now.timestamp() - age * 86400
+                os.utime(path, (stamp, stamp))
+                return path
+
+            old = put("storage/raw/upstox/2026/10/2026-10-01.jsonl", 4096)
+            put("storage/raw/upstox/2026/12/2026-12-07.jsonl", 12)
+            put("storage/raw/upstox/2026/10/2026-10-02.jsonl", 17, age=0)
+            put("storage/raw/upstox/2026/11/2026-10-03.jsonl", 19)
+            put("storage/market/NIFTY/5s/2026-10-01.jsonl", 21)
+            put("storage-quarantine/market/NIFTY/old.jsonl", 23)
+            put("releases/abc/file", 25)
+            put("ml-dependencies/versions/abc/wheel.whl", 27)
+            put("logs/core.log", 29)
+            (root / "external-link").symlink_to("/etc", target_is_directory=True)
+            report = inventory(root, now=now)
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["total"]["files"], 9)
+            self.assertEqual(report["expired_raw_preview"]["files"], 1)
+            self.assertEqual(report["expired_raw_preview"]["apparent_bytes"], 4096)
+            self.assertEqual(report["expired_raw_preview"]["allocated_bytes"],
+                             old.stat().st_blocks * 512)
+            self.assertEqual(report["skipped_symlinks"], 1)
+            self.assertEqual(set(dict(report["categories"])),
+                             {"storage", "storage-quarantine", "releases", "ml-dependencies", "logs"})
+            self.assertTrue(old.exists())
+            self.assertEqual(report["total"]["allocated_bytes"],
+                             sum(row["allocated_bytes"] for _, row in report["categories"]))
+
+    def test_hardlinks_and_invalid_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "file").write_bytes(b"payload")
+            os.link(root / "file", root / "duplicate")
+            report = inventory(root)
+            self.assertEqual(report["total"]["files"], 1)
+            with self.assertRaises(ValueError):
+                inventory(root, keep_days=0)
+            with self.assertRaises(ValueError):
+                inventory(Path("/"))
+            (root / "link").symlink_to(root, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                inventory(root / "link")
+
+
+if __name__ == "__main__":
+    unittest.main()
