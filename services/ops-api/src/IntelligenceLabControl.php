@@ -30,6 +30,10 @@ final class IntelligenceLabControl
                 $manifest['shadow_config'] = $this->readJson($dir . '/shadow/config.json');
                 $manifest['shadow_summary'] = $this->readJson($dir . '/shadow/summary.json');
                 $manifest['shadow_latest'] = $this->readJson($dir . '/shadow/latest-observation.json');
+                $manifest['removable'] = in_array($manifest['lifecycle_state'] ?? null, ['EXPERIMENT', 'BACKTESTED', 'RETIRED'], true)
+                    && !is_link($dir) && !is_link($dir . '/results')
+                    && !file_exists($dir . '/results/shadow.json') && !is_link($dir . '/results/shadow.json')
+                    && !file_exists($dir . '/shadow') && !is_link($dir . '/shadow');
                 $manifest['candidates'] = [];
                 $models = glob($dir . '/models/*.json') ?: [];
                 foreach ($models as $model) {
@@ -217,6 +221,13 @@ final class IntelligenceLabControl
 
     public function cleanup(array $payload): array
     {
+        if (in_array($payload['operation'] ?? null, ['preview', 'quarantine'], true)) {
+            $id = $this->requiredToken($payload, 'experimentId', 96);
+            if (in_array($id, ['.', '..'], true)) {
+                throw new RuntimeException('experimentId is invalid');
+            }
+            $payload['experimentId'] = $id;
+        }
         return $this->queue('cleanup', $payload);
     }
 
