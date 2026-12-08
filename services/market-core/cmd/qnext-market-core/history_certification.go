@@ -17,12 +17,12 @@ import (
 )
 
 type historyCertification struct {
-	Parity          pipeline.HistoricalParity `json:"report"`
-	FullSourceDay   bool                      `json:"full_source_day"`
-	RetireEligible  bool                      `json:"retire_eligible"`
-	ElapsedMS       int64                     `json:"elapsed_ms"`
-	BarsSHA256      string                    `json:"bars_sha256"`
-	CanonicalExact  bool                      `json:"canonical_exact"`
+	Parity         pipeline.HistoricalParity `json:"report"`
+	FullSourceDay  bool                      `json:"full_source_day"`
+	RetireEligible bool                      `json:"retire_eligible"`
+	ElapsedMS      int64                     `json:"elapsed_ms"`
+	BarsSHA256     string                    `json:"bars_sha256"`
+	CanonicalExact bool                      `json:"canonical_exact"`
 }
 
 func certifyHistoryDay(store *history.Store, id, target string, day time.Time) (historyCertification, error) {
