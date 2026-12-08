@@ -1,0 +1,120 @@
+package history
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/candle"
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
+)
+
+const derivedFixtureID = "NSE:NIFTY50"
+
+func derivedFixture(t *testing.T, store *Store, day time.Time, omit int) {
+	t.Helper()
+	open, closeAt := candle.InstrumentSessionBounds(derivedFixtureID, day.Add(10*time.Hour))
+	bars := make([]domain.Bar, 0, int(closeAt.Sub(open)/time.Minute))
+	for i, at := 0, open; at.Before(closeAt); i, at = i+1, at.Add(time.Minute) {
+		if i == omit {
+			continue
+		}
+		bars = append(bars, domain.Bar{
+			InstrumentID: derivedFixtureID, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 5, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED",
+			Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture",
+			SourceSequence: uint64(i + 1), CreatedAt: at.Add(time.Minute),
+		})
+	}
+	if err := store.appendSameFileBatch(bars); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDerivedReaderClosedDayAndCacheInvalidation(t *testing.T) {
+	store := New(t.TempDir())
+	reader := NewDerivedReader(store)
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	end := day.AddDate(0, 0, 1)
+	derivedFixture(t, store, day, -1)
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(bars) != 75 || bars[0].Volume != 25 || !bars[0].Final {
+		t.Fatalf("derived day: count=%d err=%v", len(bars), err)
+	}
+	bars[0].Volume = -1
+	cached, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(cached) != 75 || cached[0].Volume != 25 || reader.Stats().Hits != 1 {
+		t.Fatal("cache is not immutable or was not reused")
+	}
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correction := source[0]
+	correction.Volume = 12
+	correction.Revision = 1
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(updated) != 75 || updated[0].Volume != 32 {
+		t.Fatal("canonical correction did not invalidate derived cache")
+	}
+	if reader.Stats().Loads != 2 {
+		t.Fatal("expected two source reconstructions")
+	}
+	persisted := updated[0]
+	persisted.Volume = 99
+	persisted.Revision = 9
+	if err := store.AppendBar(persisted); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(existing) != 1 || existing[0].Volume != 99 {
+		t.Fatal("existing partial or corrected history must remain authoritative")
+	}
+}
+
+func TestDerivedReaderRefusesIncompleteAndCurrentDay(t *testing.T) {
+	store := New(t.TempDir())
+	reader := NewDerivedReader(store)
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, 1)
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
+	if err != nil || len(bars) != 0 {
+		t.Fatal("incomplete source day must not be reconstructed")
+	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	derivedFixture(t, store, today, -1)
+	bars, err = reader.LoadRange(derivedFixtureID, "5m", today, today.AddDate(0, 0, 1))
+	if err != nil || len(bars) != 0 {
+		t.Fatal("current day must not be reconstructed")
+	}
+}
+
+func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
+	store := New(t.TempDir())
+	reader := NewDerivedReader(store)
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
+	if err != nil || len(bars) != 0 {
+		t.Fatal("empty target file is authoritative")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	bars, err = reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 8))
+	if err != nil || len(bars) != 0 || reader.Stats().Loads != 0 {
+		t.Fatal("large range must preserve existing history read path")
+	}
+}
