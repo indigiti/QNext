@@ -19,6 +19,9 @@ try {
     storagePolicyAssert($policy->read()['raw_days'] === null);
     rejected(fn() => $policy->save(['raw_days' => 7, 'confirm' => 'APPLY STORAGE POLICY'], false));
     rejected(fn() => $policy->save(['archive_enabled' => true], true));
+    rejected(fn() => $policy->save(['research_auto_retire' => true, 'confirm' => 'APPLY STORAGE POLICY'], false));
+    rejected(fn() => $policy->save(['quant_quarantine_days' => 30, 'confirm' => 'APPLY STORAGE POLICY'], false));
+    rejected(fn() => $policy->save(['lab_quarantine_days' => 7, 'confirm' => 'APPLY STORAGE POLICY'], true));
     rejected(fn() => $policy->save(['warning_percent' => 95, 'critical_percent' => 90, 'confirm' => 'APPLY STORAGE POLICY'], true));
     $policy->save(['archive_enabled' => true, 'option_sampling' => '15s', 'confirm' => 'APPLY STORAGE POLICY'], false);
     storagePolicyAssert($policy->read()['archive_enabled'] === true);
