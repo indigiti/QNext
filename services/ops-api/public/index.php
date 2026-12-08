@@ -371,7 +371,7 @@ try {
         respond(200, $intelligence->rollback(request_body()));
     }
     if ($method === 'GET' && $path === '/intelligence-lab') {
-        respond(200, $intelligenceLab->status());
+        respond(200, $intelligenceLab->status() + ['storage_actions_enabled' => $storageActionsEnabled]);
     }
     if ($method === 'POST' && $path === '/intelligence-lab/import') {
         respond(200, $intelligenceLab->importSnapshot(request_body()));

@@ -328,6 +328,28 @@ AtomicFile::writeJson($shadowExperimentRoot . '/shadow/config.json', [
     'horizon_bars' => 3,
     'min_samples' => 30,
 ]);
+$unusedExperimentRoot = $flatRoot . '/storage/intelligence-lab/experiments/lab-unused-smoke';
+mkdir($unusedExperimentRoot, 0750, true);
+AtomicFile::writeJson($unusedExperimentRoot . '/manifest.json', [
+    'schema' => 'QNEXT.INTELLIGENCE.LAB/1',
+    'experiment_id' => 'lab-unused-smoke',
+    'lifecycle_state' => 'EXPERIMENT',
+]);
+$removable = array_column($labControl->status()['experiments'], 'removable', 'experiment_id');
+expect($removable['lab-unused-smoke'] === true && $removable['lab-shadow-smoke'] === false,
+    'Lab card removal must distinguish unused and protected experiments');
+try {
+    $labControl->cleanup(['operation' => 'preview', 'experimentId' => '']);
+    expect(false, 'missing experiment ID must be rejected before queuing');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'experimentId'), 'invalid cleanup ID must report its field');
+}
+expect(!is_file($flatRoot . '/run/intelligence-lab-request.json'), 'invalid cleanup must not enqueue work');
+$labControl->cleanup(['operation' => 'preview', 'experimentId' => 'lab-unused-smoke']);
+$cleanup = json_decode(file_get_contents($flatRoot . '/run/intelligence-lab-request.json') ?: '{}', true);
+expect(($cleanup['payload']['experimentId'] ?? '') === 'lab-unused-smoke'
+    && ($cleanup['payload']['operation'] ?? '') === 'preview', 'cleanup must target the selected card ID');
+unlink($flatRoot . '/run/intelligence-lab-request.json');
 $shadowTargets = $labControl->shadowTargets();
 expect(
     count($shadowTargets['targets'] ?? []) === 1
