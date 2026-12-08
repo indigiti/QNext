@@ -373,6 +373,11 @@ try {
     if ($method === 'GET' && $path === '/intelligence-lab') {
         respond(200, $intelligenceLab->status() + ['storage_actions_enabled' => $storageActionsEnabled]);
     }
+    // Reversible removal of one unused Lab experiment is independent of the
+    // global destructive storage gate. The serialized worker revalidates it.
+    if ($method === 'POST' && $path === '/intelligence-lab/remove') {
+        respond(200, $intelligenceLab->removeExperiment(request_body()));
+    }
     if ($method === 'POST' && $path === '/intelligence-lab/import') {
         respond(200, $intelligenceLab->importSnapshot(request_body()));
     }
