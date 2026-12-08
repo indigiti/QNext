@@ -708,6 +708,10 @@ case "$action" in
     start_service
     ;;
   reconcile)
+    # Independent metadata worker: never hold the supervisor lock while scanning.
+    if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-inventory" ]]; then
+      nohup nice -n 15 timeout 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-inventory" "$PRIVATE_ROOT" --refresh-cache </dev/null >/dev/null 2>&1 &
+    fi
     acquire_lock
     reconcile
     ;;
