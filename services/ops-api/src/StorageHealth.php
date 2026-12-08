@@ -17,6 +17,24 @@ final class StorageHealth
     private const MAX_ENTRIES = 3000;
     private const MAX_SCAN_SECONDS = 0.20;
 
+    public static function cachedInventory(string $privateRoot): ?array
+    {
+        $file = $privateRoot . '/run/storage-inventory.json';
+        if (is_link($file) || !is_file($file)) return null;
+        $raw = @file_get_contents($file, false, null, 0, 1048577);
+        if ($raw === false || strlen($raw) > 1048576) return null;
+        $data = json_decode($raw, true);
+        if (!is_array($data) || ($data['schema'] ?? null) !== 'QNEXT.STORAGE.INVENTORY/1' ||
+            ($data['root'] ?? null) !== realpath($privateRoot) ||
+            !is_bool($data['complete'] ?? null) || !is_array($data['total'] ?? null) ||
+            !is_array($data['depth_two'] ?? null) || !is_array($data['market_timeframes'] ?? null)) return null;
+        $stamp = strtotime((string) ($data['checked_at'] ?? ''));
+        if ($stamp === false || $stamp > time() + 60) return null;
+        $data['stale'] = time() - $stamp > 1800;
+        unset($data['errors'], $data['root']);
+        return $data;
+    }
+
     public static function snapshot(string $root): array
     {
         $base = realpath($root);

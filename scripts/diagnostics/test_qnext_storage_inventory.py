@@ -1,10 +1,11 @@
 import datetime as dt
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from qnext_storage_inventory import inventory
+from qnext_storage_inventory import inventory, refresh_cache
 
 
 class StorageInventoryTests(unittest.TestCase):
@@ -41,9 +42,24 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertEqual(report["skipped_symlinks"], 1)
             self.assertEqual(set(dict(report["categories"])),
                              {"storage", "storage-quarantine", "releases", "ml-dependencies", "logs"})
+            self.assertEqual(dict(report["market_timeframes"])["5s"]["files"], 1)
             self.assertTrue(old.exists())
             self.assertEqual(report["total"]["allocated_bytes"],
                              sum(row["allocated_bytes"] for _, row in report["categories"]))
+
+    def test_atomic_cache_and_refresh_interval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "run").mkdir()
+            path = root / "run/storage-inventory.json"
+            self.assertEqual(refresh_cache(root), 0)
+            report = json.loads(path.read_text())
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["market_timeframes"], [])
+            (root / "new-data").write_bytes(b"new")
+            self.assertEqual(refresh_cache(root), 0)
+            self.assertEqual(json.loads(path.read_text()), report)
+            self.assertEqual(list((root / "run").glob(".storage-inventory-*")), [])
 
     def test_hardlinks_and_invalid_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

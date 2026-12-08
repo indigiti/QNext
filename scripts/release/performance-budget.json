@@ -38,8 +38,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 52000,
-      "budget_reason": "SZ1: metadata-only server storage inventory; measured 51536 bytes for all deployment tools. Total runtime and other component limits unchanged."
+      "max_bytes": 55000,
+      "budget_reason": "SZ1/SZ2: read-only storage inventory and independent throttled cache worker; total runtime and all other component limits unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,

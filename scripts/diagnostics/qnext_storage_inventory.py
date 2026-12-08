@@ -2,6 +2,7 @@
 """Read-only disk inventory for the entire QNext private root (Linux)."""
 
 import argparse
+import fcntl
 import datetime as dt
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 
 
 def inventory(root, keep_days=30, now=None):
@@ -23,7 +25,7 @@ def inventory(root, keep_days=30, now=None):
         raise ValueError("root must be a directory")
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now.date() - dt.timedelta(days=keep_days - 1)
-    categories, details = {}, {}
+    categories, details, frames = {}, {}, {}
     totals = dict(allocated_bytes=0, apparent_bytes=0, files=0)
     raw = dict(files=0, allocated_bytes=0, apparent_bytes=0)
     errors = []
@@ -78,6 +80,8 @@ def inventory(root, keep_days=30, now=None):
                     accumulate(totals, size, blocks, count)
                     group(categories, parts[0], size, blocks, count)
                     group(details, "/".join(parts[:2]), size, blocks, count)
+                    if not directory and len(parts) >= 5 and parts[:2] == ("storage", "market"):
+                        group(frames, parts[3], size, blocks, count)
                     if directory:
                         scan(child)
                     elif len(parts) == 6 and parts[:2] == ("storage", "raw"):
@@ -114,6 +118,7 @@ def inventory(root, keep_days=30, now=None):
         "total": totals,
         "categories": sorted(categories.items(), key=lambda row: -row[1]["allocated_bytes"]),
         "depth_two": sorted(details.items(), key=lambda row: -row[1]["allocated_bytes"]),
+        "market_timeframes": sorted(frames.items()),
         "expired_raw_preview": {"keep_days": keep_days, "cutoff_utc": cutoff.isoformat(), **raw},
         "notice": "Metadata only; no deletion. Live files may change during scan. "
                   "Directory and file blocks counted once, excluding root, links and other mounts. "
@@ -121,12 +126,56 @@ def inventory(root, keep_days=30, now=None):
     }
 
 
+
+def refresh_cache(root, keep_days=30):
+    root = Path(root).resolve(strict=True)
+    if root == Path("/"):
+        raise ValueError("invalid private root")
+    run = root / "run"
+    if run.is_symlink() or not run.is_dir():
+        raise ValueError("run must be a real directory")
+    cache = run / "storage-inventory.json"
+    lock = run / "storage-inventory.lock"
+    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        now = dt.datetime.now(dt.timezone.utc)
+        handle.seek(0)
+        try:
+            last = float(handle.read(64))
+        except ValueError:
+            last = 0
+        if 0 <= now.timestamp() - last < 900:
+            return 0
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(now.timestamp()))
+        handle.flush()
+        report = inventory(root, keep_days, now)
+        fd, temporary = tempfile.mkstemp(prefix=".storage-inventory-", dir=run)
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump(report, output)
+                output.flush()
+                os.fchmod(output.fileno(), 0o640)
+            os.replace(temporary, cache)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return 0 if report["complete"] else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("private_root", type=Path)
     parser.add_argument("--keep-raw-days", type=int, default=30)
+    parser.add_argument("--refresh-cache", action="store_true")
     args = parser.parse_args()
     try:
+        if args.refresh_cache:
+            return refresh_cache(args.private_root, args.keep_raw_days)
         report = inventory(args.private_root, args.keep_raw_days)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
