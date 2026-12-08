@@ -101,6 +101,8 @@ root.innerHTML = `
           <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
           <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
           <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
+          <label>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
           <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
           <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
         </div>
@@ -972,6 +974,8 @@ const policyArchiveDays = document.querySelector<HTMLSelectElement>('#policy-arc
 const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
 const policyLogExpiry = document.querySelector<HTMLInputElement>('#policy-log-expiry')!;
 const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
+const policyLabRetention = document.querySelector<HTMLSelectElement>('#policy-lab-retention')!;
+const policyQuantRetention = document.querySelector<HTMLSelectElement>('#policy-quant-retention')!;
 const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning')!;
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
@@ -990,6 +994,8 @@ async function loadStoragePolicy(): Promise<void> {
     policyLogs.checked = p.log_rotation_enabled;
     policyLogExpiry.checked = p.log_expiry_enabled;
     policyLogDays.value = String(p.log_keep_days);
+    policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
+    policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
     policyWarning.value = String(p.warning_percent);
     policyCritical.value = String(p.critical_percent);
     policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
@@ -1000,11 +1006,13 @@ async function loadStoragePolicy(): Promise<void> {
 }
 policySave.addEventListener('click', async () => {
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
-  if ((raw !== null || policyLogExpiry.checked) && !policyActionsEnabled) {
+  const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
+  const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
+  if ((raw !== null || policyLogExpiry.checked || labDays !== null || quantDays !== null) && !policyActionsEnabled) {
     policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
     return;
   }
-  if (window.prompt('Review retention and sampling; runtime changes take effect only after a deliberate restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  if (window.prompt('Review retention and sampling. Intelligence quarantine resets dormant data while stopped; suspend external writers. Quarantine does not reclaim disk. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   policySave.disabled = true;
   try {
     await api.saveStoragePolicy({
@@ -1012,6 +1020,7 @@ policySave.addEventListener('click', async () => {
       option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
       archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
       log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
+      lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
       warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
       confirm: 'APPLY STORAGE POLICY'
     });
