@@ -8,6 +8,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 )
 
 const derivedFixtureID = "NSE:NIFTY50"
@@ -35,7 +36,7 @@ func derivedFixture(t *testing.T, store *Store, day time.Time, omit int) {
 
 func TestDerivedReaderClosedDayAndCacheInvalidation(t *testing.T) {
 	store := New(t.TempDir())
-	reader := NewDerivedReader(store)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	end := day.AddDate(0, 0, 1)
 	derivedFixture(t, store, day, -1)
@@ -79,7 +80,7 @@ func TestDerivedReaderClosedDayAndCacheInvalidation(t *testing.T) {
 
 func TestDerivedReaderRefusesIncompleteAndCurrentDay(t *testing.T) {
 	store := New(t.TempDir())
-	reader := NewDerivedReader(store)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	derivedFixture(t, store, day, 1)
 	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
@@ -96,7 +97,7 @@ func TestDerivedReaderRefusesIncompleteAndCurrentDay(t *testing.T) {
 
 func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 	store := New(t.TempDir())
-	reader := NewDerivedReader(store)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	derivedFixture(t, store, day, -1)
 	path := store.dayPath(derivedFixtureID, "5m", day)
