@@ -68,8 +68,11 @@ final class StoragePolicy
         $confirm = $data['confirm'] ?? null;
         unset($data['confirm']);
         $value = self::validate($data);
+        if ($confirm !== 'APPLY STORAGE POLICY') {
+            throw new RuntimeException('explicit storage policy confirmation required');
+        }
         if (($value['raw_days'] !== null || $value['log_rotation_enabled'])
-            && (!$actionsEnabled || $confirm !== 'APPLY STORAGE POLICY')) {
+            && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
         }
         $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
