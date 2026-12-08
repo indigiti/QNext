@@ -215,6 +215,11 @@ final class IntelligenceLabControl
         ];
     }
 
+    public function cleanup(array $payload): array
+    {
+        return $this->queue('cleanup', $payload);
+    }
+
     private function queue(string $action, array $payload): array
     {
         $requestPath = $this->requestPath();

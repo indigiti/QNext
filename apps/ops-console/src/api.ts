@@ -495,6 +495,15 @@ export class OpsAPI {
     });
   }
 
+  intelligenceCleanup(scope: 'quant' | 'lab', payload: Record<string, unknown>): Promise<{ queued: boolean; requestId: string }> {
+    const path = scope === 'quant' ? '/intelligence' : '/intelligence-lab';
+    return this.request(path + '/cleanup', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  intelligenceCleanupStatus(scope: 'quant' | 'lab'): Promise<{ operation?: { state?: string; action?: string; request_id?: string; error?: string; result?: Record<string, unknown> }; experiments?: Array<{ experiment_id: string; lifecycle_state: string }> }> {
+    return this.request(scope === 'quant' ? '/intelligence' : '/intelligence-lab');
+  }
+
   storageHealth(): Promise<StorageHealthSnapshot> {
     return this.request<StorageHealthSnapshot>('/storage-health');
   }

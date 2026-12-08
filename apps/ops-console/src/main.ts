@@ -91,6 +91,21 @@ root.innerHTML = `
         <div id="storage-health-notes" class="muted"></div>
         <div id="storage-health-categories"></div>
         <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
+        <h3>Intelligence storage management</h3>
+        <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
+        <div class="status-grid">
+          <label>Module <select id="intelligence-cleanup-scope"><option value="quant">Quant Intelligence</option><option value="lab">Intelligence Lab</option></select></label>
+          <label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" placeholder="Select from Lab or paste ID"/></label>
+          <label>Quarantine batch ID <input id="intelligence-cleanup-batch" type="text" maxlength="32"/></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="secondary" id="intelligence-cleanup-preview">Preview cleanup</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-purge">Purge backed-up batch</button>
+        </div>
+        <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
         <div class="card-head storage-days-heading">
           <div>
             <p class="eyebrow">Canonical market candles only</p>
@@ -933,6 +948,75 @@ async function loadStorageHealth(): Promise<void> {
 }
 
 document.querySelector('#refresh-storage')!.addEventListener('click', () => void loadStorageHealth());
+
+const cleanupScope = document.querySelector<HTMLSelectElement>('#intelligence-cleanup-scope')!;
+const cleanupExperiment = document.querySelector<HTMLInputElement>('#intelligence-cleanup-experiment')!;
+const cleanupBatch = document.querySelector<HTMLInputElement>('#intelligence-cleanup-batch')!;
+const cleanupOutput = document.querySelector<HTMLPreElement>('#intelligence-cleanup-output')!;
+const cleanupReset = document.querySelector<HTMLButtonElement>('#intelligence-cleanup-reset')!;
+let cleanupPreview: { scope: 'quant' | 'lab'; experimentId: string; token: string } | null = null;
+let cleanupRequest: { scope: 'quant' | 'lab'; id: string; operation: string; experimentId: string } | null = null;
+const selectedCleanupScope = (): 'quant' | 'lab' => cleanupScope.value === 'lab' ? 'lab' : 'quant';
+function clearCleanupPreview(): void {
+  cleanupPreview = null;
+  cleanupReset.disabled = true;
+}
+cleanupScope.addEventListener('change', clearCleanupPreview);
+cleanupExperiment.addEventListener('input', clearCleanupPreview);
+async function queueIntelligenceCleanup(operation: string): Promise<void> {
+  const scope = selectedCleanupScope();
+  const experimentId = scope === 'lab' ? cleanupExperiment.value.trim() : '';
+  const payload: Record<string, unknown> = { operation, experimentId };
+  if (operation === 'quarantine') {
+    if (!cleanupPreview || cleanupPreview.scope !== scope || cleanupPreview.experimentId !== experimentId) return;
+    if (window.prompt('Stop QNeXT and external intelligence jobs. Type RESET INTELLIGENCE DATA to quarantine the previewed records.') !== 'RESET INTELLIGENCE DATA') return;
+    payload.previewToken = cleanupPreview.token;
+    payload.confirm = 'RESET INTELLIGENCE DATA';
+  } else if (operation === 'restore') {
+    if (window.prompt('Stop QNeXT and external intelligence jobs. Type RESTORE INTELLIGENCE DATA to restore the batch.') !== 'RESTORE INTELLIGENCE DATA') return;
+    payload.batchId = cleanupBatch.value.trim();
+    payload.confirm = 'RESTORE INTELLIGENCE DATA';
+  }
+  if (operation === 'purge') {
+    const batchId = cleanupBatch.value.trim();
+    if (!/^[0-9a-f]{32}$/.test(batchId)) return;
+    if (window.prompt('Permanently delete quarantine batch ' + batchId + '? Verify an external backup and stop all writers first. Type PURGE BACKED UP INTELLIGENCE DATA.') !== 'PURGE BACKED UP INTELLIGENCE DATA') return;
+    payload.batchId = batchId;
+    payload.confirm = 'PURGE BACKED UP INTELLIGENCE DATA';
+  }
+  clearCleanupPreview();
+  try {
+    const queued = await api.intelligenceCleanup(scope, payload);
+    cleanupRequest = { scope, id: queued.requestId, operation, experimentId };
+    cleanupOutput.textContent = 'Queued: ' + queued.requestId + '. Use Check result after supervisor processing.';
+  } catch (error) {
+    cleanupOutput.textContent = (error as Error).message;
+  }
+}
+async function checkIntelligenceCleanup(): Promise<void> {
+  const scope = selectedCleanupScope();
+  try {
+    const status = await api.intelligenceCleanupStatus(scope);
+    const op = status.operation;
+    const result = op?.result;
+    const experiments = status.experiments?.map(e => e.experiment_id + ' — ' + e.lifecycle_state).join('\n') ?? '';
+    cleanupOutput.textContent = (op?.action === 'cleanup' ? JSON.stringify(op, null, 2) : 'No current cleanup result.') + (experiments ? '\nLab experiments:\n' + experiments : '');
+    clearCleanupPreview();
+    if (op?.action === 'cleanup' && op.state === 'SUCCESS' && cleanupRequest?.scope === scope && cleanupRequest.id === op.request_id && cleanupRequest.operation === 'preview' && typeof result?.preview_token === 'string' && Array.isArray(result.targets) && result.targets.length > 0) {
+      cleanupPreview = { scope, experimentId: cleanupRequest.experimentId, token: result.preview_token };
+      cleanupReset.disabled = false;
+    }
+    if (op?.action === 'cleanup' && op.state === 'SUCCESS' && typeof result?.batch_id === 'string') cleanupBatch.value = result.batch_id;
+  } catch (error) {
+    cleanupOutput.textContent = (error as Error).message;
+    clearCleanupPreview();
+  }
+}
+document.querySelector('#intelligence-cleanup-preview')!.addEventListener('click', () => void queueIntelligenceCleanup('preview'));
+document.querySelector('#intelligence-cleanup-status')!.addEventListener('click', () => void checkIntelligenceCleanup());
+cleanupReset.addEventListener('click', () => void queueIntelligenceCleanup('quarantine'));
+document.querySelector('#intelligence-cleanup-restore')!.addEventListener('click', () => void queueIntelligenceCleanup('restore'));
+document.querySelector('#intelligence-cleanup-purge')!.addEventListener('click', () => void queueIntelligenceCleanup('purge'));
 
 let latestStorageInventory: StorageDayInventory | null = null;
 

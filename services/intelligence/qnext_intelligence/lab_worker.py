@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 
 from .client import MarketCoreHistoryClient, timeframe_to_milliseconds
 from .domain import stable_hash
+from .storage_cleanup import process_cleanup
 from .lab import IntelligenceLabRegistry, LabEvaluation
 from .lab_snapshot import (
     HistoricalLabExample,
@@ -809,6 +810,8 @@ def process_request(
         result = _shadow_observation(registry, market_core_url, payload)
     elif action == "certify-shadow":
         result = _certify_shadow(registry, market_core_url, payload)
+    elif action == "cleanup":
+        result = process_cleanup(storage_root, "lab", payload)
     else:
         raise ValueError("unsupported intelligence lab action")
 
