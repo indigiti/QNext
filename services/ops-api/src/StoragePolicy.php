@@ -16,9 +16,10 @@ final class StoragePolicy
             'schema' => 'QNEXT.STORAGE.POLICY/1',
             'raw_days' => null,
             'option_sampling' => 'inherit',
-            'archive_enabled' => false,
+            'archive_enabled' => true,
             'archive_after_days' => 30,
-            'log_rotation_enabled' => false,
+            'log_rotation_enabled' => true,
+            'log_expiry_enabled' => false,
             'log_keep_days' => 30,
             'warning_percent' => 80,
             'critical_percent' => 90,
@@ -38,6 +39,7 @@ final class StoragePolicy
             || !is_bool($value['archive_enabled'])
             || !in_array($value['archive_after_days'], [7, 15, 30, 90], true)
             || !is_bool($value['log_rotation_enabled'])
+            || !is_bool($value['log_expiry_enabled'])
             || !in_array($value['log_keep_days'], [7, 15, 30, 90], true)
             || !is_int($value['warning_percent']) || !is_int($value['critical_percent'])
             || $value['warning_percent'] < 50 || $value['critical_percent'] > 99
@@ -71,7 +73,7 @@ final class StoragePolicy
         if ($confirm !== 'APPLY STORAGE POLICY') {
             throw new RuntimeException('explicit storage policy confirmation required');
         }
-        if (($value['raw_days'] !== null || $value['log_rotation_enabled'])
+        if (($value['raw_days'] !== null || $value['log_expiry_enabled'])
             && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
         }
