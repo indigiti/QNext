@@ -38,8 +38,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 55000,
-      "budget_reason": "SZ1/SZ2: read-only storage inventory and independent throttled cache worker; total runtime and all other component limits unchanged."
+      "max_bytes": 66000,
+      "budget_reason": "Storage lifecycle: full inventory, cache worker and verified reversible option research archival. Total runtime and all other component limits unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,
