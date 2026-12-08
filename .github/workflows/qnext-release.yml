@@ -303,6 +303,7 @@ jobs:
           install -m 0750 deploy/qnext-intelligence-lab-python release/private/deploy/qnext-intelligence-lab-python
           install -m 0750 deploy/qnext-ml-dependencies release/private/deploy/qnext-ml-dependencies
           install -m 0750 scripts/diagnostics/qnext_storage_inventory.py release/private/deploy/qnext-storage-inventory
+          install -m 0750 scripts/diagnostics/qnext_research_archive.py release/private/deploy/qnext-research-archive
           cp deploy/qnext-market-core.service release/private/deploy/
           cp deploy/qnext-ops.env.example release/private/deploy/
           cp deploy/qnext-runtime.env.example release/private/deploy/
