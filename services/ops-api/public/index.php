@@ -338,6 +338,17 @@ try {
     if ($method === 'POST' && $path === '/performance-report') {
         respond(200, $controller->capturePerformanceReport());
     }
+    if ($method === 'POST' && in_array($path, ['/intelligence/cleanup', '/intelligence-lab/cleanup'], true)) {
+        $body = request_body();
+        $operation = $body['operation'] ?? null;
+        if (!in_array($operation, ['preview', 'quarantine', 'restore'], true)) {
+            respond(400, ['error' => 'invalid cleanup operation']);
+        }
+        if ($operation !== 'preview' && !$storageActionsEnabled) {
+            respond(403, ['error' => 'storage actions are locked until staging verification']);
+        }
+        respond(200, $path === '/intelligence/cleanup' ? $intelligence->cleanup($body) : $intelligenceLab->cleanup($body));
+    }
     if ($method === 'GET' && $path === '/intelligence') {
         respond(200, $intelligence->status());
     }
