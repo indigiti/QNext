@@ -17,7 +17,7 @@ final class StoragePolicy
             'raw_days' => null,
             'option_sampling' => 'inherit',
             'archive_enabled' => true,
-            'archive_after_days' => 30,
+            'archive_after_days' => 7,
             'research_auto_retire' => false,
             'log_rotation_enabled' => true,
             'log_expiry_enabled' => false,
