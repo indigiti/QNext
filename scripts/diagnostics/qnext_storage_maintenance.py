@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded storage maintenance; never automatically retires research journals."""
+"""Bounded storage maintenance; verified offline option archival only."""
 import argparse
 import datetime as dt
 import fcntl
@@ -16,7 +16,7 @@ import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
            "option_sampling": "inherit", "archive_enabled": True,
-           "archive_after_days": 30, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
+           "archive_after_days": 7, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
            "warning_percent": 80, "critical_percent": 90}
 DAYS = (7, 15, 30, 90)
@@ -412,6 +412,8 @@ def main():
         elif args.action == "retire-backed-up-research":
             if not p["research_auto_retire"]:
                 return 0
+            if not real_dir(root / "run"):
+                raise ValueError("unsafe run directory")
             status = root / "run/research-retirement.json"
             if status.is_symlink():
                 raise ValueError("unsafe retirement status")
