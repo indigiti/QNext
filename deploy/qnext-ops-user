@@ -282,6 +282,10 @@ load_runtime_environment() {
       read -r raw_days option_sampling <<< "$storage_policy_values"
       case "$raw_days" in 0|7|15|30|90) export QNEXT_RAW_RETENTION_DAYS="$raw_days" ;; esac
       case "$option_sampling" in 15s|1s+15s) export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="$option_sampling" ;; esac
+    elif [[ -e "$PRIVATE_ROOT/config/storage-policy.json" || -L "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
+      # A corrupt policy cannot silently re-enable destructive raw retention.
+      export QNEXT_RAW_RETENTION_DAYS=0
+      echo "Invalid storage policy; raw cleanup disabled" >&2
     fi
   fi
 
