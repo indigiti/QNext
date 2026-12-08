@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 
 from .client import MarketCoreHistoryClient, timeframe_to_milliseconds
 from .domain import stable_hash
-from .storage_cleanup import process_cleanup
+from .storage_cleanup import process_cleanup, quarantine
 from .lab import IntelligenceLabRegistry, LabEvaluation
 from .lab_snapshot import (
     HistoricalLabExample,
@@ -790,6 +790,7 @@ def process_request(
     storage_root: Path,
     production_root: Path,
     market_core_url: str,
+    supervisor_owned: bool = False,
 ) -> dict[str, Any]:
     if request.get("schema") != REQUEST_SCHEMA:
         raise ValueError("unsupported intelligence lab request schema")
@@ -812,6 +813,14 @@ def process_request(
         result = _certify_shadow(registry, market_core_url, payload)
     elif action == "cleanup":
         result = process_cleanup(storage_root, "lab", payload)
+    elif action == "remove-experiment":
+        if not supervisor_owned or payload.get("confirm") != "REMOVE UNUSED LAB EXPERIMENT":
+            raise ValueError("supervisor ownership and explicit Lab removal confirmation required")
+        experiment_id = payload.get("experimentId")
+        if not isinstance(experiment_id, str):
+            raise ValueError("invalid experiment ID")
+        result = quarantine(storage_root, "lab", experiment_id, payload.get("previewToken", ""),
+                            "RESET INTELLIGENCE DATA", isolated_lab=True)
     else:
         raise ValueError("unsupported intelligence lab action")
 
@@ -831,6 +840,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--storage-root", required=True)
     parser.add_argument("--production-root", required=True)
     parser.add_argument("--market-core-url", required=True)
+    parser.add_argument("--supervisor-owned", action="store_true")
     return parser
 
 
@@ -850,6 +860,7 @@ def main(argv: list[str] | None = None) -> int:
             storage_root=Path(args.storage_root),
             production_root=Path(args.production_root),
             market_core_url=args.market_core_url,
+            supervisor_owned=args.supervisor_owned,
         )
         _write_json(result_path, output)
         return 0
