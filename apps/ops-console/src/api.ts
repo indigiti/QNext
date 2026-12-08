@@ -112,6 +112,8 @@ export interface StoragePolicy {
   log_rotation_enabled: boolean;
   log_expiry_enabled: boolean;
   log_keep_days: number;
+  quant_quarantine_days: number | null;
+  lab_quarantine_days: number | null;
   warning_percent: number;
   critical_percent: number;
 }
