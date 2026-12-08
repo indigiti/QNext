@@ -7,6 +7,7 @@ The supervisor owns the lifecycle lock and must already be stopped.
 import datetime as dt
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -235,12 +236,94 @@ def sweep(root, binary, now, cursor, h):
         return report
 
 
+def restore_day(root, relative, h):
+    """Restore original base followed by later local corrections, offline."""
+    relative = Path(relative)
+    parts = relative.parts
+    if (len(parts) != 7 or parts[:2] != ("storage", "market")
+            or not re.fullmatch(r"(?:NSE_|BSE_|QNEXT_)[A-Za-z0-9_.+-]{1,75}", parts[2])
+            or parts[3] not in TARGETS or not re.fullmatch(r"\d{4}", parts[4])
+            or not re.fullmatch(r"\d{2}", parts[5])
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl", parts[6])):
+        raise ValueError("expected exact relative derived-day JSONL path")
+    date = dt.date.fromisoformat(parts[6][:-6])
+    if date.strftime("%Y/%m") != parts[4] + "/" + parts[5]:
+        raise ValueError("date/path mismatch")
+    parent = h["safe_directory"](root, parts[:-1])
+    source = parent / parts[-1]
+    reference = Path(str(source) + ".ref")
+    h["check_offline"](root / "run")
+    with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.path.lexists(str(source) + ".gz"):
+            raise ValueError("unexpected local gzip base; manual review required")
+        ref_info = h["identity"](reference.lstat())
+        ref = json.loads(read_small(reference, h, 4096))
+        if not isinstance(ref, dict) or ref.get("schema") != "QNEXT.HISTORY.RETIRED/1":
+            raise ValueError("invalid retired reference")
+        backup = backup_path(root, source, h)
+        with h["regular_open"](backup) as packed:
+            backup_info = h["identity"](os.fstat(packed.fileno()))
+            sha, size = h["digest"](packed)
+            if sha != ref.get("sha256") or size != ref.get("bytes"):
+                raise ValueError("backup checksum mismatch")
+            packed.seek(0)
+            overlay_exists = os.path.lexists(source)
+            overlay_info = h["identity"](source.lstat()) if overlay_exists else None
+            fd, name = tempfile.mkstemp(prefix=".candle-restore-", dir=parent)
+            temp = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    with gzip.GzipFile(fileobj=packed) as decoded:
+                        base_sha, base_size = h["digest"](decoded, output)
+                    if overlay_exists:
+                        with h["regular_open"](source) as overlay:
+                            h["stable"](source, overlay, overlay_info)
+                            # If a previous restore published its base but
+                            # crashed before unlinking the reference, avoid
+                            # appending a duplicate base on retry.
+                            remaining = base_size
+                            prefix = hashlib.sha256()
+                            while remaining:
+                                chunk = overlay.read(min(1024 * 1024, remaining))
+                                if not chunk:
+                                    break
+                                prefix.update(chunk)
+                                remaining -= len(chunk)
+                            if remaining or prefix.hexdigest() != base_sha:
+                                overlay.seek(0)
+                            h["digest"](overlay, output)
+                            h["stable"](source, overlay, overlay_info)
+                    output.flush()
+                    os.fchmod(output.fileno(), 0o640)
+                    os.fsync(output.fileno())
+                h["check_offline"](root / "run")
+                h["stable"](backup, packed, backup_info)
+                if h["identity"](reference.lstat()) != ref_info:
+                    raise ValueError("reference changed during restore")
+                if overlay_exists:
+                    if h["identity"](source.lstat()) != overlay_info:
+                        raise ValueError("overlay changed during restore")
+                    os.replace(temp, source)
+                    h["sync_directory"](parent)
+                else:
+                    h["publish_no_replace"](temp, source)
+                reference.unlink()
+                h["sync_directory"](parent)
+            finally:
+                temp.unlink(missing_ok=True)
+    return {"state": "RESTORED", "file": str(relative)}
+
+
 def main():
     root, binary = Path(sys.argv[1]), Path(sys.argv[2])
     if root.is_symlink() or root.resolve(strict=True) == Path("/"):
         raise ValueError("unsafe private root")
     root = root.resolve(strict=True)
     h = helpers()
+    if str(binary) == "--restore-day":
+        print(json.dumps(restore_day(root, sys.argv[3], h)))
+        return
     run = h["safe_directory"](root, ("run",))
     status = run / "candle-retirement.json"
     if status.is_symlink():
