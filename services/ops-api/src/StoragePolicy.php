@@ -18,6 +18,7 @@ final class StoragePolicy
             'option_sampling' => 'inherit',
             'archive_enabled' => true,
             'archive_after_days' => 30,
+            'research_auto_retire' => false,
             'log_rotation_enabled' => true,
             'log_expiry_enabled' => false,
             'log_keep_days' => 30,
@@ -39,6 +40,7 @@ final class StoragePolicy
             || !in_array($value['raw_days'], [null, 0, 7, 15, 30, 90], true)
             || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s'], true)
             || !is_bool($value['archive_enabled'])
+            || !is_bool($value['research_auto_retire'])
             || !in_array($value['archive_after_days'], [7, 15, 30, 90], true)
             || !is_bool($value['log_rotation_enabled'])
             || !is_bool($value['log_expiry_enabled'])
@@ -77,7 +79,7 @@ final class StoragePolicy
         if ($confirm !== 'APPLY STORAGE POLICY') {
             throw new RuntimeException('explicit storage policy confirmation required');
         }
-        if (($value['raw_days'] !== null || $value['log_expiry_enabled']
+        if (($value['raw_days'] !== null || $value['log_expiry_enabled'] || $value['research_auto_retire']
             || $value['quant_quarantine_days'] !== null || $value['lab_quarantine_days'] !== null)
             && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
@@ -91,6 +93,7 @@ final class StoragePolicy
     {
         $result = $this->readStatus('storage-maintenance.json');
         $result['intelligence_retention'] = $this->readStatus('intelligence-retention.json');
+        $result['research_retirement'] = $this->readStatus('research-retirement.json');
         return $result;
     }
 
