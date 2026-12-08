@@ -311,7 +311,7 @@ func main() {
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	go streamHandler.RunCloseClock(ctx)
 	var derivedHistory httpapi.HistoryReader
-	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") == "1" {
+	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		derivedHistory = history.NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	}
 	handler := httpapi.New(store, httpapi.Options{
@@ -446,6 +446,11 @@ func main() {
 		}()
 	}
 	if historicalRepairer != nil {
+		if os.Getenv("QNEXT_DAILY_HISTORY_REPAIR") != "0" {
+			go historicalRepairer.RunDailyRepair(ctx, func(err error) {
+				log.Printf("scheduled historical repair: %v", err)
+			})
+		}
 		go func() {
 			timer := time.NewTimer(3 * time.Second)
 			defer timer.Stop()

@@ -56,6 +56,8 @@ type HistoricalRepairRequest struct {
 	Days    int      `json:"days"`
 	Markets []string `json:"markets,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+	// IntradayOnly avoids weekly/monthly provider calls for daily automation.
+	IntradayOnly bool `json:"intraday_only,omitempty"`
 }
 
 type HistoricalRepairCounts struct {
@@ -283,7 +285,7 @@ func (r *HistoricalRepairer) Repair(
 			}
 		}
 
-		if r.timeframeEnabled("1W") {
+		if !request.IntradayOnly && r.timeframeEnabled("1W") {
 			weeklySource, err := r.Client.FetchWeeklyRange(
 				ctx,
 				r.AccessToken,
@@ -314,7 +316,7 @@ func (r *HistoricalRepairer) Repair(
 			}
 		}
 
-		if r.anyTimeframeEnabled("1M", "3M", "6M", "12M") {
+		if !request.IntradayOnly && r.anyTimeframeEnabled("1M", "3M", "6M", "12M") {
 			monthlySource, err := r.Client.FetchMonthlyRange(
 				ctx,
 				r.AccessToken,
