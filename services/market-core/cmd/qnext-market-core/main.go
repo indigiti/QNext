@@ -310,11 +310,16 @@ func main() {
 	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	go streamHandler.RunCloseClock(ctx)
+	var derivedHistory httpapi.HistoryReader
+	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") == "1" {
+		derivedHistory = history.NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	}
 	handler := httpapi.New(store, httpapi.Options{
-		OrderFlow: &capturedFlow,
-		Version:   version,
-		Commit:    commit,
-		StartedAt: started,
+		DerivedHistory: derivedHistory,
+		OrderFlow:      &capturedFlow,
+		Version:        version,
+		Commit:         commit,
+		StartedAt:      started,
 		Readiness: func() (bool, []string) {
 			persistOK, persistReasons := store.PersistenceReadiness()
 			now := time.Now().UTC()
