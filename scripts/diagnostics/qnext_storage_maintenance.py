@@ -15,8 +15,8 @@ import tempfile
 import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
-           "option_sampling": "inherit", "archive_enabled": False,
-           "archive_after_days": 30, "log_rotation_enabled": False,
+           "option_sampling": "inherit", "archive_enabled": True,
+           "archive_after_days": 30, "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "warning_percent": 80, "critical_percent": 90}
 DAYS = (7, 15, 30, 90)
 LOG_NAMES = ("market-core.log", "data-collector.log", "intelligence.log", "intelligence-lab.log")
@@ -45,6 +45,7 @@ def policy(root):
             or type(p["archive_enabled"]) is not bool
             or type(p["archive_after_days"]) is not int or p["archive_after_days"] not in DAYS
             or type(p["log_rotation_enabled"]) is not bool
+            or type(p["log_expiry_enabled"]) is not bool
             or type(p["log_keep_days"]) is not int or p["log_keep_days"] not in DAYS
             or type(p["warning_percent"]) is not int or type(p["critical_percent"]) is not int
             or not 50 <= p["warning_percent"] < p["critical_percent"] <= 99):
@@ -227,6 +228,8 @@ def log_pass(root, p, now, helpers):
                                            - helpers["manifest_path"](archive).stat().st_blocks * 512)}
         finally:
             temp.unlink(missing_ok=True)
+    if not p["log_expiry_enabled"]:
+        return {"state": "NO_ELIGIBLE_LOGS", "expiry": "DISABLED"}
     for archive in files:
         if not archive.name.endswith(".gz") or not LOG_PATTERN.fullmatch(archive.name[:-3]):
             continue
