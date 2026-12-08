@@ -350,6 +350,18 @@ $cleanup = json_decode(file_get_contents($flatRoot . '/run/intelligence-lab-requ
 expect(($cleanup['payload']['experimentId'] ?? '') === 'lab-unused-smoke'
     && ($cleanup['payload']['operation'] ?? '') === 'preview', 'cleanup must target the selected card ID');
 unlink($flatRoot . '/run/intelligence-lab-request.json');
+try {
+    $labControl->removeExperiment(['experimentId' => 'lab-unused-smoke', 'previewToken' => 'bad']);
+    expect(false, 'card removal requires explicit confirmation and valid preview');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'confirmation'), 'invalid removal must be refused');
+}
+$labControl->removeExperiment(['experimentId' => 'lab-unused-smoke', 'previewToken' => str_repeat('a', 64),
+    'confirm' => 'REMOVE UNUSED LAB EXPERIMENT']);
+$remove = json_decode(file_get_contents($flatRoot . '/run/intelligence-lab-request.json') ?: '{}', true);
+expect(($remove['action'] ?? '') === 'remove-experiment' && ($remove['payload']['experimentId'] ?? '') === 'lab-unused-smoke',
+    'card removal must use its own narrowly scoped queue action');
+unlink($flatRoot . '/run/intelligence-lab-request.json');
 $shadowTargets = $labControl->shadowTargets();
 expect(
     count($shadowTargets['targets'] ?? []) === 1
