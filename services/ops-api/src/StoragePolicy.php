@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace QNext\Ops;
+
+use RuntimeException;
+
+final class StoragePolicy
+{
+    public function __construct(private readonly string $root) {}
+
+    public static function defaults(): array
+    {
+        return [
+            'schema' => 'QNEXT.STORAGE.POLICY/1',
+            'raw_days' => null,
+            'option_sampling' => 'inherit',
+            'archive_enabled' => false,
+            'archive_after_days' => 30,
+            'log_rotation_enabled' => false,
+            'log_keep_days' => 30,
+            'warning_percent' => 80,
+            'critical_percent' => 90,
+        ];
+    }
+
+    public static function validate(array $data): array
+    {
+        $defaults = self::defaults();
+        if (array_diff_key($data, $defaults)) {
+            throw new RuntimeException('unknown storage policy field');
+        }
+        $value = array_replace($defaults, $data);
+        if ($value['schema'] !== $defaults['schema']
+            || !in_array($value['raw_days'], [null, 0, 7, 15, 30, 90], true)
+            || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s'], true)
+            || !is_bool($value['archive_enabled'])
+            || !in_array($value['archive_after_days'], [7, 15, 30, 90], true)
+            || !is_bool($value['log_rotation_enabled'])
+            || !in_array($value['log_keep_days'], [7, 15, 30, 90], true)
+            || !is_int($value['warning_percent']) || !is_int($value['critical_percent'])
+            || $value['warning_percent'] < 50 || $value['critical_percent'] > 99
+            || $value['warning_percent'] >= $value['critical_percent']) {
+            throw new RuntimeException('invalid storage policy');
+        }
+        return $value;
+    }
+
+    public function read(): array
+    {
+        $path = $this->root . '/config/storage-policy.json';
+        if (is_link(dirname($path)) || is_link($path)) {
+            throw new RuntimeException('unsafe storage policy path');
+        }
+        if (!file_exists($path)) return self::defaults();
+        $raw = file_get_contents($path, false, null, 0, 8193);
+        if ($raw === false || strlen($raw) > 8192) {
+            throw new RuntimeException('storage policy unreadable');
+        }
+        $data = json_decode($raw, true);
+        if (!is_array($data)) throw new RuntimeException('invalid storage policy JSON');
+        return self::validate($data);
+    }
+
+    public function save(array $data, bool $actionsEnabled): array
+    {
+        $confirm = $data['confirm'] ?? null;
+        unset($data['confirm']);
+        $value = self::validate($data);
+        if (($value['raw_days'] !== null || $value['log_rotation_enabled'])
+            && (!$actionsEnabled || $confirm !== 'APPLY STORAGE POLICY')) {
+            throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
+        }
+        $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
+        AtomicFile::writeJson($this->root . '/config/storage-policy.json', $value);
+        return $value;
+    }
+
+    public function status(): array
+    {
+        $path = $this->root . '/run/storage-maintenance.json';
+        if (is_link($path) || !is_file($path)) return ['state' => 'NOT_RUN'];
+        $raw = @file_get_contents($path, false, null, 0, 65537);
+        if ($raw === false || strlen($raw) > 65536) return ['state' => 'UNAVAILABLE'];
+        $value = json_decode($raw, true);
+        return is_array($value) ? $value : ['state' => 'UNAVAILABLE'];
+    }
+}
