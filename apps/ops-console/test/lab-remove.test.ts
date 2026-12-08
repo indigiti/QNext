@@ -14,8 +14,9 @@ describe('Intelligence Lab card removal contract', () => {
 
   it('protects active and locked experiments and reports reversible quarantine', () => {
     expect(panel).toContain("experiment.removable === true");
-    expect(panel).toContain("canRemove && actionsEnabled");
-    expect(panel).toContain("confirm: 'RESET INTELLIGENCE DATA'");
+    expect(panel).toContain("confirm ? '/intelligence-lab/remove' : '/intelligence-lab/cleanup'");
+    expect(panel).not.toContain("canRemove && actionsEnabled");
+    expect(panel).toContain("confirm: 'REMOVE UNUSED LAB EXPERIMENT'");
     expect(panel).toContain("Restore batch:");
     expect(panel).toContain("No disk space reclaimed.");
     expect(panel).not.toContain("operation: 'purge'");
