@@ -25,7 +25,7 @@ def inventory(root, keep_days=30, now=None):
         raise ValueError("root must be a directory")
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now.date() - dt.timedelta(days=keep_days - 1)
-    categories, details, frames = {}, {}, {}
+    categories, details, frames, research = {}, {}, {}, {}
     totals = dict(allocated_bytes=0, apparent_bytes=0, files=0)
     raw = dict(files=0, allocated_bytes=0, apparent_bytes=0)
     errors = []
@@ -80,6 +80,8 @@ def inventory(root, keep_days=30, now=None):
                     accumulate(totals, size, blocks, count)
                     group(categories, parts[0], size, blocks, count)
                     group(details, "/".join(parts[:2]), size, blocks, count)
+                    if not directory and parts[:2] == ("storage", "research"):
+                        group(research, "/".join(parts[2:4]), size, blocks, count)
                     if not directory and len(parts) >= 5 and parts[:2] == ("storage", "market"):
                         group(frames, parts[3], size, blocks, count)
                     if directory:
@@ -119,6 +121,7 @@ def inventory(root, keep_days=30, now=None):
         "categories": sorted(categories.items(), key=lambda row: -row[1]["allocated_bytes"]),
         "depth_two": sorted(details.items(), key=lambda row: -row[1]["allocated_bytes"]),
         "market_timeframes": sorted(frames.items()),
+        "research_datasets": sorted(research.items(), key=lambda row: -row[1]["allocated_bytes"]),
         "expired_raw_preview": {"keep_days": keep_days, "cutoff_utc": cutoff.isoformat(), **raw},
         "notice": "Metadata only; no deletion. Live files may change during scan. "
                   "Directory and file blocks counted once, excluding root, links and other mounts. "
