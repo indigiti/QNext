@@ -266,6 +266,8 @@ load_runtime_environment() {
   export QNEXT_HTTP_ADDR="127.0.0.1:18080"
   export QNEXT_STORAGE_ROOT="$PRIVATE_ROOT/storage"
   export QNEXT_RAW_CAPTURE="1"
+  # Compact research persistence by default; explicit secrets/policy win.
+  export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="${QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS:-15s}"
 
   if [[ -r "$SECRETS_FILE" ]]; then
     set -a
@@ -492,6 +494,11 @@ stop_collector() {
 stop_service() {
   stop_collector >/dev/null || true
   stop_market
+  # Rotate only on a natural stop, never truncate a live writer or trigger
+  # a market interruption just for log maintenance.
+  if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]] && ! is_running && ! collector_running; then
+    python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" rotate-closed-logs >/dev/null 2>&1 || true
+  fi
 }
 
 stop_market() {
@@ -689,9 +696,6 @@ reconcile() {
       ;;
     stopped|"")
       stop_service
-      if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]] && ! is_running && ! collector_running; then
-        python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" rotate-closed-logs >/dev/null 2>&1 || true
-      fi
       ;;
     *)
       echo "invalid desired state: $desired" >&2
