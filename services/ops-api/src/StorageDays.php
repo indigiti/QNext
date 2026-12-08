@@ -69,7 +69,7 @@ final class StorageDays
                             foreach ($this->children($dir) as $file) {
                                 if (!$this->withinBudget($started, $entries)) { $complete = false; break 4; }
                                 $entries++;
-                                if (!preg_match('/^(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz)?$/', $file, $matches)) continue;
+                                if (!preg_match('/^(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz|\.ref)?$/', $file, $matches)) continue;
                                 $date = $matches[1];
                                 if (!self::validDate($date) || substr($date, 0, 4) !== $year || substr($date, 5, 2) !== $month) continue;
                                 $path = $dir . '/' . $file;
@@ -112,7 +112,7 @@ final class StorageDays
             'complete' => $complete,
             'minimum_age_days' => self::MIN_AGE_DAYS,
             'actions_enabled' => $this->actionsEnabled,
-            'notice' => 'Storage days use UTC date filenames. Market candle JSONL and gzip bases are managed together. Quarantine does not reclaim disk space.',
+            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space.',
         ];
     }
 
@@ -236,7 +236,7 @@ final class StorageDays
             $month = substr($date, 5, 2);
             $dir = $base . '/' . $tf . '/' . $year . '/' . $month;
             if (is_link($base . '/' . $tf . '/' . $year) || is_link($dir) || !is_dir($dir)) continue;
-            foreach (['.jsonl', '.jsonl.gz'] as $extension) {
+            foreach (['.jsonl', '.jsonl.gz', '.jsonl.ref'] as $extension) {
                 $path = $dir . '/' . $date . $extension;
                 if (is_link($path)) throw new RuntimeException('Linked history file is not eligible.');
                 if (is_file($path)) $files[] = $path;
