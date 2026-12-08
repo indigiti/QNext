@@ -10,7 +10,6 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
-	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 )
 
 const (
@@ -33,17 +32,23 @@ type derivedDay struct {
 // DerivedReader is an optional chart-only read adapter. It never replaces
 // persisted bars, repairs sources, writes history or serves a forming day.
 // All other readers (including recovery and parity audits) use Store directly.
+type HistoricalSourceResolver func(string) (string, bool)
+
+type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) ([]domain.Bar, int, error)
+
 type DerivedReader struct {
-	store *Store
-	mu    sync.Mutex
-	build sync.Mutex
-	cache map[derivedDayKey]derivedDay
-	hits  atomic.Uint64
-	loads atomic.Uint64
+	store       *Store
+	resolve     HistoricalSourceResolver
+	reconstruct HistoricalReconstructor
+	mu          sync.Mutex
+	build       sync.Mutex
+	cache       map[derivedDayKey]derivedDay
+	hits        atomic.Uint64
+	loads       atomic.Uint64
 }
 
-func NewDerivedReader(store *Store) *DerivedReader {
-	return &DerivedReader{store: store, cache: make(map[derivedDayKey]derivedDay)}
+func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
+	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, cache: make(map[derivedDayKey]derivedDay)}
 }
 
 type DerivedStats struct {
@@ -60,7 +65,10 @@ func (r *DerivedReader) Stats() DerivedStats {
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
 	stored, err := r.store.LoadRange(id, target, from, to)
-	sourceTF, supported := pipeline.HistoricalSourceTimeframe(target)
+	if r.resolve == nil || r.reconstruct == nil {
+		return stored, err
+	}
+	sourceTF, supported := r.resolve(target)
 	// Initial rollout is limited to the established Indian index/synthetic
 	// session family. Other providers need explicit calendar/volume parity.
 	if err != nil || !supported || len(id) > 128 ||
@@ -169,7 +177,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			return nil
 		}
 	}
-	bars, incomplete, err := pipeline.ReconstructClosedIntraday(id, target, source, policy)
+	bars, incomplete, err := r.reconstruct(id, target, source, policy)
 	after, statErr := os.Lstat(path)
 	if err != nil || incomplete != 0 || len(bars) == 0 || statErr != nil ||
 		!sameDerivedFile(info, after) || !r.targetAbsent(id, target, day) {
