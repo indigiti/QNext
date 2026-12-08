@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
@@ -41,9 +42,10 @@ type Options struct {
 }
 
 type Server struct {
-	history HistoryReader
-	options Options
-	mux     *http.ServeMux
+	history         HistoryReader
+	options         Options
+	mux             *http.ServeMux
+	historyParityMu sync.Mutex
 }
 
 type barsResponse struct {
@@ -115,6 +117,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/ready", s.ready)
 	s.mux.HandleFunc("/version", s.version)
 	s.mux.HandleFunc("/api/v1/bars", s.bars)
+	s.mux.HandleFunc("/api/v1/history-parity", s.historyParity)
 	s.mux.HandleFunc("/api/v1/orderflow", s.orderFlow)
 	s.mux.HandleFunc("/api/v1/symbols", s.symbols)
 	s.mux.HandleFunc("/api/v1/calendar", s.calendar)
