@@ -98,6 +98,7 @@ jobs:
           php services/ops-api/tests/smoke.php
           php services/ops-api/tests/storage_health.php
           php services/ops-api/tests/storage_days.php
+          php services/ops-api/tests/storage_policy.php
 
           cron_root="$(mktemp -d)"
           mkdir -p "$cron_root/private/deploy"
@@ -304,6 +305,7 @@ jobs:
           install -m 0750 deploy/qnext-ml-dependencies release/private/deploy/qnext-ml-dependencies
           install -m 0750 scripts/diagnostics/qnext_storage_inventory.py release/private/deploy/qnext-storage-inventory
           install -m 0750 scripts/diagnostics/qnext_research_archive.py release/private/deploy/qnext-research-archive
+          install -m 0750 scripts/diagnostics/qnext_storage_maintenance.py release/private/deploy/qnext-storage-maintenance
           cp deploy/qnext-market-core.service release/private/deploy/
           cp deploy/qnext-ops.env.example release/private/deploy/
           cp deploy/qnext-runtime.env.example release/private/deploy/
