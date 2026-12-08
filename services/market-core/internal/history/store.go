@@ -197,7 +197,7 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 	// A compressed immutable base precedes any later JSONL repair overlay.
 	// Equal revision records in the overlay win, exactly as later JSONL
 	// appends did before compression. Corrupt archives fail closed.
-	latest := make(map[string]domain.Bar)
+	var latest map[string]domain.Bar
 	for _, compressed := range []bool{true, false} {
 		name := path
 		if compressed {
@@ -209,6 +209,9 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if latest == nil {
+			latest = make(map[string]domain.Bar)
 		}
 		err = scanHistoryFile(file, compressed, latest)
 		closeErr := file.Close()
