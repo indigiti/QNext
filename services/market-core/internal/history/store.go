@@ -26,10 +26,10 @@ const (
 const historyLockStripes = 64
 
 type Store struct {
-	root  string
-	locks [historyLockStripes]sync.Mutex
-	cache *currentDayCache
-	retiredResolve HistoricalSourceResolver
+	root               string
+	locks              [historyLockStripes]sync.Mutex
+	cache              *currentDayCache
+	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
 }
 
