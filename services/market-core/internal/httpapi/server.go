@@ -24,6 +24,7 @@ type LiveBarReader interface {
 }
 
 type Options struct {
+	DerivedHistory         HistoryReader
 	OrderFlow              *orderflow.Recent
 	Version                string
 	Commit                 string
@@ -262,6 +263,15 @@ func maxInteractiveBarsDays(timeframe string) int {
 	}
 }
 
+// chartHistory selects the opt-in read adapter only for chart history and
+// volume overlay. The parity diagnostic continues to read persisted data.
+func (s *Server) chartHistory() HistoryReader {
+	if s.options.DerivedHistory != nil {
+		return s.options.DerivedHistory
+	}
+	return s.history
+}
+
 func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 	if !requireGET(w, r) {
 		return
@@ -303,7 +313,7 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	bars, err := s.history.LoadRange(
+	bars, err := s.chartHistory().LoadRange(
 		instrumentID,
 		timeframe,
 		time.UnixMilli(fromMS).UTC(),
@@ -380,7 +390,7 @@ func (s *Server) overlayVolume(
 	}
 	var sourceBars []domain.Bar
 	if s.history != nil {
-		historical, err := s.history.LoadRange(
+		historical, err := s.chartHistory().LoadRange(
 			sourceID, timeframe,
 			time.UnixMilli(fromMS).UTC(), time.UnixMilli(toMS).UTC(),
 		)
