@@ -109,6 +109,7 @@ export interface StoragePolicy {
   option_sampling: 'inherit' | '1s+15s' | '15s';
   archive_enabled: boolean;
   archive_after_days: number;
+  research_auto_retire: boolean;
   log_rotation_enabled: boolean;
   log_expiry_enabled: boolean;
   log_keep_days: number;
