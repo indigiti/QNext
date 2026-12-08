@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from qnext_intelligence.storage_cleanup import preview, quarantine, restore, purge
+from qnext_intelligence.lab_worker import process_request
 
 
 class IntelligenceCleanupTests(unittest.TestCase):
@@ -82,6 +83,39 @@ class IntelligenceCleanupTests(unittest.TestCase):
         self.assertTrue(path.exists())
         with self.assertRaises(ValueError):
             preview(self.lab, "lab", "..")
+
+    def test_isolated_card_removal_while_market_running(self):
+        path = self.lab_experiment("draft", "EXPERIMENT")
+        protected = self.lab_experiment("certified", "CERTIFIED")
+        self.desired.write_text("running")
+        (self.private / "run/market-core.pid").write_text(str(os.getpid()))
+        plan = preview(self.lab, "lab", "draft")
+        request = {"schema": "QNEXT.INTELLIGENCE.LAB.REQUEST/1", "request_id": "fixture",
+                   "action": "remove-experiment", "payload": {"experimentId": "draft",
+                   "previewToken": plan["preview_token"], "confirm": "REMOVE UNUSED LAB EXPERIMENT"}}
+        args = {"storage_root": self.lab, "production_root": self.quant, "market_core_url": "http://unused"}
+        with self.assertRaises(ValueError):
+            process_request(request, **args)
+        lock = self.private / "run/supervisor.lock"
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+        with self.assertRaises(ValueError):
+            process_request(request, supervisor_owned=True, **args)
+        (lock / "pid").write_text(str(os.getppid()))
+        # Generic cleanup is still offline-only, even with supervisor ownership.
+        with self.assertRaises(ValueError):
+            quarantine(self.lab, "lab", "draft", plan["preview_token"], "RESET INTELLIGENCE DATA")
+        request["payload"]["experimentId"] = "certified"
+        with self.assertRaises(ValueError):
+            process_request(request, supervisor_owned=True, **args)
+        request["payload"]["experimentId"] = "draft"
+        result = process_request(request, supervisor_owned=True, **args)
+        self.assertEqual(result["state"], "SUCCESS")
+        self.assertFalse(path.exists())
+        self.assertTrue(protected.exists())
+        self.assertTrue((self.quant / "models/production.json").exists())
+        self.assertEqual(self.desired.read_text(), "running")
+        self.assertEqual(result["result"]["reclaimed_bytes"], 0)
 
     def test_links_rejected(self):
         (self.quant / "features.jsonl").unlink()

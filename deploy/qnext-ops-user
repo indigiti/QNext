@@ -593,6 +593,7 @@ PY
   fi
 
   if ! PYTHONPATH="$intelligence_root" "$lab_python" -m qnext_intelligence.lab_worker \
+      --supervisor-owned \
       --request "$INTELLIGENCE_LAB_REQUEST" \
       --result "$INTELLIGENCE_LAB_RESULT" \
       --storage-root "$PRIVATE_ROOT/storage/intelligence-lab" \

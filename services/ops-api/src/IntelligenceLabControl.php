@@ -219,6 +219,19 @@ final class IntelligenceLabControl
         ];
     }
 
+    public function removeExperiment(array $payload): array
+    {
+        $id = $this->requiredToken($payload, 'experimentId', 96);
+        $token = $payload['previewToken'] ?? null;
+        if (in_array($id, ['.', '..'], true) || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)
+            || ($payload['confirm'] ?? null) !== 'REMOVE UNUSED LAB EXPERIMENT') {
+            throw new RuntimeException('valid experiment ID, preview and explicit removal confirmation required');
+        }
+        return $this->queue('remove-experiment', [
+            'experimentId' => $id, 'previewToken' => $token, 'confirm' => 'REMOVE UNUSED LAB EXPERIMENT',
+        ]);
+    }
+
     public function cleanup(array $payload): array
     {
         if (in_array($payload['operation'] ?? null, ['preview', 'quarantine'], true)) {

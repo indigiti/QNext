@@ -102,7 +102,6 @@ type LabStatus = {
   experiments: LabExperiment[];
   operation?: LabOperation;
   ml_runtime?: LabMLRuntime;
-  storage_actions_enabled?: boolean;
 };
 
 type QueueResponse = { queued: boolean; requestId: string; action: string };
@@ -180,7 +179,7 @@ function operationLabel(operation?: LabOperation): string {
   return 'Ready';
 }
 
-function card(experiment: LabExperiment, busy: boolean, actionsEnabled: boolean): string {
+function card(experiment: LabExperiment, busy: boolean): string {
   const metrics = experiment.backtest?.metrics ?? {};
   const shadowMetrics = experiment.shadow_summary?.metrics ?? {};
   const canBacktest = experiment.lifecycle_state === 'EXPERIMENT' && !busy;
@@ -284,9 +283,9 @@ function card(experiment: LabExperiment, busy: boolean, actionsEnabled: boolean)
         <button class="qil-start-shadow secondary" type="button" ${canStartShadow ? '' : 'disabled'}>Start Shadow</button>
         <button class="qil-certify-shadow secondary" type="button" ${canCertify ? '' : 'disabled'}>Evaluate certification</button>
         <button class="qil-remove secondary" type="button" title="${removable ? 'Quarantine this experiment; recoverable from Storage' : 'Protected experiment or Shadow-Live history'}" ${canRemove ? '' : 'disabled'}>${preview ? 'Preview again' : 'Remove'}</button>
-        ${preview ? `<button class="qil-confirm-remove secondary" type="button" ${canRemove && actionsEnabled ? '' : 'disabled'}>Confirm remove</button>` : ''}
+        ${preview ? `<button class="qil-confirm-remove secondary" type="button" ${canRemove ? '' : 'disabled'}>Confirm remove</button>` : ''}
       </div>
-      ${preview ? `<p class="muted">Selected: ${(preview.bytes / 1048576).toFixed(2)} MiB. Quarantine is reversible; stop QNeXT and external intelligence jobs before confirming.${actionsEnabled ? '' : ' Storage actions are locked.'}</p>` : ''}
+      ${preview ? `<p class="muted">Selected: ${(preview.bytes / 1048576).toFixed(2)} MiB. Quarantine is reversible. Market Core can remain running; stop any external Lab writers before confirming.</p>` : ''}
     </article>
   `;
 }
@@ -338,7 +337,7 @@ function render(status: LabStatus): void {
 
   const ordered = [...(status.experiments ?? [])].sort((a, b) => b.created_at_ms - a.created_at_ms);
   experiments.innerHTML = ordered.length
-    ? ordered.map((item) => card(item, busy, status.storage_actions_enabled === true)).join('')
+    ? ordered.map((item) => card(item, busy)).join('')
     : '<p class="muted">No Lab experiments yet.</p>';
 
   experiments.querySelectorAll<HTMLButtonElement>('.qil-remove, .qil-confirm-remove').forEach((button) => {
@@ -382,18 +381,18 @@ async function load(): Promise<void> {
 async function removeExperiment(experimentId: string, confirm: boolean): Promise<void> {
   if (removalSubmitting || removalRequest) return;
   const preview = removalPreview;
-  if (confirm && (preview?.experimentId !== experimentId || !window.confirm('Remove this experiment from active Lab use? QNeXT and external intelligence jobs must be stopped. The experiment can be restored from its quarantine batch.'))) return;
+  if (confirm && (preview?.experimentId !== experimentId || !window.confirm('Remove this experiment from active Lab use? Market Core stays running. Stop any external Lab writers first. The experiment can be restored from its quarantine batch.'))) return;
   const operation = confirm ? 'quarantine' : 'preview';
   removalSubmitting = true;
   ++loadGeneration;
   removalPreview = null;
   document.querySelectorAll<HTMLButtonElement>('#qil-experiments button, #qil-import').forEach(button => { button.disabled = true; });
   try {
-    const response = await request<QueueResponse>('/intelligence-lab/cleanup', {
+    const response = await request<QueueResponse>(confirm ? '/intelligence-lab/remove' : '/intelligence-lab/cleanup', {
       method: 'POST',
       body: JSON.stringify({
         operation, experimentId,
-        ...(confirm ? { previewToken: preview?.token, confirm: 'RESET INTELLIGENCE DATA' } : {}),
+        ...(confirm ? { previewToken: preview?.token, confirm: 'REMOVE UNUSED LAB EXPERIMENT' } : {}),
       }),
     });
     removalRequest = { id: response.requestId, experimentId, operation };
