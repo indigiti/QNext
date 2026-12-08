@@ -696,6 +696,9 @@ reconcile() {
       ;;
     stopped|"")
       stop_service
+      if ! is_running && ! collector_running && [[ -d "$PAYLOAD_PRIVATE/intelligence/qnext_intelligence" ]]; then
+        PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.automatic_cleanup "$PRIVATE_ROOT" >/dev/null 2>&1 || true
+      fi
       ;;
     *)
       echo "invalid desired state: $desired" >&2
