@@ -28,7 +28,9 @@ func (f recoveryResearchSink) Observe(frame upstox.DecodedEnvelope, plan upstox.
 func recoveryContracts() []upstox.OptionContract {
 	today := time.Now().In(time.FixedZone("IST", 19800))
 	var contracts []upstox.OptionContract
-	for i, expiry := range []string{today.Format("2006-01-02"), today.AddDate(0, 0, 7).Format("2006-01-02")} {
+	// Use future expiries: same-day expiry is deliberately excluded from
+	// watchdog recovery after its close, regardless of WatchdogActive.
+	for i, expiry := range []string{today.AddDate(0, 0, 1).Format("2006-01-02"), today.AddDate(0, 0, 8).Format("2006-01-02")} {
 		for _, side := range []string{"CE", "PE"} {
 			contracts = append(contracts, upstox.OptionContract{
 				InstrumentKey: fmt.Sprintf("option-%d-%s", i, side),
