@@ -83,6 +83,36 @@ def archive_digest(path):
             return digest(decoded)
 
 
+def manifest_path(archive):
+    return archive.with_name(archive.name + ".sha256.json")
+
+
+def manifest_digest(archive):
+    with regular_open(manifest_path(archive)) as source:
+        data = json.loads(source.read(4096))
+    value = data.get("sha256")
+    size = data.get("source_bytes")
+    if (not isinstance(value, str) or len(value) != 64
+            or any(ch not in "0123456789abcdef" for ch in value)
+            or type(size) is not int or size < 0):
+        raise ValueError("invalid archive checksum manifest")
+    return value, size
+
+
+def publish_manifest(archive, expected):
+    fd, name = tempfile.mkstemp(prefix=".checksum-", dir=archive.parent)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump({"sha256": expected[0], "source_bytes": expected[1]}, output)
+            output.flush()
+            os.fchmod(output.fileno(), 0o640)
+            os.fsync(output.fileno())
+        publish_no_replace(temp, manifest_path(archive))
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def stable(source, file, before):
     if identity(os.fstat(file.fileno())) != before or identity(source.lstat()) != before:
         raise ValueError("source changed during operation; no retirement allowed")
@@ -121,7 +151,9 @@ def operation(root, interval, day, action, confirmed=False, now=None):
         if source.exists() or source.is_symlink():
             raise ValueError("active file already exists")
         # Read and verify compressed contents before atomically publishing restored bytes.
-        expected = archive_digest(archive)
+        expected = manifest_digest(archive)
+        if archive_digest(archive) != expected:
+            raise ValueError("archive checksum mismatch")
         fd, name = tempfile.mkstemp(prefix=".restore-", dir=source.parent)
         temp = Path(name)
         try:
@@ -160,14 +192,15 @@ def operation(root, interval, day, action, confirmed=False, now=None):
                     raise ValueError("archive verification failed")
                 stable(source, original, fingerprint)
                 publish_no_replace(temp, archive)
+                publish_manifest(archive, expected)
             finally:
                 temp.unlink(missing_ok=True)
         else:
             expected = digest(original)
-            if archive_digest(archive) != expected:
+            if manifest_digest(archive) != expected or archive_digest(archive) != expected:
                 raise ValueError("archive differs from original; no retirement")
             stable(source, original, fingerprint)
-        saved = before.st_blocks * 512 - archive.stat().st_blocks * 512
+        saved = before.st_blocks * 512 - archive.stat().st_blocks * 512 - manifest_path(archive).stat().st_blocks * 512
         if action == "retire":
             if saved <= 0:
                 raise ValueError("archive does not reduce allocated space")
