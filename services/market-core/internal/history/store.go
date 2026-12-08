@@ -198,6 +198,12 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 	// Equal revision records in the overlay win, exactly as later JSONL
 	// appends did before compression. Corrupt archives fail closed.
 	var latest map[string]domain.Bar
+	if _, err := os.Lstat(path + ".ref"); !errors.Is(err, os.ErrNotExist) {
+		latest = make(map[string]domain.Bar)
+		if _, err := s.readRetiredDay(path, latest); err != nil {
+			return nil, err
+		}
+	}
 	for _, compressed := range []bool{true, false} {
 		name := path
 		if compressed {
