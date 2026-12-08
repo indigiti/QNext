@@ -115,7 +115,7 @@ def compress_day(source, h):
                 "reclaimed_bytes": saved}
 
 
-def sweep(root, now, h):
+def sweep(root, now, h, cursor=""):
     if not enabled(root, h):
         return {"state": "READER_CERTIFICATION_REQUIRED"}
     h["check_offline"](root / "run")
@@ -123,17 +123,16 @@ def sweep(root, now, h):
     # held by the caller. No external writers/readers may bypass certification.
     with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for _, source in eligible_days(root, now, h):
-            # Skip all existing bases; corrections remain append-only.
-            archive = source.with_name(source.name + ".gz")
-            if archive.exists() or archive.is_symlink():
-                continue
-            free = os.statvfs(source.parent)
-            if free.f_bavail * free.f_frsize < source.stat().st_size + 1024**3:
-                return {"state": "LOW_FREE_SPACE"}
-            report = compress_day(source, h)
-            return {**report, "file": str(source.relative_to(root))}
-    return {"state": "NO_ELIGIBLE_DATA"}
+        rows = sorted((str(source.relative_to(root)), source) for _, source in eligible_days(root, now, h)
+                      if not os.path.lexists(str(source) + ".gz"))
+        if not rows:
+            return {"state": "NO_ELIGIBLE_DATA", "cursor": ""}
+        key, source = next((row for row in rows if row[0] > cursor), rows[0])
+        free = os.statvfs(source.parent)
+        if free.f_bavail * free.f_frsize < source.stat().st_size + 1024**3:
+            return {"state": "LOW_FREE_SPACE", "cursor": key}
+        report = compress_day(source, h)
+        return {**report, "file": key, "cursor": key}
 
 
 def main():
@@ -142,8 +141,6 @@ def main():
         raise ValueError("unsafe private root")
     root = root.resolve(strict=True)
     h = helpers()
-    if not enabled(root, h):
-        return
     run = h["safe_directory"](root, ("run",))
     status = run / "candle-compression.json"
     if status.is_symlink():
@@ -151,8 +148,14 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     if status.exists() and now.timestamp() - status.stat().st_mtime < 900:
         return
+    cursor = ""
+    if status.exists():
+        with h["regular_open"](status) as handle:
+            previous = json.loads(handle.read(65536))
+        if isinstance(previous, dict) and isinstance(previous.get("cursor"), str):
+            cursor = previous["cursor"]
     try:
-        report = sweep(root, now, h)
+        report = sweep(root, now, h, cursor)
     except (OSError, ValueError) as exc:
         report = {"state": "FAILED", "error": str(exc)[:500]}
     report["checked_at"] = now.isoformat()
