@@ -146,7 +146,11 @@ def backup_path(root, source, h):
     return parent / (source.name + ".gz")
 
 
-def retire(root, source, before, h):
+def retire(root, source, before, audit, h):
+    bars_sha = audit.get("bars_sha256")
+    canonical_exact = audit.get("canonical_exact")
+    if not isinstance(bars_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", bars_sha) or type(canonical_exact) is not bool:
+        raise ValueError("certification is missing exact Bar digest evidence")
     backup = backup_path(root, source, h)
     reference = Path(str(source) + ".ref")
     with h["regular_open"](source) as original:
@@ -186,7 +190,8 @@ def retire(root, source, before, h):
             temp = Path(name)
             try:
                 with os.fdopen(fd, "w") as output:
-                    json.dump({"schema": "QNEXT.HISTORY.RETIRED/1", "sha256": sha, "bytes": size}, output)
+                    json.dump({"schema": "QNEXT.HISTORY.RETIRED/1", "sha256": sha, "bytes": size,
+                               "bars_sha256": bars_sha, "canonical_exact": canonical_exact}, output)
                     output.flush()
                     os.fchmod(output.fileno(), 0o640)
                     os.fsync(output.fileno())
@@ -224,7 +229,7 @@ def sweep(root, binary, now, cursor, h):
             elif not configured(root, h):
                 report["state"] = "PARITY_CERTIFIED_AWAITING_BACKUP_GATE"
             else:
-                report.update(retire(root, source, before, h))
+                report.update(retire(root, source, before, audit, h))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             report["error"] = str(exc)[:500]
         return report
