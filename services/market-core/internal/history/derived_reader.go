@@ -24,7 +24,7 @@ type derivedDayKey struct {
 }
 
 type derivedDay struct {
-	info os.FileInfo
+	info derivedSourceIdentity
 	bars []domain.Bar
 	at   time.Time
 }
@@ -115,19 +115,57 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 }
 
 func (r *DerivedReader) targetAbsent(id, target string, day time.Time) bool {
-	_, err := os.Lstat(r.store.dayPath(id, target, day))
-	return os.IsNotExist(err)
+	path := r.store.dayPath(id, target, day)
+	_, plainErr := os.Lstat(path)
+	_, gzipErr := os.Lstat(path + ".gz")
+	return os.IsNotExist(plainErr) && os.IsNotExist(gzipErr)
+}
+
+type derivedSourceIdentity struct {
+	plain, compressed os.FileInfo
+}
+
+func (i derivedSourceIdentity) equal(other derivedSourceIdentity) bool {
+	return sameDerivedFile(i.plain, other.plain) && sameDerivedFile(i.compressed, other.compressed)
+}
+
+func derivedSourceFiles(path string) (derivedSourceIdentity, bool) {
+	var identity derivedSourceIdentity
+	var size int64
+	for _, compressed := range []bool{false, true} {
+		name := path
+		if compressed {
+			name += ".gz"
+		}
+		info, err := os.Lstat(name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Size() > derivedMaxSourceBytes-size {
+			return identity, false
+		}
+		size += info.Size()
+		if compressed {
+			identity.compressed = info
+		} else {
+			identity.plain = info
+		}
+	}
+	return identity, size > 0
 }
 
 func sameDerivedFile(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
 	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func (r *DerivedReader) cached(key derivedDayKey, info os.FileInfo, now time.Time) ([]domain.Bar, bool) {
+func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, now time.Time) ([]domain.Bar, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.cache[key]
-	if !ok || now.Sub(entry.at) >= derivedCacheTTL || !sameDerivedFile(entry.info, info) {
+	if !ok || now.Sub(entry.at) >= derivedCacheTTL || !entry.info.equal(info) {
 		delete(r.cache, key)
 		return nil, false
 	}
@@ -137,8 +175,8 @@ func (r *DerivedReader) cached(key derivedDayKey, info os.FileInfo, now time.Tim
 
 func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time) []domain.Bar {
 	path := r.store.dayPath(id, sourceTF, day)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > derivedMaxSourceBytes {
+	info, ok := derivedSourceFiles(path)
+	if !ok {
 		return nil
 	}
 	key := derivedDayKey{id, target, day.Format("2006-01-02")}
@@ -178,9 +216,9 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 	}
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
-	after, statErr := os.Lstat(path)
-	if err != nil || incomplete != 0 || len(bars) == 0 || statErr != nil ||
-		!sameDerivedFile(info, after) || !r.targetAbsent(id, target, day) {
+	after, stable := derivedSourceFiles(path)
+	if err != nil || incomplete != 0 || len(bars) == 0 || !stable ||
+		!info.equal(after) || !r.targetAbsent(id, target, day) {
 		return nil
 	}
 	r.mu.Lock()
