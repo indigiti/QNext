@@ -341,7 +341,7 @@ try {
     if ($method === 'POST' && in_array($path, ['/intelligence/cleanup', '/intelligence-lab/cleanup'], true)) {
         $body = request_body();
         $operation = $body['operation'] ?? null;
-        if (!in_array($operation, ['preview', 'quarantine', 'restore'], true)) {
+        if (!in_array($operation, ['preview', 'quarantine', 'restore', 'purge'], true)) {
             respond(400, ['error' => 'invalid cleanup operation']);
         }
         if ($operation !== 'preview' && !$storageActionsEnabled) {
