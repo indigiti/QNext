@@ -13,7 +13,7 @@ import (
 
 const derivedFixtureID = "NSE:NIFTY50"
 
-func derivedFixture(t *testing.T, store *Store, day time.Time, omit int) {
+func derivedFixture(t testing.TB, store *Store, day time.Time, omit int) {
 	t.Helper()
 	open, closeAt := candle.InstrumentSessionBounds(derivedFixtureID, day.Add(10*time.Hour))
 	bars := make([]domain.Bar, 0, int(closeAt.Sub(open)/time.Minute))

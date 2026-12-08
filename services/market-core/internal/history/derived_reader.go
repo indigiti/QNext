@@ -118,7 +118,8 @@ func (r *DerivedReader) targetAbsent(id, target string, day time.Time) bool {
 	path := r.store.dayPath(id, target, day)
 	_, plainErr := os.Lstat(path)
 	_, gzipErr := os.Lstat(path + ".gz")
-	return os.IsNotExist(plainErr) && os.IsNotExist(gzipErr)
+	_, refErr := os.Lstat(path + ".ref")
+	return os.IsNotExist(plainErr) && os.IsNotExist(gzipErr) && os.IsNotExist(refErr)
 }
 
 type derivedSourceIdentity struct {

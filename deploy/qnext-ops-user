@@ -706,6 +706,9 @@ reconcile() {
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]]; then
         nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" >/dev/null 2>&1 || true
       fi
+      if ! is_running && ! collector_running && [[ -n "$BINARY" && -x "$BINARY" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
+        nice -n 19 timeout -k 5s 30s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" "$BINARY" >/dev/null 2>&1 || true
+      fi
       ;;
     *)
       echo "invalid desired state: $desired" >&2

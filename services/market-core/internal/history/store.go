@@ -26,9 +26,11 @@ const (
 const historyLockStripes = 64
 
 type Store struct {
-	root  string
-	locks [historyLockStripes]sync.Mutex
-	cache *currentDayCache
+	root               string
+	locks              [historyLockStripes]sync.Mutex
+	cache              *currentDayCache
+	retiredResolve     HistoricalSourceResolver
+	retiredReconstruct HistoricalReconstructor
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -178,9 +180,24 @@ func (s *Store) loadDay(instrumentID, timeframe string, day time.Time, copyCurre
 
 func (s *Store) loadDayDisk(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
 	path := s.dayPath(instrumentID, timeframe, day)
-	latest, err := s.scanDayDisk(path)
-	if err != nil || latest == nil {
+	base, err := s.readRetiredDay(instrumentID, timeframe, day, path)
+	if err != nil {
 		return nil, err
+	}
+	latest, err := s.scanDayDisk(path)
+	if err != nil {
+		return nil, err
+	}
+	if base != nil {
+		for key, bar := range latest {
+			if previous, ok := base[key]; !ok || bar.Revision >= previous.Revision {
+				base[key] = bar
+			}
+		}
+		latest = base
+	}
+	if latest == nil {
+		return nil, nil
 	}
 	// The decoded map belongs to this reader. Sorting no longer holds the
 	// file lock or delays append+fsync to the same file.

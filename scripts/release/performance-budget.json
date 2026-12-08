@@ -41,8 +41,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 104000,
-      "budget_reason": "Verified closed-candle gzip maintenance worker; total cap unchanged."
+      "max_bytes": 118000,
+      "budget_reason": "Closed-day parity certification and verified remote archive reference retirement; total cap unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,
