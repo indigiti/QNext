@@ -4,6 +4,7 @@ type LabOperation = {
   request_id?: string;
   completed_at_ms?: number;
   error?: string;
+  result?: { experiment_id?: string; preview_token?: string; allocated_bytes?: number; targets?: string[]; batch_id?: string };
 };
 
 type LabEvaluation = {
@@ -79,6 +80,7 @@ type LabExperiment = {
   indicator_ids: string[];
   created_at_ms: number;
   lifecycle_state: string;
+  removable?: boolean;
   backtest?: LabEvaluation | null;
   shadow?: LabEvaluation | null;
   shadow_config?: LabShadowConfig | null;
@@ -100,9 +102,15 @@ type LabStatus = {
   experiments: LabExperiment[];
   operation?: LabOperation;
   ml_runtime?: LabMLRuntime;
+  storage_actions_enabled?: boolean;
 };
 
 type QueueResponse = { queued: boolean; requestId: string; action: string };
+
+let removalRequest: { id: string; experimentId: string; operation: 'preview' | 'quarantine' } | null = null;
+let removalPreview: { experimentId: string; token: string; bytes: number } | null = null;
+let removalSubmitting = false;
+let removalMessage = '';
 
 const PENDING_KEY = 'qnext-intelligence-lab-pending-v1';
 
@@ -171,7 +179,7 @@ function operationLabel(operation?: LabOperation): string {
   return 'Ready';
 }
 
-function card(experiment: LabExperiment, busy: boolean): string {
+function card(experiment: LabExperiment, busy: boolean, actionsEnabled: boolean): string {
   const metrics = experiment.backtest?.metrics ?? {};
   const shadowMetrics = experiment.shadow_summary?.metrics ?? {};
   const canBacktest = experiment.lifecycle_state === 'EXPERIMENT' && !busy;
@@ -180,6 +188,9 @@ function card(experiment: LabExperiment, busy: boolean): string {
     Boolean(experiment.recommendation) &&
     !busy;
   const canCertify = experiment.lifecycle_state === 'SHADOW' && !busy;
+  const removable = experiment.removable === true;
+  const preview = removalPreview?.experimentId === experiment.experiment_id ? removalPreview : null;
+  const canRemove = removable && !busy && !removalSubmitting && !removalRequest;
   const lifecycleGood = ['BACKTESTED', 'SHADOW', 'CERTIFIED'].includes(
     experiment.lifecycle_state,
   );
@@ -271,7 +282,10 @@ function card(experiment: LabExperiment, busy: boolean): string {
         <button class="qil-backtest" type="button" ${canBacktest ? '' : 'disabled'}>Run backtest</button>
         <button class="qil-start-shadow secondary" type="button" ${canStartShadow ? '' : 'disabled'}>Start Shadow</button>
         <button class="qil-certify-shadow secondary" type="button" ${canCertify ? '' : 'disabled'}>Evaluate certification</button>
+        <button class="qil-remove secondary" type="button" title="${removable ? 'Quarantine this experiment; recoverable from Storage' : 'Protected experiment or Shadow-Live history'}" ${canRemove ? '' : 'disabled'}>${preview ? 'Preview again' : 'Remove'}</button>
+        ${preview ? `<button class="qil-confirm-remove secondary" type="button" ${canRemove && actionsEnabled ? '' : 'disabled'}>Confirm remove</button>` : ''}
       </div>
+      ${preview ? `<p class="muted">Selected: ${(preview.bytes / 1048576).toFixed(2)} MiB. Quarantine is reversible; stop QNeXT and external intelligence jobs before confirming.${actionsEnabled ? '' : ' Storage actions are locked.'}</p>` : ''}
     </article>
   `;
 }
@@ -281,11 +295,35 @@ function render(status: LabStatus): void {
   const pending = document.querySelector<HTMLDivElement>('#qil-pending')!;
   const experiments = document.querySelector<HTMLDivElement>('#qil-experiments')!;
   const snapshot = pendingSnapshot();
-  const busy = status.operation?.state === 'QUEUED';
+  const op = status.operation;
+  if (removalRequest && op?.request_id === removalRequest.id && (op.state === 'SUCCESS' || op.state === 'FAILED')) {
+    const selected = removalRequest;
+    const result = op.result;
+    removalRequest = null;
+    if (op.state === 'FAILED') {
+      removalPreview = null;
+      removalMessage = 'Remove failed: ' + (op.error ?? 'unknown error');
+    } else if (selected.operation === 'preview' && result?.experiment_id === selected.experimentId
+        && typeof result.preview_token === 'string' && Array.isArray(result.targets) && result.targets.length === 1) {
+      removalPreview = { experimentId: selected.experimentId, token: result.preview_token, bytes: result.allocated_bytes ?? 0 };
+      removalMessage = 'Preview ready. Confirm remove on the selected experiment.';
+    } else if (selected.operation === 'quarantine' && result?.experiment_id === selected.experimentId && typeof result.batch_id === 'string') {
+      removalPreview = null;
+      removalMessage = 'Experiment quarantined. Restore batch: ' + result.batch_id + '. No disk space reclaimed.';
+    } else {
+      removalPreview = null;
+      removalMessage = 'Unexpected cleanup result; refresh before retrying.';
+    }
+  } else if (removalRequest && op?.request_id && op.request_id !== removalRequest.id && op.state !== 'QUEUED') {
+    removalRequest = null;
+    removalPreview = null;
+    removalMessage = 'Cleanup result superseded; refresh and preview again.';
+  }
+  const busy = status.operation?.state === 'QUEUED' || removalSubmitting || removalRequest !== null;
 
   const runtimeState = status.ml_runtime?.state ?? 'UNKNOWN';
   const runtimeMessage = status.ml_runtime?.message ?? '';
-  state.textContent = `${operationLabel(status.operation)} · ML ${runtimeState}${runtimeMessage ? ` · ${runtimeMessage}` : ''}`;
+  state.textContent = `${removalMessage || operationLabel(status.operation)} · ML ${runtimeState}${runtimeMessage ? ` · ${runtimeMessage}` : ''}`;
   pending.innerHTML = snapshot ? `
     <div class="line">
       <div>
@@ -298,9 +336,15 @@ function render(status: LabStatus): void {
 
   const ordered = [...(status.experiments ?? [])].sort((a, b) => b.created_at_ms - a.created_at_ms);
   experiments.innerHTML = ordered.length
-    ? ordered.map((item) => card(item, busy)).join('')
+    ? ordered.map((item) => card(item, busy, status.storage_actions_enabled === true)).join('')
     : '<p class="muted">No Lab experiments yet.</p>';
 
+  experiments.querySelectorAll<HTMLButtonElement>('.qil-remove, .qil-confirm-remove').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.closest<HTMLElement>('.qil-card')?.dataset.experiment ?? '';
+      if (id) void removeExperiment(id, button.classList.contains('qil-confirm-remove'));
+    });
+  });
   document.querySelector<HTMLButtonElement>('#qil-import')?.addEventListener('click', () => void importPending());
   experiments.querySelectorAll<HTMLButtonElement>('.qil-backtest').forEach((button) => {
     button.addEventListener('click', () => {
@@ -328,6 +372,34 @@ async function load(): Promise<void> {
     render(await request<LabStatus>('/intelligence-lab'));
   } catch (error) {
     state.textContent = `Unavailable: ${(error as Error).message}`;
+  }
+}
+
+async function removeExperiment(experimentId: string, confirm: boolean): Promise<void> {
+  if (removalSubmitting || removalRequest) return;
+  const state = document.querySelector<HTMLSpanElement>('#qil-state')!;
+  const preview = removalPreview;
+  if (confirm && (preview?.experimentId !== experimentId || !window.confirm('Remove this experiment from active Lab use? QNeXT and external intelligence jobs must be stopped. The experiment can be restored from its quarantine batch.'))) return;
+  const operation = confirm ? 'quarantine' : 'preview';
+  removalSubmitting = true;
+  removalPreview = null;
+  document.querySelectorAll<HTMLButtonElement>('#qil-experiments button, #qil-import').forEach(button => { button.disabled = true; });
+  try {
+    const response = await request<QueueResponse>('/intelligence-lab/cleanup', {
+      method: 'POST',
+      body: JSON.stringify({
+        operation, experimentId,
+        ...(confirm ? { previewToken: preview?.token, confirm: 'RESET INTELLIGENCE DATA' } : {}),
+      }),
+    });
+    removalRequest = { id: response.requestId, experimentId, operation };
+    removalMessage = confirm ? 'Removal queued…' : 'Preparing removal preview…';
+  } catch (error) {
+    removalMessage = 'Remove failed: ' + (error as Error).message;
+  } finally {
+    removalSubmitting = false;
+    state.textContent = removalMessage;
+    await load();
   }
 }
 
@@ -432,6 +504,7 @@ function mount(): void {
 
   const style = document.createElement('style');
   style.textContent = `
+    #intelligence-lab-card .qil-remove:not(:disabled),#intelligence-lab-card .qil-confirm-remove:not(:disabled){color:var(--danger,#ef8c84)}
     #intelligence-lab-card .qil-pending{margin:1rem 0;padding:.8rem;border:1px solid rgba(255,255,255,.08);border-radius:.6rem}
     #intelligence-lab-card .qil-indicators{margin:.6rem 0;word-break:break-word}
     #intelligence-lab-card .qil-selection{margin:.45rem 0;padding-top:.45rem;border-top:1px solid rgba(255,255,255,.06)}
