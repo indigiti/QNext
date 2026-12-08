@@ -12,7 +12,6 @@ import signal
 import stat
 import sys
 import tempfile
-import time
 import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
@@ -115,6 +114,8 @@ def candidates(root, p, now, helpers):
                                 or (now.date() - date).days < p["archive_after_days"]):
                             continue
                         info = helpers["eligible"](source, date, now)
+                        if info.st_dev != root.stat().st_dev:
+                            continue
                         _, archive, _ = helpers["paths"](root, interval, day)
                     except (OSError, ValueError):
                         continue
@@ -204,7 +205,7 @@ def log_pass(root, p, now, helpers):
         fd, name = tempfile.mkstemp(prefix=".log-", dir=rotated)
         temp = Path(name)
         try:
-            with helpers["regular_open"](source) as original, os.fdopen(fd, "wb") as output:
+            with os.fdopen(fd, "wb") as output, helpers["regular_open"](source) as original:
                 fingerprint = helpers["identity"](os.fstat(original.fileno()))
                 if fingerprint != helpers["identity"](info):
                     raise ValueError("rotated log changed")
@@ -273,6 +274,21 @@ def sweep(root, p, now):
         level = "CRITICAL" if used >= p["critical_percent"] else "WARNING" if used >= p["warning_percent"] else "NORMAL"
         report = {"schema": "QNEXT.STORAGE.MAINTENANCE/1", "checked_at": now.isoformat(),
                   "state": "RUNNING", "disk_used_percent": used, "capacity_state": level}
+        history = []
+        previous = run / "storage-maintenance.json"
+        if previous.is_file() and not previous.is_symlink():
+            try:
+                with previous.open("rb") as old:
+                    raw = old.read(65537)
+                if len(raw) <= 65536:
+                    prior = json.loads(raw)
+                    if isinstance(prior, dict):
+                        history = prior.get("history", []) if isinstance(prior.get("history"), list) else []
+                        if prior.get("state") in ("COMPLETE", "FAILED"):
+                            history.append({key: prior.get(key) for key in ("checked_at", "state", "research", "logs")})
+            except (OSError, ValueError):
+                pass
+        report["history"] = history[-12:]
         atomic_report(root, report)
         helpers = archive_helpers()
         for key, action in (("research", research_pass), ("logs", log_pass)):
