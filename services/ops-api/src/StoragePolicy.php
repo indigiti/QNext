@@ -21,6 +21,8 @@ final class StoragePolicy
             'log_rotation_enabled' => true,
             'log_expiry_enabled' => false,
             'log_keep_days' => 30,
+            'quant_quarantine_days' => null,
+            'lab_quarantine_days' => null,
             'warning_percent' => 80,
             'critical_percent' => 90,
         ];
@@ -41,6 +43,8 @@ final class StoragePolicy
             || !is_bool($value['log_rotation_enabled'])
             || !is_bool($value['log_expiry_enabled'])
             || !in_array($value['log_keep_days'], [7, 15, 30, 90], true)
+            || !in_array($value['quant_quarantine_days'], [null, 30, 90], true)
+            || !in_array($value['lab_quarantine_days'], [null, 30, 90], true)
             || !is_int($value['warning_percent']) || !is_int($value['critical_percent'])
             || $value['warning_percent'] < 50 || $value['critical_percent'] > 99
             || $value['warning_percent'] >= $value['critical_percent']) {
@@ -73,7 +77,8 @@ final class StoragePolicy
         if ($confirm !== 'APPLY STORAGE POLICY') {
             throw new RuntimeException('explicit storage policy confirmation required');
         }
-        if (($value['raw_days'] !== null || $value['log_expiry_enabled'])
+        if (($value['raw_days'] !== null || $value['log_expiry_enabled']
+            || $value['quant_quarantine_days'] !== null || $value['lab_quarantine_days'] !== null)
             && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
         }
@@ -84,7 +89,14 @@ final class StoragePolicy
 
     public function status(): array
     {
-        $path = $this->root . '/run/storage-maintenance.json';
+        $result = $this->readStatus('storage-maintenance.json');
+        $result['intelligence_retention'] = $this->readStatus('intelligence-retention.json');
+        return $result;
+    }
+
+    private function readStatus(string $name): array
+    {
+        $path = $this->root . '/run/' . $name;
         if (is_link($path) || !is_file($path)) return ['state' => 'NOT_RUN'];
         $raw = @file_get_contents($path, false, null, 0, 65537);
         if ($raw === false || strlen($raw) > 65536) return ['state' => 'UNAVAILABLE'];
