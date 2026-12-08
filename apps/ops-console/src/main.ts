@@ -103,6 +103,7 @@ root.innerHTML = `
           <button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
           <button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
           <button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-purge">Purge backed-up batch</button>
         </div>
         <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
         <div class="card-head storage-days-heading">
@@ -976,6 +977,13 @@ async function queueIntelligenceCleanup(operation: string): Promise<void> {
     payload.batchId = cleanupBatch.value.trim();
     payload.confirm = 'RESTORE INTELLIGENCE DATA';
   }
+  if (operation === 'purge') {
+    const batchId = cleanupBatch.value.trim();
+    if (!/^[0-9a-f]{32}$/.test(batchId)) return;
+    if (window.prompt('Permanently delete quarantine batch ' + batchId + '? Verify an external backup and stop all writers first. Type PURGE BACKED UP INTELLIGENCE DATA.') !== 'PURGE BACKED UP INTELLIGENCE DATA') return;
+    payload.batchId = batchId;
+    payload.confirm = 'PURGE BACKED UP INTELLIGENCE DATA';
+  }
   clearCleanupPreview();
   try {
     const queued = await api.intelligenceCleanup(scope, payload);
@@ -1008,6 +1016,7 @@ document.querySelector('#intelligence-cleanup-preview')!.addEventListener('click
 document.querySelector('#intelligence-cleanup-status')!.addEventListener('click', () => void checkIntelligenceCleanup());
 cleanupReset.addEventListener('click', () => void queueIntelligenceCleanup('quarantine'));
 document.querySelector('#intelligence-cleanup-restore')!.addEventListener('click', () => void queueIntelligenceCleanup('restore'));
+document.querySelector('#intelligence-cleanup-purge')!.addEventListener('click', () => void queueIntelligenceCleanup('purge'));
 
 let latestStorageInventory: StorageDayInventory | null = null;
 
