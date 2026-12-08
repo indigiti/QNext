@@ -703,6 +703,9 @@ reconcile() {
         # Bounded offline retirement, under lifecycle lock. Never stop a live feed.
         nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-backed-up-research >/dev/null 2>&1 || true
       fi
+      if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]]; then
+        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" >/dev/null 2>&1 || true
+      fi
       ;;
     *)
       echo "invalid desired state: $desired" >&2
