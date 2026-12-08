@@ -1,0 +1,193 @@
+package history
+
+import (
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/candle"
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
+)
+
+const (
+	derivedMaxDays        = 7
+	derivedMaxEntries     = 16
+	derivedMaxSourceBytes = 32 * 1024 * 1024
+	derivedCacheTTL       = time.Minute
+)
+
+type derivedDayKey struct {
+	id, timeframe, day string
+}
+
+type derivedDay struct {
+	info os.FileInfo
+	bars []domain.Bar
+	at   time.Time
+}
+
+// DerivedReader is an optional chart-only read adapter. It never replaces
+// persisted bars, repairs sources, writes history or serves a forming day.
+// All other readers (including recovery and parity audits) use Store directly.
+type DerivedReader struct {
+	store *Store
+	mu    sync.Mutex
+	build sync.Mutex
+	cache map[derivedDayKey]derivedDay
+	hits  atomic.Uint64
+	loads atomic.Uint64
+}
+
+func NewDerivedReader(store *Store) *DerivedReader {
+	return &DerivedReader{store: store, cache: make(map[derivedDayKey]derivedDay)}
+}
+
+type DerivedStats struct {
+	Entries int    `json:"entries"`
+	Hits    uint64 `json:"hits"`
+	Loads   uint64 `json:"loads"`
+}
+
+func (r *DerivedReader) Stats() DerivedStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return DerivedStats{Entries: len(r.cache), Hits: r.hits.Load(), Loads: r.loads.Load()}
+}
+
+func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
+	stored, err := r.store.LoadRange(id, target, from, to)
+	sourceTF, supported := pipeline.HistoricalSourceTimeframe(target)
+	// Initial rollout is limited to the established Indian index/synthetic
+	// session family. Other providers need explicit calendar/volume parity.
+	if err != nil || !supported || len(id) > 128 ||
+		!(strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
+		return stored, err
+	}
+	from, to = from.UTC(), to.UTC()
+	day := from.Truncate(24 * time.Hour)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	// Large historical requests retain the original fast path. Clients can
+	// page shorter windows; do not multiply a large request into source scans.
+	if to.After(day.AddDate(0, 0, derivedMaxDays)) {
+		return stored, nil
+	}
+	var extra []domain.Bar
+	for ; day.Before(to) && day.Before(today); day = day.AddDate(0, 0, 1) {
+		// An existing (even empty) target file is authoritative. Never mask
+		// corruption, partial days or revisions with reconstructed records.
+		if !r.targetAbsent(id, target, day) {
+			continue
+		}
+		bars := r.loadDerivedDay(id, sourceTF, target, day)
+		for _, bar := range bars {
+			if !bar.OpenTime.Before(from) && bar.OpenTime.Before(to) {
+				extra = append(extra, bar)
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return stored, nil
+	}
+	// Persisted records win even if a target writer appeared during the read.
+	seen := make(map[int64]bool, len(stored))
+	for _, bar := range stored {
+		seen[bar.OpenTime.UnixMilli()] = true
+	}
+	for _, bar := range extra {
+		if !seen[bar.OpenTime.UnixMilli()] {
+			stored = append(stored, bar)
+		}
+	}
+	sort.Slice(stored, func(i, j int) bool { return stored[i].OpenTime.Before(stored[j].OpenTime) })
+	return stored, nil
+}
+
+func (r *DerivedReader) targetAbsent(id, target string, day time.Time) bool {
+	_, err := os.Lstat(r.store.dayPath(id, target, day))
+	return os.IsNotExist(err)
+}
+
+func sameDerivedFile(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func (r *DerivedReader) cached(key derivedDayKey, info os.FileInfo, now time.Time) ([]domain.Bar, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.cache[key]
+	if !ok || now.Sub(entry.at) >= derivedCacheTTL || !sameDerivedFile(entry.info, info) {
+		delete(r.cache, key)
+		return nil, false
+	}
+	r.hits.Add(1)
+	return entry.bars, true
+}
+
+func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time) []domain.Bar {
+	path := r.store.dayPath(id, sourceTF, day)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > derivedMaxSourceBytes {
+		return nil
+	}
+	key := derivedDayKey{id, target, day.Format("2006-01-02")}
+	now := time.Now()
+	if bars, ok := r.cached(key, info, now); ok {
+		if r.targetAbsent(id, target, day) {
+			return bars
+		}
+		return nil
+	}
+	// Single bounded reconstruction globally; concurrent requests fall back
+	// to persisted history rather than queue unbounded disk work.
+	if !r.build.TryLock() {
+		return nil
+	}
+	defer r.build.Unlock()
+	source, err := r.store.LoadDay(id, sourceTF, day)
+	if err != nil || len(source) == 0 {
+		return nil
+	}
+	policy := candle.New("history-derived-read")
+	for _, bar := range source {
+		policy.ObserveSourceExpiry(domain.Tick{InstrumentID: id, EventTime: bar.OpenTime, SourceExpiry: bar.SourceExpiry})
+	}
+	start, end := policy.InstrumentSessionBounds(id, source[0].OpenTime)
+	step, err := candle.ParseTimeframe(sourceTF)
+	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
+		len(source) != int(end.Sub(start)/step) {
+		return nil
+	}
+	for i, bar := range source {
+		if !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
+			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
+			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
+			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") {
+			return nil
+		}
+	}
+	bars, incomplete, err := pipeline.ReconstructClosedIntraday(id, target, source, policy)
+	after, statErr := os.Lstat(path)
+	if err != nil || incomplete != 0 || len(bars) == 0 || statErr != nil ||
+		!sameDerivedFile(info, after) || !r.targetAbsent(id, target, day) {
+		return nil
+	}
+	r.mu.Lock()
+	if len(r.cache) >= derivedMaxEntries {
+		var oldest derivedDayKey
+		var at time.Time
+		for k, entry := range r.cache {
+			if at.IsZero() || entry.at.Before(at) {
+				oldest, at = k, entry.at
+			}
+		}
+		delete(r.cache, oldest)
+	}
+	r.cache[key] = derivedDay{info: after, bars: bars, at: time.Now()}
+	r.mu.Unlock()
+	r.loads.Add(1)
+	return bars
+}
