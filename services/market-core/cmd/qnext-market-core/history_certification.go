@@ -21,6 +21,8 @@ type historyCertification struct {
 	FullSourceDay   bool                      `json:"full_source_day"`
 	RetireEligible  bool                      `json:"retire_eligible"`
 	ElapsedMS       int64                     `json:"elapsed_ms"`
+	BarsSHA256      string                    `json:"bars_sha256"`
+	CanonicalExact  bool                      `json:"canonical_exact"`
 }
 
 func certifyHistoryDay(store *history.Store, id, target string, day time.Time) (historyCertification, error) {
@@ -67,6 +69,17 @@ func certifyHistoryDay(store *history.Store, id, target string, day time.Time) (
 		return result, err
 	}
 	result.RetireEligible = result.FullSourceDay && result.Parity.Parity
+	if result.RetireEligible {
+		result.BarsSHA256, err = history.HistoryBarsDigest(existing)
+		if err != nil {
+			return result, err
+		}
+		derived, incomplete, reconstructErr := pipeline.ReconstructClosedIntraday(id, target, source, candle.New("offline-history-digest"))
+		if reconstructErr == nil && incomplete == 0 {
+			digest, digestErr := history.HistoryBarsDigest(derived)
+			result.CanonicalExact = digestErr == nil && digest == result.BarsSHA256
+		}
+	}
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	return result, nil
 }
