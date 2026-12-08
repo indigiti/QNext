@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Lossless, bounded offline compression of closed canonical candle days."""
+import datetime as dt
+import fcntl
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import stat
+import sys
+import tempfile
+
+MAX_BYTES = 32 * 1024 * 1024
+MAX_ENTRIES = 20000
+CONFIRM = "CANDLE GZIP READERS AND ROLLBACK VERIFIED"
+
+
+def helpers():
+    path = Path(__file__).with_name("qnext-research-archive")
+    if not path.exists():
+        path = Path(__file__).with_name("qnext_research_archive.py")
+    return runpy.run_path(str(path))
+
+
+def enabled(root, h):
+    marker = root / "config/candle-compression-enabled"
+    if not marker.exists() or marker.is_symlink() or marker.parent.is_symlink():
+        return False
+    with h["regular_open"](marker) as handle:
+        return handle.read(128).decode("utf-8").strip() == CONFIRM
+
+
+def eligible_days(root, now, h):
+    market = root / "storage/market"
+    if not market.is_dir() or market.is_symlink() or market.parent.is_symlink():
+        return []
+    device = root.stat().st_dev
+    result = []
+    entries = 0
+    for symbol in market.iterdir():
+        if symbol.is_symlink() or not symbol.is_dir() or symbol.stat().st_dev != device:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", symbol.name):
+            continue
+        for tf in ("5s", "1m"):
+            lane = symbol / tf
+            if lane.is_symlink() or not lane.is_dir() or lane.stat().st_dev != device:
+                continue
+            for year in lane.iterdir():
+                if not re.fullmatch(r"\d{4}", year.name) or year.is_symlink() or not year.is_dir() or year.stat().st_dev != device:
+                    continue
+                for month in year.iterdir():
+                    if not re.fullmatch(r"\d{2}", month.name) or month.is_symlink() or not month.is_dir() or month.stat().st_dev != device:
+                        continue
+                    for source in month.iterdir():
+                        entries += 1
+                        if entries > MAX_ENTRIES:
+                            raise ValueError("canonical scan exceeds entry budget")
+                        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl", source.name):
+                            continue
+                        try:
+                            date = dt.date.fromisoformat(source.name[:-6])
+                            if date.strftime("%Y/%m") != year.name + "/" + month.name:
+                                continue
+                            info = h["eligible"](source, date, now)
+                        except (ValueError, OSError):
+                            continue
+                        if info.st_dev == device and 0 < info.st_size <= MAX_BYTES:
+                            result.append((date, source))
+    return sorted(result)
+
+
+def compress_day(source, h):
+    before = source.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 0 < before.st_size <= MAX_BYTES:
+        raise ValueError("invalid canonical source")
+    archive = source.with_name(source.name + ".gz")
+    with h["regular_open"](source) as original:
+        fingerprint = h["identity"](os.fstat(original.fileno()))
+        if fingerprint != h["identity"](before):
+            raise ValueError("source changed before opening")
+        if archive.exists() or archive.is_symlink():
+            # A crash after publishing may leave identical copies. An actual
+            # later correction overlay must never be removed here.
+            expected = h["digest"](original)
+            if h["archive_digest"](archive) != expected:
+                return {"state": "CORRECTION_OVERLAY_RETAINED"}
+        else:
+            fd, name = tempfile.mkstemp(prefix=".candle-gzip-", dir=source.parent)
+            temp = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    with gzip.GzipFile(filename="", mode="wb", fileobj=output, compresslevel=6, mtime=0) as packed:
+                        expected = h["digest"](original, packed)
+                    output.flush()
+                    os.fchmod(output.fileno(), 0o640)
+                    os.fsync(output.fileno())
+                if h["archive_digest"](temp) != expected:
+                    raise ValueError("compressed history checksum mismatch")
+                if temp.stat().st_blocks >= before.st_blocks:
+                    return {"state": "NO_SPACE_SAVINGS"}
+                h["stable"](source, original, fingerprint)
+                h["publish_no_replace"](temp, archive)
+            finally:
+                temp.unlink(missing_ok=True)
+        saved = before.st_blocks * 512 - archive.stat().st_blocks * 512
+        if saved <= 0:
+            return {"state": "NO_SPACE_SAVINGS"}
+        h["stable"](source, original, fingerprint)
+        source.unlink()
+        h["sync_directory"](source.parent)
+        return {"state": "COMPRESSED", "sha256": expected[0], "source_bytes": expected[1],
+                "reclaimed_bytes": saved}
+
+
+def sweep(root, now, h):
+    if not enabled(root, h):
+        return {"state": "READER_CERTIFICATION_REQUIRED"}
+    h["check_offline"](root / "run")
+    # Share Admin's day-movement lock. The supervisor lifecycle lock is
+    # held by the caller. No external writers/readers may bypass certification.
+    with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for _, source in eligible_days(root, now, h):
+            # Skip all existing bases; corrections remain append-only.
+            archive = source.with_name(source.name + ".gz")
+            if archive.exists() or archive.is_symlink():
+                continue
+            free = os.statvfs(source.parent)
+            if free.f_bavail * free.f_frsize < source.stat().st_size + 1024**3:
+                return {"state": "LOW_FREE_SPACE"}
+            report = compress_day(source, h)
+            return {**report, "file": str(source.relative_to(root))}
+    return {"state": "NO_ELIGIBLE_DATA"}
+
+
+def main():
+    root = Path(sys.argv[1])
+    if root.is_symlink() or root.resolve(strict=True) == Path("/"):
+        raise ValueError("unsafe private root")
+    root = root.resolve(strict=True)
+    h = helpers()
+    if not enabled(root, h):
+        return
+    run = h["safe_directory"](root, ("run",))
+    status = run / "candle-compression.json"
+    if status.is_symlink():
+        raise ValueError("unsafe status file")
+    now = dt.datetime.now(dt.timezone.utc)
+    if status.exists() and now.timestamp() - status.stat().st_mtime < 900:
+        return
+    try:
+        report = sweep(root, now, h)
+    except (OSError, ValueError) as exc:
+        report = {"state": "FAILED", "error": str(exc)[:500]}
+    report["checked_at"] = now.isoformat()
+    fd, name = tempfile.mkstemp(prefix=".candle-compression-", dir=run)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(report, output)
+            output.flush()
+            os.fchmod(output.fileno(), 0o640)
+            os.fsync(output.fileno())
+        os.replace(name, status)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
