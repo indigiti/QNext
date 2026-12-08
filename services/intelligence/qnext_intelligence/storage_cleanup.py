@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import uuid
 
@@ -212,6 +213,39 @@ def restore(root: Path, scope: str, batch_id: str, confirm: str):
             "notice": "Restored without overwriting active data."}
 
 
+def purge(root: Path, scope: str, batch_id: str, confirm: str):
+    if confirm != "PURGE BACKED UP INTELLIGENCE DATA" or not isinstance(batch_id, str) or not re.fullmatch(r"[0-9a-f]{32}", batch_id):
+        raise ValueError("explicit backup and permanent purge confirmation required")
+    storage, expected = _roots(root, scope)
+    _offline(storage)
+    batch = _directory(_directory(storage / "intelligence-quarantine") / batch_id)
+    manifest = _read_json(batch / "manifest.json")
+    if manifest.get("schema") != "QNEXT.INTELLIGENCE.CLEANUP/1" or manifest.get("scope") != scope or manifest.get("root_name") != expected:
+        raise ValueError("quarantine scope mismatch")
+    targets = manifest.get("targets")
+    if not isinstance(targets, list) or not targets or any(not isinstance(item, str) for item in targets):
+        raise ValueError("invalid quarantine manifest")
+    if scope == "quant":
+        if len(set(targets)) != len(targets) or not set(targets).issubset(QUANT_FILES):
+            raise ValueError("invalid Quant purge targets")
+    else:
+        experiment = manifest.get("experiment_id", "")
+        if not isinstance(experiment, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,96}", experiment) or experiment in {".", ".."} or targets != ["experiments/" + experiment]:
+            raise ValueError("invalid Lab purge target")
+    names = {Path(relative).name for relative in targets}
+    if {p.name for p in batch.iterdir()} != names | {"manifest.json"}:
+        raise ValueError("batch is incomplete, restored or contains unexpected files")
+    entries = _entries(batch, list(batch.iterdir()))
+    # Only the isolated, explicitly selected quarantine batch can be deleted.
+    # External backup and offline job suspension are operator attestations.
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError("safe recursive deletion unavailable")
+    shutil.rmtree(batch)
+    return {"scope": scope, "batch_id": batch_id,
+            "removed_allocated_bytes": sum(row[2] for row in entries),
+            "notice": "Quarantined batch permanently removed. Refresh disk inventory to measure actual reclaimed space."}
+
+
 def process_cleanup(root: Path, scope: str, payload):
     action = payload.get("operation")
     experiment = payload.get("experimentId", "")
@@ -223,4 +257,6 @@ def process_cleanup(root: Path, scope: str, payload):
         return quarantine(root, scope, experiment, payload.get("previewToken", ""), payload.get("confirm", ""))
     if action == "restore":
         return restore(root, scope, payload.get("batchId", ""), payload.get("confirm", ""))
+    if action == "purge":
+        return purge(root, scope, payload.get("batchId", ""), payload.get("confirm", ""))
     raise ValueError("unsupported cleanup operation")
