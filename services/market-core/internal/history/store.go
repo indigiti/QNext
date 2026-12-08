@@ -2,6 +2,7 @@ package history
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,36 +194,59 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 	lock.Lock()
 	defer lock.Unlock()
 
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
+	// A compressed immutable base precedes any later JSONL repair overlay.
+	// Equal revision records in the overlay win, exactly as later JSONL
+	// appends did before compression. Corrupt archives fail closed.
 	latest := make(map[string]domain.Bar)
+	for _, compressed := range []bool{true, false} {
+		name := path
+		if compressed {
+			name += ".gz"
+		}
+		file, err := os.Open(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		err = scanHistoryFile(file, compressed, latest)
+		closeErr := file.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+	}
+	return latest, nil
+}
+
+func scanHistoryFile(file io.Reader, compressed bool, latest map[string]domain.Bar) error {
+	if compressed {
+		reader, err := gzip.NewReader(file)
+		if err != nil {
+			return fmt.Errorf("open compressed history: %w", err)
+		}
+		defer reader.Close()
+		file = reader
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		var record barRecord
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			return nil, fmt.Errorf("decode history record: %w", err)
+			return fmt.Errorf("decode history record: %w", err)
 		}
 		if record.Schema != barRecordSchema && record.Schema != barRecordSchemaV1 {
-			return nil, fmt.Errorf("unsupported history schema %q", record.Schema)
+			return fmt.Errorf("unsupported history schema %q", record.Schema)
 		}
 		bar := record.toBar()
 		if previous, ok := latest[bar.Key()]; !ok || bar.Revision >= previous.Revision {
 			latest[bar.Key()] = bar
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-
-	return latest, nil
+	return scanner.Err()
 }
 
 func sortedBars(latest map[string]domain.Bar) []domain.Bar {
