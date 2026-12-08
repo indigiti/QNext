@@ -11,6 +11,7 @@ use QNext\Ops\PaperProxy;
 use QNext\Ops\LoginThrottle;
 use QNext\Ops\StorageHealth;
 use QNext\Ops\StorageDays;
+use QNext\Ops\StoragePolicy;
 use QNext\Ops\SessionPolicy;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
@@ -18,6 +19,7 @@ require_once dirname(__DIR__) . '/src/IntelligenceControl.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/LoginThrottle.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
+require_once dirname(__DIR__) . '/src/StoragePolicy.php';
 
 const QNEXT_OPS_SESSION_COOKIE = 'qnext_ops_session';
 
@@ -249,6 +251,13 @@ try {
         ['1', 'true', 'yes'],
         true,
     );
+    $storagePolicy = new StoragePolicy($config->privateRoot);
+    if ($method === 'GET' && $path === '/storage-policy') {
+        respond(200, ['policy' => $storagePolicy->read(), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled]);
+    }
+    if ($method === 'POST' && $path === '/storage-policy') {
+        respond(200, ['policy' => $storagePolicy->save(request_body(), $storageActionsEnabled), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
+    }
     $storageDays = new StorageDays($config->privateRoot, $storageActionsEnabled);
     if ($method === 'GET' && $path === '/storage-days') {
         respond(200, $storageDays->inventory());
