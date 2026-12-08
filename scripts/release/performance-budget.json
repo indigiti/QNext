@@ -38,8 +38,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 66000,
-      "budget_reason": "Storage lifecycle: full inventory, cache worker and verified reversible option research archival. Total runtime and all other component limits unchanged."
+      "max_bytes": 83000,
+      "budget_reason": "Storage lifecycle: inventory, verified archive and bounded maintenance/policy worker; total runtime and all other component limits unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,
