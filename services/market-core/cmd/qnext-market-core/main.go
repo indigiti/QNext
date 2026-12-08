@@ -175,6 +175,7 @@ func main() {
 	}
 
 	store := history.New(storageRoot)
+	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	volumeLedger := volumeledger.New(storageRoot)
 	broker := stream.NewBroker(1024, 128)
 	// Reclaim idle replay capacity outside the candle hot path. Every active
