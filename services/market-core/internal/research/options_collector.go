@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -64,6 +65,7 @@ type OptionsCollector struct {
 	spot       float64
 	state      map[string]OptionSnapshot
 	sortedKeys []string
+	intervals  []time.Duration
 	buckets    map[time.Duration]time.Time
 	lastSource int64
 	closed     bool
@@ -86,6 +88,16 @@ func NewOptionsCollectorWithStore(store *JSONLStore) (*OptionsCollector, error) 
 	return newOptionsCollector(store, false)
 }
 
+// OptionSnapshotIntervals controls only option research persistence. The
+// live option state and the independent SYN+ journal are never throttled.
+func OptionSnapshotIntervals() []time.Duration {
+	if strings.TrimSpace(os.Getenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS")) == "15s" {
+		return []time.Duration{15 * time.Second}
+	}
+	// Preserve full capture for unset or unknown configurations.
+	return []time.Duration{time.Second, 15 * time.Second}
+}
+
 func newOptionsCollector(store *JSONLStore, ownsStore bool) (*OptionsCollector, error) {
 	if store == nil {
 		return nil, errors.New("research storage is required")
@@ -94,10 +106,8 @@ func newOptionsCollector(store *JSONLStore, ownsStore bool) (*OptionsCollector, 
 		store:     store,
 		ownsStore: ownsStore,
 		state:     make(map[string]OptionSnapshot),
-		buckets: map[time.Duration]time.Time{
-			time.Second:      {},
-			15 * time.Second: {},
-		},
+		intervals: OptionSnapshotIntervals(),
+		buckets:   make(map[time.Duration]time.Time),
 	}, nil
 }
 
@@ -179,7 +189,7 @@ func (c *OptionsCollector) Close() error {
 	c.closed = true
 
 	var result error
-	for _, interval := range []time.Duration{time.Second, 15 * time.Second} {
+	for _, interval := range c.intervals {
 		bucket := c.buckets[interval]
 		if bucket.IsZero() || len(c.state) == 0 {
 			continue
@@ -197,7 +207,7 @@ func (c *OptionsCollector) Close() error {
 }
 
 func (c *OptionsCollector) rollBuckets(sourceTime time.Time) error {
-	for _, interval := range []time.Duration{time.Second, 15 * time.Second} {
+	for _, interval := range c.intervals {
 		bucket := sourceTime.Truncate(interval)
 		previous := c.buckets[interval]
 		if previous.IsZero() {
