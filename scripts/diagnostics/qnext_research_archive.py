@@ -213,6 +213,25 @@ def operation(root, interval, day, action, confirmed=False, now=None):
             "source_retired": action == "retire"}
 
 
+def check_offline(run):
+    with regular_open(run / "desired-state") as desired:
+        if desired.read(32).strip() != b"stopped":
+            raise ValueError("QNext desired state must be stopped")
+    for name in ("market-core.pid", "data-collector.pid"):
+        path = run / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        with regular_open(path) as source:
+            raw = source.read(32).strip()
+        if not raw.isdigit() or int(raw) <= 1:
+            raise ValueError("invalid runtime PID; check service state")
+        try:
+            os.kill(int(raw), 0)
+        except ProcessLookupError:
+            continue
+        raise ValueError("runtime still active: " + name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -234,6 +253,10 @@ def main():
                          os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640)
             with os.fdopen(fd, "r+") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if args.action in ("retire", "restore"):
+                    if not args.offline_confirmed:
+                        raise ValueError("offline maintenance confirmation required")
+                    check_offline(run)
                 report = operation(root, args.interval, args.utc_day, args.action,
                                    args.offline_confirmed)
         print(json.dumps(report, indent=2))
