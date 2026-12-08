@@ -92,7 +92,18 @@ export interface StorageDayInventory {
   notice: string;
 }
 
+type StorageInventoryCount = { allocated_bytes: number; apparent_bytes: number; files: number };
+export interface FullStorageInventory {
+  checked_at: string;
+  complete: boolean;
+  stale: boolean;
+  total: StorageInventoryCount;
+  depth_two: Array<[string, StorageInventoryCount]>;
+  market_timeframes: Array<[string, StorageInventoryCount]>;
+  expired_raw_preview: StorageInventoryCount & { keep_days: number; cutoff_utc: string };
+}
 export interface StorageHealthSnapshot {
+  full_inventory?: FullStorageInventory | null;
   checked_at: string;
   storage_root: string;
   root_exists: boolean;
