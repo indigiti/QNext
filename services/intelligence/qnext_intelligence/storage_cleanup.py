@@ -68,7 +68,7 @@ def _targets(root: Path, scope: str, experiment_id: str):
         raise ValueError("active Shadow, certified or unknown experiment is protected")
     # Also preserve retired experiments that previously passed certification.
     results = experiment / "results"
-    if results.is_symlink() or (results / "shadow.json").exists() or (experiment / "shadow").exists() or (experiment / "shadow").is_symlink():
+    if results.is_symlink() or (results / "shadow.json").exists() or (results / "shadow.json").is_symlink() or (experiment / "shadow").exists() or (experiment / "shadow").is_symlink():
         raise ValueError("experiment contains Shadow-Live history; protected")
     return [experiment]
 
@@ -135,11 +135,23 @@ def _write_manifest(path: Path, value):
         os.fsync(handle.fileno())
 
 
-def quarantine(root: Path, scope: str, experiment_id: str, token: str, confirm: str):
+def quarantine(root: Path, scope: str, experiment_id: str, token: str, confirm: str, *, isolated_lab: bool = False):
     if confirm != "RESET INTELLIGENCE DATA":
         raise ValueError("explicit reset confirmation required")
     storage, expected = _roots(root, scope)
-    _offline(storage)
+    if isolated_lab:
+        if scope != "lab":
+            raise ValueError("isolated removal is Lab-only")
+        # The only live exception is a single dormant Lab experiment under
+        # the same supervisor lock that serializes Lab actions and Shadow work.
+        run = _directory(storage.parent / "run")
+        lock = _directory(run / "supervisor.lock")
+        owner = lock / "pid"
+        _file_info(owner)
+        if owner.read_text().strip() != str(os.getppid()):
+            raise ValueError("isolated removal requires the owning supervisor")
+    else:
+        _offline(storage)
     report = preview(root, scope, experiment_id)
     if report["preview_token"] != token or not report["targets"]:
         raise ValueError("data changed or no data selected; repeat preview")
