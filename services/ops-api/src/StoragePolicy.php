@@ -95,6 +95,7 @@ final class StoragePolicy
         $result['intelligence_retention'] = $this->readStatus('intelligence-retention.json');
         $result['research_retirement'] = $this->readStatus('research-retirement.json');
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
+        $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
         return $result;
     }
 
