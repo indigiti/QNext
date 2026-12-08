@@ -10,7 +10,8 @@
     },
     "admin": {
       "baseline_bytes": 322463,
-      "max_bytes": 360000
+      "max_bytes": 364000,
+      "budget_reason": "Batch A Admin storage policy UI measured 362074 bytes; narrowly bounded increase."
     },
     "market-core": {
       "baseline_bytes": 8339723,
@@ -30,7 +31,8 @@
     },
     "ops-api": {
       "baseline_bytes": 155649,
-      "max_bytes": 175000
+      "max_bytes": 179000,
+      "budget_reason": "Batch A authenticated storage policy and tests measured 177197 bytes; narrowly bounded increase."
     },
     "config-templates": {
       "baseline_bytes": 7583,
@@ -38,8 +40,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 66000,
-      "budget_reason": "Storage lifecycle: full inventory, cache worker and verified reversible option research archival. Total runtime and all other component limits unchanged."
+      "max_bytes": 83000,
+      "budget_reason": "Storage lifecycle: inventory, verified archive and bounded maintenance/policy worker; total runtime and all other component limits unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,

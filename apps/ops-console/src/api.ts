@@ -103,6 +103,23 @@ export interface FullStorageInventory {
   research_datasets?: Array<[string, StorageInventoryCount]>;
   expired_raw_preview: StorageInventoryCount & { keep_days: number; cutoff_utc: string };
 }
+export interface StoragePolicy {
+  schema: 'QNEXT.STORAGE.POLICY/1';
+  raw_days: number | null;
+  option_sampling: 'inherit' | '1s+15s' | '15s';
+  archive_enabled: boolean;
+  archive_after_days: number;
+  log_rotation_enabled: boolean;
+  log_keep_days: number;
+  warning_percent: number;
+  critical_percent: number;
+}
+export interface StoragePolicyResponse {
+  policy: StoragePolicy;
+  maintenance: Record<string, unknown>;
+  actions_enabled: boolean;
+  activation?: string;
+}
 export interface StorageHealthSnapshot {
   full_inventory?: FullStorageInventory | null;
   checked_at: string;
@@ -502,6 +519,14 @@ export class OpsAPI {
 
   intelligenceCleanupStatus(scope: 'quant' | 'lab'): Promise<{ operation?: { state?: string; action?: string; request_id?: string; error?: string; result?: Record<string, unknown> }; experiments?: Array<{ experiment_id: string; lifecycle_state: string }> }> {
     return this.request(scope === 'quant' ? '/intelligence' : '/intelligence-lab');
+  }
+
+  storagePolicy(): Promise<StoragePolicyResponse> {
+    return this.request<StoragePolicyResponse>('/storage-policy');
+  }
+
+  saveStoragePolicy(policy: StoragePolicy & { confirm?: string }): Promise<StoragePolicyResponse> {
+    return this.request<StoragePolicyResponse>('/storage-policy', { method: 'POST', body: JSON.stringify(policy) });
   }
 
   storageHealth(): Promise<StorageHealthSnapshot> {
