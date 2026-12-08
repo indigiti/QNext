@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from qnext_research_archive import operation
+from qnext_research_archive import check_offline, manifest_path, operation
 
 
 class ResearchArchiveTests(unittest.TestCase):
@@ -47,6 +47,28 @@ class ResearchArchiveTests(unittest.TestCase):
         with self.assertRaises((OSError, ValueError, EOFError)):
             self.run_action("retire", True)
         self.assertEqual(self.source.read_bytes(), self.payload)
+
+    def test_checksum_manifest_is_required(self):
+        self.run_action("archive")
+        manifest_path(self.archive).unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.run_action("retire", True)
+        self.assertTrue(self.source.exists())
+
+    def test_offline_checks(self):
+        run = self.root / "run"
+        run.mkdir()
+        desired = run / "desired-state"
+        desired.write_text("running")
+        with self.assertRaises(ValueError):
+            check_offline(run)
+        desired.write_text("stopped")
+        pid = run / "market-core.pid"
+        pid.write_text(str(os.getpid()))
+        with self.assertRaises(ValueError):
+            check_offline(run)
+        pid.unlink()
+        check_offline(run)
 
     def test_source_changes_never_retire(self):
         self.run_action("archive")
