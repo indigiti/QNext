@@ -10,7 +10,6 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
-import stat
 import tempfile
 
 from . import storage_cleanup as cleanup
