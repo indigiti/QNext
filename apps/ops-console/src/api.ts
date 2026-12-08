@@ -100,6 +100,7 @@ export interface FullStorageInventory {
   total: StorageInventoryCount;
   depth_two: Array<[string, StorageInventoryCount]>;
   market_timeframes: Array<[string, StorageInventoryCount]>;
+  research_datasets?: Array<[string, StorageInventoryCount]>;
   expired_raw_preview: StorageInventoryCount & { keep_days: number; cutoff_utc: string };
 }
 export interface StorageHealthSnapshot {

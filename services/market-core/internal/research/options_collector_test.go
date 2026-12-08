@@ -14,6 +14,7 @@ import (
 )
 
 func TestOptionsCollectorPersistsOneAndFifteenSecondSnapshots(t *testing.T) {
+	t.Setenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS", "")
 	root := t.TempDir()
 	collector, err := NewOptionsCollector(root)
 	if err != nil {
@@ -75,6 +76,43 @@ func TestOptionsCollectorPersistsOneAndFifteenSecondSnapshots(t *testing.T) {
 	fifteen := filepath.Join(root, "research", "options", "15s", "2026", "09", "2026-09-28.jsonl")
 	if _, err := os.Stat(fifteen); err != nil {
 		t.Fatalf("missing 15s snapshot: %v", err)
+	}
+}
+
+func TestOptionsCollectorFifteenSecondOnly(t *testing.T) {
+	t.Setenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS", "15s")
+	root := t.TempDir()
+	collector, err := NewOptionsCollector(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "NSE_FO|NIFTY_TEST_CE"
+	plan := upstox.ResearchPlan{
+		UnderlyingKey: "NSE_INDEX|Nifty 50",
+		Contracts: map[string]upstox.OptionContract{
+			key: {InstrumentKey: key, InstrumentType: "CE", UnderlyingSymbol: "NIFTY", Expiry: "2026-10-01", StrikePrice: 24000},
+		},
+	}
+	base := time.Date(2026, 9, 28, 3, 45, 0, 0, time.UTC)
+	for _, offset := range []time.Duration{time.Second, 2 * time.Second, 16 * time.Second} {
+		if err := collector.Observe(researchEnvelope(base.Add(offset), plan.UnderlyingKey, key, 24010, 123.5), plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := collector.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "research", "options", "1s")); !os.IsNotExist(err) {
+		t.Fatalf("1s option snapshots must not be created: %v", err)
+	}
+	path := filepath.Join(root, "research", "options", "15s", "2026", "09", "2026-09-28.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		t.Fatalf("15s snapshots missing: %v", err)
+	}
+	t.Setenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS", "invalid")
+	if len(OptionSnapshotIntervals()) != 2 {
+		t.Fatal("unknown configuration must preserve full capture")
 	}
 }
 

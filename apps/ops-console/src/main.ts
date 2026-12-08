@@ -889,6 +889,9 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
       <div><span>Expired raw preview (${full.expired_raw_preview.keep_days} days)</span><strong>${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</strong></div>
     </div>
     ${table(full.depth_two)}
+    <h3>Research storage by dataset</h3>
+    <p class="muted">SYN+ recovery journal is protected. Option snapshots are separate from live price formation.</p>
+    ${full.research_datasets ? table(full.research_datasets) : '<p class="muted">Dataset breakdown available after the next updated scan.</p>'}
     <h3>Candle storage by timeframe</h3>
     <p class="muted">Derived files require source coverage and parity verification before removal.</p>
     ${table(full.market_timeframes)}

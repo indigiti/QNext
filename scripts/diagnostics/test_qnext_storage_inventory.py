@@ -47,6 +47,20 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertEqual(report["total"]["allocated_bytes"],
                              sum(row["allocated_bytes"] for _, row in report["categories"]))
 
+    def test_research_dataset_breakdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relative in ("options/1s", "options/15s", "synthetic/1s"):
+                path = root / "storage/research" / relative / "2026/12/2026-12-07.jsonl"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"{}\n")
+            report = inventory(root)
+            groups = dict(report["research_datasets"])
+            self.assertEqual(set(groups), {"options/1s", "options/15s", "synthetic/1s"})
+            self.assertTrue(all(row["files"] == 1 for row in groups.values()))
+            self.assertEqual(sum(row["allocated_bytes"] for row in groups.values()),
+                             sum(p.stat().st_blocks * 512 for p in (root / "storage/research").rglob("*.jsonl")))
+
     def test_atomic_cache_and_refresh_interval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
