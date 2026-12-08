@@ -110,6 +110,7 @@ type QueueResponse = { queued: boolean; requestId: string; action: string };
 let removalRequest: { id: string; experimentId: string; operation: 'preview' | 'quarantine' } | null = null;
 let removalPreview: { experimentId: string; token: string; bytes: number } | null = null;
 let removalSubmitting = false;
+let loadGeneration = 0;
 let removalMessage = '';
 
 const PENDING_KEY = 'qnext-intelligence-lab-pending-v1';
@@ -323,7 +324,8 @@ function render(status: LabStatus): void {
 
   const runtimeState = status.ml_runtime?.state ?? 'UNKNOWN';
   const runtimeMessage = status.ml_runtime?.message ?? '';
-  state.textContent = `${removalMessage || operationLabel(status.operation)} · ML ${runtimeState}${runtimeMessage ? ` · ${runtimeMessage}` : ''}`;
+  document.querySelector<HTMLElement>('#qil-removal-state')!.textContent = removalMessage;
+  state.textContent = `${operationLabel(status.operation)} · ML ${runtimeState}${runtimeMessage ? ` · ${runtimeMessage}` : ''}`;
   pending.innerHTML = snapshot ? `
     <div class="line">
       <div>
@@ -368,20 +370,22 @@ function render(status: LabStatus): void {
 
 async function load(): Promise<void> {
   const state = document.querySelector<HTMLSpanElement>('#qil-state')!;
+  const generation = ++loadGeneration;
   try {
-    render(await request<LabStatus>('/intelligence-lab'));
+    const status = await request<LabStatus>('/intelligence-lab');
+    if (generation === loadGeneration && !removalSubmitting) render(status);
   } catch (error) {
-    state.textContent = `Unavailable: ${(error as Error).message}`;
+    if (generation === loadGeneration) state.textContent = `Unavailable: ${(error as Error).message}`;
   }
 }
 
 async function removeExperiment(experimentId: string, confirm: boolean): Promise<void> {
   if (removalSubmitting || removalRequest) return;
-  const state = document.querySelector<HTMLSpanElement>('#qil-state')!;
   const preview = removalPreview;
   if (confirm && (preview?.experimentId !== experimentId || !window.confirm('Remove this experiment from active Lab use? QNeXT and external intelligence jobs must be stopped. The experiment can be restored from its quarantine batch.'))) return;
   const operation = confirm ? 'quarantine' : 'preview';
   removalSubmitting = true;
+  ++loadGeneration;
   removalPreview = null;
   document.querySelectorAll<HTMLButtonElement>('#qil-experiments button, #qil-import').forEach(button => { button.disabled = true; });
   try {
@@ -398,7 +402,7 @@ async function removeExperiment(experimentId: string, confirm: boolean): Promise
     removalMessage = 'Remove failed: ' + (error as Error).message;
   } finally {
     removalSubmitting = false;
-    state.textContent = removalMessage;
+    document.querySelector<HTMLElement>('#qil-removal-state')!.textContent = removalMessage;
     await load();
   }
 }
@@ -495,6 +499,7 @@ function mount(): void {
     <div class="line"><span class="muted">Runtime</span><span id="qil-state" class="muted">Waiting for admin authentication…</span></div>
     <div id="qil-pending" class="qil-pending"></div>
     <h3>Experiments</h3>
+    <p id="qil-removal-state" class="muted" aria-live="polite"></p>
     <div id="qil-experiments" class="feed-provider-grid"></div>
   `;
 
