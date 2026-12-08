@@ -29,13 +29,13 @@ type derivedDay struct {
 	at   time.Time
 }
 
-// DerivedReader is an optional chart-only read adapter. It never replaces
-// persisted bars, repairs sources, writes history or serves a forming day.
-// All other readers (including recovery and parity audits) use Store directly.
 type HistoricalSourceResolver func(string) (string, bool)
 
 type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) ([]domain.Bar, int, error)
 
+// DerivedReader is an optional chart-only read adapter. It never replaces
+// persisted bars, repairs sources, writes history or serves a forming day.
+// All other readers (including recovery and parity audits) use Store directly.
 type DerivedReader struct {
 	store       *Store
 	resolve     HistoricalSourceResolver
