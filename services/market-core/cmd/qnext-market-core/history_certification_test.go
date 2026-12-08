@@ -22,7 +22,7 @@ func TestHistoryCertificationRequiresWholeSourceSession(t *testing.T) {
 			bar := domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
 				CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
 				Volume: 10, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED", Final: true,
-				Quality: domain.QualityGood, AuthorityProvider: "fixture", SourceSequence: uint64(i+1),
+				Quality: domain.QualityGood, AuthorityProvider: "fixture", SourceSequence: uint64(i + 1),
 				CreatedAt: at.Add(time.Minute)}
 			source = append(source, bar)
 			if err := store.AppendBar(bar); err != nil {
