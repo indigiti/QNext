@@ -17,7 +17,8 @@ import uuid
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
            "option_sampling": "inherit", "archive_enabled": True,
            "archive_after_days": 30, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
-           "log_keep_days": 30, "warning_percent": 80, "critical_percent": 90}
+           "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
+           "warning_percent": 80, "critical_percent": 90}
 DAYS = (7, 15, 30, 90)
 LOG_NAMES = ("market-core.log", "data-collector.log", "intelligence.log", "intelligence-lab.log")
 LOG_PATTERN = re.compile(r"(?:market-core|data-collector|intelligence|intelligence-lab)\.log\.\d{8}T\d{6}Z\.[a-f0-9]{32}\.closed")
@@ -48,6 +49,8 @@ def policy(root):
             or type(p["log_rotation_enabled"]) is not bool
             or type(p["log_expiry_enabled"]) is not bool
             or type(p["log_keep_days"]) is not int or p["log_keep_days"] not in DAYS
+            or any(p[key] is not None and (type(p[key]) is not int or p[key] not in (30, 90))
+                   for key in ("quant_quarantine_days", "lab_quarantine_days"))
             or type(p["warning_percent"]) is not int or type(p["critical_percent"]) is not int
             or not 50 <= p["warning_percent"] < p["critical_percent"] <= 99):
         raise ValueError("invalid storage policy")
@@ -407,10 +410,20 @@ def main():
         elif args.action == "rotate-closed-logs":
             rotate_closed_logs(root, p, now, archive_helpers())
         elif args.action == "retire-backed-up-research":
-            report = retire_backed_up_research(root, p, now, archive_helpers())
-            if report["state"] == "RETIRED_WITH_VERIFIED_BACKUP":
-                report["checked_at"] = now.isoformat()
-                atomic_report_named(root, report, "research-retirement.json")
+            if not p["research_auto_retire"]:
+                return 0
+            status = root / "run/research-retirement.json"
+            if status.is_symlink():
+                raise ValueError("unsafe retirement status")
+            if status.exists() and now.timestamp() - status.stat().st_mtime < 900:
+                return 0
+            atomic_report_named(root, {"state": "RUNNING", "checked_at": now.isoformat()}, "research-retirement.json")
+            try:
+                report = retire_backed_up_research(root, p, now, archive_helpers())
+            except Exception as exc:
+                report = {"state": "FAILED", "error": str(exc)[:500]}
+            report["checked_at"] = now.isoformat()
+            atomic_report_named(root, report, "research-retirement.json")
         else:
             sweep(root, p, now)
     except (OSError, ValueError) as exc:
