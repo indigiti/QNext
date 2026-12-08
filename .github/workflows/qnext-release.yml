@@ -307,6 +307,7 @@ jobs:
           install -m 0750 scripts/diagnostics/qnext_research_archive.py release/private/deploy/qnext-research-archive
           install -m 0750 scripts/diagnostics/qnext_storage_maintenance.py release/private/deploy/qnext-storage-maintenance
           install -m 0750 scripts/diagnostics/qnext_candle_compression.py release/private/deploy/qnext-candle-compression
+          install -m 0750 scripts/diagnostics/qnext_candle_retirement.py release/private/deploy/qnext-candle-retirement
           cp deploy/qnext-market-core.service release/private/deploy/
           cp deploy/qnext-ops.env.example release/private/deploy/
           cp deploy/qnext-runtime.env.example release/private/deploy/
