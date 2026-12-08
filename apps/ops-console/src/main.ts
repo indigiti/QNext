@@ -98,6 +98,7 @@ root.innerHTML = `
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
           <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label><input id="policy-retire" type="checkbox"/> Auto-retire verified, externally backed-up research while stopped</label>
           <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
           <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
           <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
@@ -971,6 +972,7 @@ const policyRaw = document.querySelector<HTMLSelectElement>('#policy-raw')!;
 const policySampling = document.querySelector<HTMLSelectElement>('#policy-sampling')!;
 const policyArchive = document.querySelector<HTMLInputElement>('#policy-archive')!;
 const policyArchiveDays = document.querySelector<HTMLSelectElement>('#policy-archive-days')!;
+const policyRetire = document.querySelector<HTMLInputElement>('#policy-retire')!;
 const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
 const policyLogExpiry = document.querySelector<HTMLInputElement>('#policy-log-expiry')!;
 const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
@@ -991,6 +993,7 @@ async function loadStoragePolicy(): Promise<void> {
     policySampling.value = p.option_sampling;
     policyArchive.checked = p.archive_enabled;
     policyArchiveDays.value = String(p.archive_after_days);
+    policyRetire.checked = p.research_auto_retire;
     policyLogs.checked = p.log_rotation_enabled;
     policyLogExpiry.checked = p.log_expiry_enabled;
     policyLogDays.value = String(p.log_keep_days);
@@ -1008,17 +1011,18 @@ policySave.addEventListener('click', async () => {
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
   const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
   const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
-  if ((raw !== null || policyLogExpiry.checked || labDays !== null || quantDays !== null) && !policyActionsEnabled) {
+  if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !policyActionsEnabled) {
     policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
     return;
   }
-  if (window.prompt('Review retention and sampling. Intelligence quarantine resets dormant data while stopped; suspend external writers. Quarantine does not reclaim disk. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  if (window.prompt('Review retention and sampling. Auto-retire requires archive-compatible consumers and a separate backup mount. Intelligence quarantine resets dormant data while stopped; suspend external writers. Quarantine does not reclaim disk. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   policySave.disabled = true;
   try {
     await api.saveStoragePolicy({
       schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
       option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
       archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
+      research_auto_retire: policyRetire.checked,
       log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
       lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
       warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
