@@ -16,7 +16,7 @@ import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
            "option_sampling": "inherit", "archive_enabled": True,
-           "archive_after_days": 30, "log_rotation_enabled": True, "log_expiry_enabled": False,
+           "archive_after_days": 30, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "warning_percent": 80, "critical_percent": 90}
 DAYS = (7, 15, 30, 90)
 LOG_NAMES = ("market-core.log", "data-collector.log", "intelligence.log", "intelligence-lab.log")
@@ -43,6 +43,7 @@ def policy(root):
             or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
             or p["option_sampling"] not in ("inherit", "1s+15s", "15s")
             or type(p["archive_enabled"]) is not bool
+            or type(p["research_auto_retire"]) is not bool
             or type(p["archive_after_days"]) is not int or p["archive_after_days"] not in DAYS
             or type(p["log_rotation_enabled"]) is not bool
             or type(p["log_expiry_enabled"]) is not bool
@@ -64,7 +65,7 @@ def real_dir(path):
     return path.is_dir() and not path.is_symlink()
 
 
-def atomic_report(root, report):
+def atomic_report_named(root, report, filename):
     run = root / "run"
     fd, name = tempfile.mkstemp(prefix=".storage-maintenance-", dir=run)
     try:
@@ -73,9 +74,13 @@ def atomic_report(root, report):
             handle.flush()
             os.fchmod(handle.fileno(), 0o640)
             os.fsync(handle.fileno())
-        os.replace(name, run / "storage-maintenance.json")
+        os.replace(name, run / filename)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def atomic_report(root, report):
+    atomic_report_named(root, report, "storage-maintenance.json")
 
 
 def off_session(now):
@@ -124,6 +129,82 @@ def candidates(root, p, now, helpers):
     return sorted(result, key=lambda item: (item[0], item[1]))
 
 
+def research_backup_path(root, interval, day, helpers):
+    # Server provisioned, dedicated backup volume. No arbitrary PHP-supplied
+    # destination and no same-filesystem "backup" before source retirement.
+    config = root / "config/research-backup-root"
+    with helpers["regular_open"](config) as handle:
+        raw = handle.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("backup root configuration exceeds limit")
+    base = Path(raw.decode("utf-8").strip())
+    if (not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base
+            or not real_dir(base) or base.stat().st_dev == root.stat().st_dev):
+        raise ValueError("research backup requires a dedicated separate mounted filesystem")
+    date = dt.date.fromisoformat(day)
+    parent = helpers["safe_directory"](base, ("options", interval, date.strftime("%Y"), date.strftime("%m")), create=True)
+    if parent.stat().st_dev != base.stat().st_dev:
+        raise ValueError("unexpected backup mount boundary")
+    return parent / (day + ".jsonl.gz")
+
+
+def backup_verified_archive(root, interval, day, archive, helpers):
+    backup = research_backup_path(root, interval, day, helpers)
+    expected = helpers["manifest_digest"](archive)
+    if helpers["archive_digest"](archive) != expected:
+        raise ValueError("local research archive checksum mismatch")
+    if not backup.exists() and not backup.is_symlink():
+        fs = os.statvfs(backup.parent)
+        if fs.f_bavail * fs.f_frsize < archive.stat().st_size + 1024**3:
+            raise ValueError("insufficient backup filesystem reserve")
+        fd, name = tempfile.mkstemp(prefix=".backup-", dir=backup.parent)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as output, helpers["regular_open"](archive) as source:
+                fingerprint = helpers["identity"](os.fstat(source.fileno()))
+                helpers["digest"](source, output)
+                output.flush()
+                os.fchmod(output.fileno(), 0o640)
+                os.fsync(output.fileno())
+                helpers["stable"](archive, source, fingerprint)
+            if helpers["archive_digest"](temp) != expected:
+                raise ValueError("backup copy checksum mismatch")
+            helpers["publish_no_replace"](temp, backup)
+        finally:
+            temp.unlink(missing_ok=True)
+    if helpers["archive_digest"](backup) != expected:
+        raise ValueError("external backup checksum mismatch")
+    manifest = helpers["manifest_path"](backup)
+    if not manifest.exists() and not manifest.is_symlink():
+        helpers["publish_manifest"](backup, expected)
+    if helpers["manifest_digest"](backup) != expected:
+        raise ValueError("external backup manifest mismatch")
+    return expected
+
+
+def retire_backed_up_research(root, p, now, helpers):
+    # Called under supervisor lock, only during an existing offline window.
+    # Never stop/restart Market Core just to retire history.
+    if not p["archive_enabled"] or not p["research_auto_retire"] or not off_session(now):
+        return {"state": "DISABLED_OR_MARKET_WINDOW"}
+    helpers["check_offline"](root / "run")
+    rows = candidates(root, p, now, helpers)
+    for day, interval, info, archive in rows:
+        if not archive.is_file() or archive.is_symlink():
+            continue
+        lock = root / "run/research-archive.lock"
+        with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            backup = research_backup_path(root, interval, day, helpers)
+            expected = helpers["manifest_digest"](archive)
+            if helpers["manifest_digest"](backup) != expected or helpers["archive_digest"](backup) != expected:
+                raise ValueError("verified separate backup required")
+            helpers["check_offline"](root / "run")
+            result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now)
+            return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval, **result}
+    return {"state": "NO_STAGED_ARCHIVE"}
+
+
 def research_pass(root, p, now, helpers):
     if not p["archive_enabled"]:
         return {"state": "DISABLED"}
@@ -133,6 +214,12 @@ def research_pass(root, p, now, helpers):
     for day, interval, info, archive in rows:
         if archive.exists() or archive.is_symlink():
             # Do not accumulate extra copies until this staged day is resolved.
+            if p["research_auto_retire"]:
+                lock = root / "run/research-archive.lock"
+                with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    backup_verified_archive(root, interval, day, archive, helpers)
+                return {"state": "BACKED_UP_AWAITING_OFFLINE", "day": day, "interval": interval}
             return {"state": "AWAITING_RETIREMENT", "day": day, "interval": interval,
                     "source_bytes": info.st_size, "notice": "Original retained; verify/retire offline with archive utility."}
     if not rows:
@@ -306,7 +393,7 @@ def sweep(root, p, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs"))
+    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research"))
     args = parser.parse_args()
     try:
         root = args.root
@@ -319,6 +406,11 @@ def main():
             print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"])
         elif args.action == "rotate-closed-logs":
             rotate_closed_logs(root, p, now, archive_helpers())
+        elif args.action == "retire-backed-up-research":
+            report = retire_backed_up_research(root, p, now, archive_helpers())
+            if report["state"] == "RETIRED_WITH_VERIFIED_BACKUP":
+                report["checked_at"] = now.isoformat()
+                atomic_report_named(root, report, "research-retirement.json")
         else:
             sweep(root, p, now)
     except (OSError, ValueError) as exc:
