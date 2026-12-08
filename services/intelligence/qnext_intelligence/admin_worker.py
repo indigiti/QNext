@@ -10,6 +10,7 @@ from typing import Any
 from .learning import build_learning_dataset, train_candidate
 from .registry import ModelRegistry
 from .store import ImmutableJSONLStore
+from .storage_cleanup import process_cleanup
 
 
 def _records(root: Path, name: str, identity_field: str) -> list[dict[str, Any]]:
@@ -83,6 +84,8 @@ def process_request(request: dict[str, Any], storage_root: Path) -> dict[str, An
         result = _promote(storage_root, payload)
     elif action == "rollback":
         result = _rollback(storage_root, payload)
+    elif action == "cleanup":
+        result = process_cleanup(storage_root, "quant", payload)
     else:
         raise ValueError("unsupported action")
     return {
