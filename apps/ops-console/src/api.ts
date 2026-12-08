@@ -110,6 +110,7 @@ export interface StoragePolicy {
   archive_enabled: boolean;
   archive_after_days: number;
   log_rotation_enabled: boolean;
+  log_expiry_enabled: boolean;
   log_keep_days: number;
   warning_percent: number;
   critical_percent: number;
