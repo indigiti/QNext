@@ -38,6 +38,8 @@ def _read_json(path: Path):
 def _roots(root: Path, scope: str):
     if scope not in {"quant", "lab"}:
         raise ValueError("unknown cleanup scope")
+    if root.parent.parent.is_symlink():
+        raise ValueError("linked private root")
     storage = _directory(root.parent)
     expected = "intelligence" if scope == "quant" else "intelligence-lab"
     if root.name != expected or storage.name != "storage":
@@ -64,7 +66,8 @@ def _targets(root: Path, scope: str, experiment_id: str):
             or manifest.get("lifecycle_state") not in LAB_ALLOWED):
         raise ValueError("active Shadow, certified or unknown experiment is protected")
     # Also preserve retired experiments that previously passed certification.
-    if (experiment / "results" / "shadow.json").exists() or (experiment / "shadow").exists():
+    results = experiment / "results"
+    if results.is_symlink() or (results / "shadow.json").exists() or (experiment / "shadow").exists() or (experiment / "shadow").is_symlink():
         raise ValueError("experiment contains Shadow-Live history; protected")
     return [experiment]
 
@@ -163,6 +166,52 @@ def quarantine(root: Path, scope: str, experiment_id: str, token: str, confirm: 
             "notice": "Quarantined; restore before reusing these historical datasets. No disk space reclaimed."}
 
 
+def restore(root: Path, scope: str, batch_id: str, confirm: str):
+    if confirm != "RESTORE INTELLIGENCE DATA" or not isinstance(batch_id, str) or not re.fullmatch(r"[0-9a-f]{32}", batch_id):
+        raise ValueError("explicit restore confirmation and batch ID required")
+    storage, expected = _roots(root, scope)
+    _offline(storage)
+    batch = _directory(_directory(storage / "intelligence-quarantine") / batch_id)
+    manifest = _read_json(batch / "manifest.json")
+    if manifest.get("schema") != "QNEXT.INTELLIGENCE.CLEANUP/1" or manifest.get("scope") != scope or manifest.get("root_name") != expected:
+        raise ValueError("quarantine scope mismatch")
+    targets = manifest.get("targets")
+    if not isinstance(targets, list) or not targets or any(not isinstance(item, str) for item in targets):
+        raise ValueError("invalid quarantine manifest")
+    if scope == "quant":
+        if len(set(targets)) != len(targets) or not set(targets).issubset(QUANT_FILES):
+            raise ValueError("invalid Quant restore targets")
+        # A new training generation cannot be mixed with the archived trio.
+        if any((root / name).exists() or (root / name).is_symlink() for name in QUANT_FILES):
+            raise ValueError("active training data exists; reset it separately first")
+    else:
+        experiment = manifest.get("experiment_id", "")
+        if not isinstance(experiment, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,96}", experiment) or experiment in {".", ".."} or targets != ["experiments/" + experiment]:
+            raise ValueError("invalid Lab restore target")
+    _directory(root)
+    pairs = []
+    for relative in targets:
+        destination = root / relative
+        _directory(destination.parent)
+        source = batch / destination.name
+        if destination.exists() or destination.is_symlink():
+            raise ValueError("restore would overwrite active data")
+        _entries(batch, [source])
+        pairs.append((source, destination))
+    moved = []
+    try:
+        for source, destination in pairs:
+            source.rename(destination)
+            moved.append((source, destination))
+    except Exception:
+        for source, destination in reversed(moved):
+            if not source.exists() and destination.exists():
+                destination.rename(source)
+        raise
+    return {"scope": scope, "batch_id": batch_id, "restored": targets,
+            "notice": "Restored without overwriting active data."}
+
+
 def process_cleanup(root: Path, scope: str, payload):
     action = payload.get("operation")
     experiment = payload.get("experimentId", "")
@@ -172,4 +221,6 @@ def process_cleanup(root: Path, scope: str, payload):
         return preview(root, scope, experiment)
     if action == "quarantine":
         return quarantine(root, scope, experiment, payload.get("previewToken", ""), payload.get("confirm", ""))
+    if action == "restore":
+        return restore(root, scope, payload.get("batchId", ""), payload.get("confirm", ""))
     raise ValueError("unsupported cleanup operation")
