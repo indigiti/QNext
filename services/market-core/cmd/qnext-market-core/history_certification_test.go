@@ -18,7 +18,7 @@ func TestHistoryCertificationRequiresWholeSourceSession(t *testing.T) {
 		store := history.New(t.TempDir())
 		var source []domain.Bar
 		for i := 0; i < count; i++ {
-			at := open.Add(time.Duration(i)*time.Minute)
+			at := open.Add(time.Duration(i) * time.Minute)
 			bar := domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
 				CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
 				Volume: 10, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED", Final: true,
