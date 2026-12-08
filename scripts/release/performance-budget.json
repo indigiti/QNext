@@ -10,8 +10,8 @@
     },
     "admin": {
       "baseline_bytes": 322463,
-      "max_bytes": 364000,
-      "budget_reason": "Batch A Admin storage policy UI measured 362074 bytes; narrowly bounded increase."
+      "max_bytes": 368000,
+      "budget_reason": "Storage automation policy UI; narrowly bounded increase."
     },
     "market-core": {
       "baseline_bytes": 8339723,
@@ -23,7 +23,8 @@
     },
     "intelligence": {
       "baseline_bytes": 208227,
-      "max_bytes": 235000
+      "max_bytes": 242000,
+      "budget_reason": "Bounded offline dormant intelligence retention worker; total runtime cap unchanged."
     },
     "strategy-lab": {
       "baseline_bytes": 47554,
@@ -31,8 +32,8 @@
     },
     "ops-api": {
       "baseline_bytes": 155649,
-      "max_bytes": 179000,
-      "budget_reason": "Batch A authenticated storage policy and tests measured 177197 bytes; narrowly bounded increase."
+      "max_bytes": 181000,
+      "budget_reason": "Storage automation policy validation and status; narrowly bounded increase."
     },
     "config-templates": {
       "baseline_bytes": 7583,
