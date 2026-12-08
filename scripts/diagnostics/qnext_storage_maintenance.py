@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Bounded storage maintenance; never automatically retires research journals."""
+import argparse
+import datetime as dt
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import stat
+import sys
+import tempfile
+import time
+import uuid
+
+DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
+           "option_sampling": "inherit", "archive_enabled": False,
+           "archive_after_days": 30, "log_rotation_enabled": False,
+           "log_keep_days": 30, "warning_percent": 80, "critical_percent": 90}
+DAYS = (7, 15, 30, 90)
+LOG_NAMES = ("market-core.log", "data-collector.log", "intelligence.log", "intelligence-lab.log")
+LOG_PATTERN = re.compile(r"(?:market-core|data-collector|intelligence|intelligence-lab)\.log\.\d{8}T\d{6}Z\.[a-f0-9]{32}\.closed")
+MIN_FREE = 10 * 1024**3
+MAX_ENTRIES = 10000
+
+
+def policy(root):
+    path = root / "config/storage-policy.json"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("unsafe policy path")
+    if not path.exists():
+        return dict(DEFAULT)
+    with path.open("rb") as handle:
+        raw = handle.read(8193)
+    if len(raw) > 8192:
+        raise ValueError("storage policy exceeds size limit")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or set(data) - set(DEFAULT):
+        raise ValueError("unknown policy fields")
+    p = {**DEFAULT, **data}
+    if (p["schema"] != DEFAULT["schema"]
+            or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
+            or p["option_sampling"] not in ("inherit", "1s+15s", "15s")
+            or type(p["archive_enabled"]) is not bool
+            or type(p["archive_after_days"]) is not int or p["archive_after_days"] not in DAYS
+            or type(p["log_rotation_enabled"]) is not bool
+            or type(p["log_keep_days"]) is not int or p["log_keep_days"] not in DAYS
+            or type(p["warning_percent"]) is not int or type(p["critical_percent"]) is not int
+            or not 50 <= p["warning_percent"] < p["critical_percent"] <= 99):
+        raise ValueError("invalid storage policy")
+    return p
+
+
+def archive_helpers():
+    sibling = Path(__file__).with_name("qnext-research-archive")
+    if not sibling.exists():
+        sibling = Path(__file__).with_name("qnext_research_archive.py")
+    return runpy.run_path(str(sibling))
+
+
+def real_dir(path):
+    return path.is_dir() and not path.is_symlink()
+
+
+def atomic_report(root, report):
+    run = root / "run"
+    fd, name = tempfile.mkstemp(prefix=".storage-maintenance-", dir=run)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(report, handle)
+            handle.flush()
+            os.fchmod(handle.fileno(), 0o640)
+            os.fsync(handle.fileno())
+        os.replace(name, run / "storage-maintenance.json")
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def off_session(now):
+    local = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    # Conservative window includes expiry/cash closing extensions.
+    return local.weekday() >= 5 or local.hour < 9 or local.hour >= 17
+
+
+def candidates(root, p, now, helpers):
+    storage = root / "storage"
+    research = storage / "research"
+    options = research / "options"
+    if not all(real_dir(path) for path in (storage, research, options)):
+        return []
+    result = []
+    count = 0
+    for interval in ("1s", "15s"):
+        lane = options / interval
+        if not real_dir(lane):
+            continue
+        for year in sorted(lane.iterdir()):
+            if not real_dir(year) or not re.fullmatch(r"\d{4}", year.name):
+                continue
+            for month in sorted(year.iterdir()):
+                if not real_dir(month) or not re.fullmatch(r"\d{2}", month.name):
+                    continue
+                for source in sorted(month.iterdir()):
+                    count += 1
+                    if count > MAX_ENTRIES:
+                        raise ValueError("research scan exceeds bounded entry count")
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl", source.name):
+                        continue
+                    day = source.name[:-6]
+                    try:
+                        date = dt.date.fromisoformat(day)
+                        if (date.strftime("%Y/%m") != year.name + "/" + month.name
+                                or (now.date() - date).days < p["archive_after_days"]):
+                            continue
+                        info = helpers["eligible"](source, date, now)
+                        _, archive, _ = helpers["paths"](root, interval, day)
+                    except (OSError, ValueError):
+                        continue
+                    result.append((day, interval, info, archive))
+    return sorted(result, key=lambda item: (item[0], item[1]))
+
+
+def research_pass(root, p, now, helpers):
+    if not p["archive_enabled"]:
+        return {"state": "DISABLED"}
+    if not off_session(now):
+        return {"state": "MARKET_WINDOW"}
+    rows = candidates(root, p, now, helpers)
+    for day, interval, info, archive in rows:
+        if archive.exists() or archive.is_symlink():
+            # Do not accumulate extra copies until this staged day is resolved.
+            return {"state": "AWAITING_RETIREMENT", "day": day, "interval": interval,
+                    "source_bytes": info.st_size, "notice": "Original retained; verify/retire offline with archive utility."}
+    if not rows:
+        return {"state": "NO_ELIGIBLE_DATA"}
+    day, interval, info, archive = rows[0]
+    fs = os.statvfs(root)
+    if fs.f_bavail * fs.f_frsize < info.st_size + MIN_FREE:
+        return {"state": "LOW_FREE_SPACE", "day": day, "interval": interval}
+    lock = root / "run/research-archive.lock"
+    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"state": "BUSY"}
+        result = helpers["operation"](root, interval, day, "archive", now=now)
+    return {"state": "ARCHIVED_ORIGINAL_RETAINED", "day": day, "interval": interval, **result,
+            "reclaimed_bytes": 0}
+
+
+def rotate_closed_logs(root, p, now, helpers):
+    # Called only by stopped supervisor while holding its existing lock.
+    if not p["log_rotation_enabled"]:
+        return
+    helpers["check_offline"](root / "run")
+    logs = root / "logs"
+    if not real_dir(logs):
+        return
+    rotated = logs / "rotated"
+    rotated.mkdir(mode=0o750, exist_ok=True)
+    if not real_dir(rotated):
+        raise ValueError("unsafe rotated log directory")
+    for name in LOG_NAMES:
+        source = logs / name
+        if not source.exists() or source.is_symlink():
+            continue
+        info = source.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size < 32 * 1024**2:
+            continue
+        destination = rotated / (name + "." + now.strftime("%Y%m%dT%H%M%SZ") + "." + uuid.uuid4().hex + ".closed")
+        os.rename(source, destination)
+        helpers["sync_directory"](rotated)
+        helpers["sync_directory"](logs)
+
+
+def log_pass(root, p, now, helpers):
+    if not p["log_rotation_enabled"]:
+        return {"state": "DISABLED"}
+    if not off_session(now):
+        return {"state": "MARKET_WINDOW"}
+    logs = root / "logs"
+    rotated = logs / "rotated"
+    if not real_dir(logs) or not real_dir(rotated):
+        return {"state": "NO_ROTATED_LOGS"}
+    import gzip
+    files = sorted(rotated.iterdir())
+    if len(files) > MAX_ENTRIES:
+        raise ValueError("rotated log scan exceeds bounded entry count")
+    for source in files:
+        if not LOG_PATTERN.fullmatch(source.name):
+            continue
+        info = source.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or now.timestamp() - info.st_mtime < 86400):
+            continue
+        archive = source.with_name(source.name + ".gz")
+        if archive.exists() or archive.is_symlink():
+            return {"state": "EXISTING_ARCHIVE_REVIEW", "file": source.name}
+        fs = os.statvfs(root)
+        if fs.f_bavail * fs.f_frsize < info.st_size + MIN_FREE:
+            return {"state": "LOW_FREE_SPACE"}
+        fd, name = tempfile.mkstemp(prefix=".log-", dir=rotated)
+        temp = Path(name)
+        try:
+            with helpers["regular_open"](source) as original, os.fdopen(fd, "wb") as output:
+                fingerprint = helpers["identity"](os.fstat(original.fileno()))
+                if fingerprint != helpers["identity"](info):
+                    raise ValueError("rotated log changed")
+                with gzip.GzipFile(filename="", mode="wb", fileobj=output, compresslevel=6, mtime=0) as packed:
+                    expected = helpers["digest"](original, packed)
+                output.flush()
+                os.fchmod(output.fileno(), 0o640)
+                os.fsync(output.fileno())
+                if helpers["archive_digest"](temp) != expected:
+                    raise ValueError("log archive verification failed")
+                helpers["stable"](source, original, fingerprint)
+                helpers["publish_no_replace"](temp, archive)
+                helpers["publish_manifest"](archive, expected)
+                helpers["stable"](source, original, fingerprint)
+                source.unlink()
+                helpers["sync_directory"](rotated)
+            return {"state": "COMPRESSED", "file": archive.name,
+                    "reclaimed_bytes": max(0, info.st_blocks * 512 - archive.stat().st_blocks * 512
+                                           - helpers["manifest_path"](archive).stat().st_blocks * 512)}
+        finally:
+            temp.unlink(missing_ok=True)
+    for archive in files:
+        if not archive.name.endswith(".gz") or not LOG_PATTERN.fullmatch(archive.name[:-3]):
+            continue
+        info = archive.lstat()
+        manifest = helpers["manifest_path"](archive)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or now.timestamp() - info.st_mtime < p["log_keep_days"] * 86400
+                or not manifest.is_file() or manifest.is_symlink()
+                or archive.with_name(archive.name[:-3]).exists()
+                or archive.with_name(archive.name[:-3]).is_symlink()):
+            continue
+        # Only rotate-produced, verified diagnostic archives are eligible.
+        if helpers["archive_digest"](archive) != helpers["manifest_digest"](archive):
+            raise ValueError("rotated log checksum mismatch")
+        size = info.st_blocks * 512 + manifest.stat().st_blocks * 512
+        archive.unlink()
+        manifest.unlink()
+        helpers["sync_directory"](rotated)
+        return {"state": "EXPIRED", "file": archive.name, "reclaimed_bytes": size}
+    return {"state": "NO_ELIGIBLE_LOGS"}
+
+
+def sweep(root, p, now):
+    run = root / "run"
+    if not real_dir(run):
+        raise ValueError("unsafe run directory")
+    lock = run / "storage-maintenance.lock"
+    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            last = float(handle.read(64))
+        except ValueError:
+            last = 0
+        if 0 <= now.timestamp() - last < 3600:
+            return
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(now.timestamp()))
+        handle.flush()
+        fs = os.statvfs(root)
+        used = round(100 * (fs.f_blocks - fs.f_bfree) / max(1, fs.f_blocks), 2)
+        level = "CRITICAL" if used >= p["critical_percent"] else "WARNING" if used >= p["warning_percent"] else "NORMAL"
+        report = {"schema": "QNEXT.STORAGE.MAINTENANCE/1", "checked_at": now.isoformat(),
+                  "state": "RUNNING", "disk_used_percent": used, "capacity_state": level}
+        atomic_report(root, report)
+        helpers = archive_helpers()
+        for key, action in (("research", research_pass), ("logs", log_pass)):
+            try:
+                report[key] = action(root, p, now, helpers)
+            except Exception as exc:
+                report[key] = {"state": "FAILED", "error": str(exc)[:500]}
+        report["state"] = "FAILED" if any(report[key]["state"] == "FAILED" for key in ("research", "logs")) else "COMPLETE"
+        atomic_report(root, report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs"))
+    args = parser.parse_args()
+    try:
+        root = args.root
+        if root.is_symlink() or root.resolve(strict=True) == Path("/"):
+            raise ValueError("unsafe private root")
+        root = root.resolve(strict=True)
+        p = policy(root)
+        now = dt.datetime.now(dt.timezone.utc)
+        if args.action == "runtime-env":
+            print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"])
+        elif args.action == "rotate-closed-logs":
+            rotate_closed_logs(root, p, now, archive_helpers())
+        else:
+            sweep(root, p, now)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    def interrupted(signum, frame):
+        raise TimeoutError("storage maintenance exceeded time budget")
+    signal.signal(signal.SIGTERM, interrupted)
+    sys.exit(main())
