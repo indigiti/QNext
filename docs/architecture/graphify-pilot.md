@@ -96,3 +96,7 @@ The five missing license metadata fields were checked against exact-version upst
 - https://github.com/pypa/pip-audit/blob/v2.10.1/LICENSE
 
 This is an upstream source license check, not formal legal approval or review of every bundled wheel notice. Existing CI license metadata and notices must be retained. The pilot CI now emits wheel hashes for a reviewed hash-pinned follow-up; generated hashes alone are not yet a committed enforcement lock. It checks five known TypeScript imports in the actual QNext graph and invokes the existing release workflow for an immutable pre-merge candidate. Compare its runtime component inventory to the base release; no graph is published or deployed.
+
+## Hash enforcement follow-up
+
+The CI requirements file now contains 60 exact versions and matching wheel SHA-256 hashes from the two successful December 10 runs. The bootstrap pip and complete environment both use --require-hashes and wheel-only installation. The lock is scoped to CPython 3.12 Linux x86_64; platform or version changes require reviewed regeneration. See graphify-ga-audit.md for the read-only audit baseline. This does not replace human review of bundled notices or establish live performance.

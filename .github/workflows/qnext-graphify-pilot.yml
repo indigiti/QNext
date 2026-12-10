@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/graphify/**'
       - 'docs/architecture/graphify-pilot.md'
+      - 'docs/architecture/graphify-ga-audit.md'
       - 'AGENTS.md'
       - 'apps/**'
       - 'services/**'
@@ -44,7 +45,7 @@ jobs:
           print(json.dumps({"changed_modules":sorted({module(p) for p in paths}),"protected_paths_changed":[p for p in paths if p.startswith(PROTECTED)],"graph_review":"opt in with graphify-certify label; scope report is not a dependency graph"},indent=2))
           PY
       - name: Confirm pilot changes are outside runtime packaging
-        if: github.event_name == 'pull_request' && github.head_ref == 'dev/graphify-architecture-pilot'
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'dev/graphify-')
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -53,15 +54,15 @@ jobs:
           import os, subprocess
           changed=subprocess.check_output(["git","diff","--no-renames","--name-only","-z",os.environ["BASE"],os.environ["HEAD"]]).decode().split("\0")
           allowed={"AGENTS.md","docs/architecture/graphify-pilot.md",".github/workflows/qnext-graphify-pilot.yml"}
-          assert all(p in allowed or p.startswith("tools/graphify/") for p in changed if p), "unexpected runtime or release change"
+          assert all(p in allowed or p.startswith("tools/graphify/") or p == "docs/architecture/graphify-ga-audit.md" for p in changed if p), "unexpected runtime or release change"
           print("Development-only path isolation: PASS")
           PY
   certify:
     # No execution of third-party packages on fork PRs. No write token, secrets,
     # cache sharing, graph uploads, or production deployment.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dev/graphify-architecture-pilot' || contains(github.event.pull_request.labels.*.name, 'graphify-certify')))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'dev/graphify-') || contains(github.event.pull_request.labels.*.name, 'graphify-certify')))
     needs: inventory
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -77,24 +78,11 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/graphify-venv"
           V="$RUNNER_TEMP/graphify-venv/bin"
-          "$V/python" -m pip install --only-binary=:all: 'pip==26.3.1'
-          "$V/python" -m pip install --dry-run --ignore-installed --only-binary=:all: --report "$RUNNER_TEMP/graphify-wheel-report.json" -r tools/graphify/requirements-ci.txt
-          "$V/python" - <<'PY'
-          import json,os,re
-          from pathlib import Path
-          report=json.loads((Path(os.environ["RUNNER_TEMP"])/"graphify-wheel-report.json").read_text())
-          rows=[]
-          for item in report["install"]:
-              m=item["metadata"]
-              h=item["download_info"]["archive_info"]["hashes"]["sha256"]
-              assert re.fullmatch("[0-9a-f]{64}",h)
-              rows.append(m["name"]+"=="+m["version"]+" --hash=sha256:"+h)
-          assert len(rows)==60, "unexpected resolved wheel count"
-          print("BEGIN_GRAPHIFY_WHEEL_LOCK")
-          print("\n".join(sorted(rows,key=str.lower)))
-          print("END_GRAPHIFY_WHEEL_LOCK")
-          PY
-          "$V/python" -m pip install --only-binary=:all: -r tools/graphify/requirements-ci.txt
+          test "$(uname -m)" = x86_64
+          grep '^pip==' tools/graphify/requirements-ci.txt > "$RUNNER_TEMP/graphify-pip-bootstrap.txt"
+          "$V/python" -m pip --isolated install --require-hashes --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple -r "$RUNNER_TEMP/graphify-pip-bootstrap.txt"
+          "$V/python" -m pip --isolated install --require-hashes --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple -r tools/graphify/requirements-ci.txt
+          echo "Graphify hash-pinned wheel installation: PASS"
           "$V/pip" check
           "$V/pip" freeze --all > "$RUNNER_TEMP/graphify-resolved.txt"
           "$V/pip-audit" --local --strict
@@ -122,6 +110,7 @@ jobs:
           else
             offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85 --minimum-file-edges 1
           fi
+          offline "$V/python" tools/graphify/audit_baseline.py --graph "$RUNNER_TEMP/qnext-graph-warm" --source-audit "$RUNNER_TEMP/qnext-source-audit.json"
           offline "$V/python" - "$RUNNER_TEMP/qnext-graph-warm" <<'PY'
           import sys
           from pathlib import Path
@@ -145,5 +134,5 @@ jobs:
               assert size<=256*1024*1024, "graph output budget exceeded"
           PY
   release-candidate:
-    if: github.event_name == 'pull_request' && github.head_ref == 'dev/graphify-architecture-pilot' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'dev/graphify-') && github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/qnext-release.yml
