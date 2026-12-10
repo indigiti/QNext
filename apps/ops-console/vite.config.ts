@@ -1,10 +1,9 @@
-import { defineConfig, searchForWorkspaceRoot } from 'vite';
-import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: '/qnext/admin/',
   server: {
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../shared', import.meta.url))] },
+    fs: { allow: ['.', '../shared'] },
   },
   build: {
     outDir: 'dist',

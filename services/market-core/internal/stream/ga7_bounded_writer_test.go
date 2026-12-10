@@ -88,11 +88,12 @@ func TestWebSocketOversizedRequestReleasesSubscriptions(t *testing.T) {
 	if err := conn.ReadJSON(&message); err != nil || message.Op != "subscribed" {
 		t.Fatalf("subscription failed: %+v %v", message, err)
 	}
-	if err := conn.WriteMessage(websocket.TextMessage, []byte(strings.Repeat("x", streamReadLimit+1))); err != nil {
+	payload := `{"op":"heartbeat","symbol":"` + strings.Repeat("x", streamReadLimit+1) + `"}`
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(payload)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := conn.ReadMessage(); err == nil {
-		t.Fatal("oversized message did not close the connection")
+	if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		t.Fatalf("oversized message did not trigger read limit: %v", err)
 	}
 	deadline := time.After(2 * time.Second)
 	ticker := time.NewTicker(5 * time.Millisecond)
