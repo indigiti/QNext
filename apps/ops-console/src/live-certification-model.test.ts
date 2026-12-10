@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { buildCertification, certificationSummary, type CertificationInput } from './live-certification-model';
+import type { FlowHealth, FlowFeed } from './system-flow-model';
+import type { OpsStatus } from './api';
+
+const now = 1_800_000_000_000;
+const symbol = 'QNEXT:NIFTY-SYN+';
+const core = 'a'.repeat(40), release = 'b'.repeat(40);
+const health: FlowHealth = { instrument_id: symbol, symbol: 'NIFTY-SYN+', status: 'HEALTHY',
+  session_start_ms: now - 60_000, session_end_ms: now + 60_000,
+  expected: 12, present: 12, missing: 0, degraded: 0, healthy_pct: 100, last_5s_ms: now - 5000 };
+const feed: FlowFeed = { live_configured: true, telemetry: {
+  synthetics: { [symbol]: { quality: 'GOOD', snapshot_at_ms: now - 1000 } },
+  system_flow: { upstox: { stage: 'CONNECTED', last_frame_ms: now - 1000 }, shared_research: { stage: 'OPTION_FRAMES_RECEIVED' } },
+  runtime: { history: { persistence: { pending: 0, queued: 0, capacity: 4096, flush_lag_ms: 0 } } }
+}, live_integrity: { enabled: true, audit_dropped: 0, persist_errors: 0,
+  series_evidence: { [symbol + '|1m']: { final_events: 3, last_final_open_ms: now - 60_000 } } } };
+const status = { marketCore: { health: { ok: true }, ready: { ok: true }, version: { ok: true, body: { commit: core } } } } as OpsStatus;
+const input: CertificationInput = { now, symbol, health, healthGeneratedAt: now, feed, status, identityAt: now,
+  manifest: { schema: 'QNEXT.RELEASE/1', commit: release, version: release.slice(0,12), component_identity: { market_core: { source_commit: core } } } };
+const row = (id: string, overrides: Partial<CertificationInput> = {}) => buildCertification({ ...input, ...overrides }).find(r => r.id === id)!;
+
+describe('Q10 evidence panel', () => {
+  it('compares running core source identity rather than overall release commit', () => {
+    expect(row('identity').state).toBe('live');
+    expect(row('identity', { status: { ...status, marketCore: { ...status.marketCore,
+      version: { ok: true, body: { commit: 'c'.repeat(40) } } } } }).state).toBe('fault');
+  });
+  it('rejects stale or missing identity and wrong manifest', () => {
+    expect(row('identity', { identityAt: now - 91_000 }).state).toBe('unknown');
+    expect(row('identity', { manifest: { commit: release } }).state).toBe('unknown');
+  });
+  it('reports healthy finalized coverage separately from price and publication', () => {
+    expect(row('storage5s').state).toBe('live');
+    expect(row('price').state).toBe('live');
+    expect(row('publish1m').state).toBe('live');
+    expect(row('publish1m').detail).toContain('not a disk check');
+    expect(row('volume').state).toBe('unknown');
+    expect(row('browser').state).toBe('unknown');
+    expect(certificationSummary(buildCertification(input)).state).toBe('unknown');
+  });
+  it('uses server session end, even when historical coverage is HEALTHY', () => {
+    const closed = { ...health, session_end_ms: now - 1 };
+    expect(row('session', { health: closed }).state).toBe('closed');
+    expect(row('price', { health: closed }).state).toBe('closed');
+    expect(row('storage5s', { health: closed }).state).toBe('closed');
+  });
+  it('keeps missing candles visible after the market closes', () => {
+    expect(row('storage5s', { health: { ...health, session_end_ms: now - 1, present: 11, missing: 1 } }).state).toBe('degraded');
+  });
+  it('rejects stale, mismatched, malformed and future coverage samples', () => {
+    expect(row('storage5s', { healthGeneratedAt: now - 31_000 }).state).toBe('unknown');
+    expect(row('storage5s', { healthGeneratedAt: now + 6000 }).state).toBe('unknown');
+    expect(row('storage5s', { health: { ...health, instrument_id: 'other' } }).state).toBe('unknown');
+    expect(row('storage5s', { health: { ...health, present: 13 } }).state).toBe('unknown');
+  });
+  it('does not infer open session from missing calendar', () => {
+    expect(row('session', { health: { ...health, session_end_ms: undefined } }).state).toBe('unknown');
+    expect(row('price', { health: undefined }).state).toBe('unknown');
+  });
+  it('treats pre-session and first bucket as waiting', () => {
+    expect(row('session', { health: { ...health, session_start_ms: now + 1000, status: 'WAITING' } }).state).toBe('waiting');
+    expect(row('session', { health: { ...health, status: 'WAITING', expected: 0, present: 0 } }).state).toBe('waiting');
+  });
+  it('retains volume alerts and refuses incomplete monitor evidence', () => {
+    expect(row('volume', { feed: { ...feed, live_integrity: { ...feed.live_integrity,
+      recent: [{ instrument_id: symbol, kind: 'SYN_FUTURES_VOLUME_LAG', at_ms: now - 1000 }] } } }).state).toBe('degraded');
+    expect(row('publish1m', { feed: { ...feed, live_integrity: { ...feed.live_integrity, audit_dropped: 1 } } }).state).toBe('unknown');
+  });
+  it('reports queue pressure independent of market session and fails closed for missing counters', () => {
+    const pressure: FlowFeed = { telemetry: { runtime: { history: { persistence: { pending: 4096, queued: 4096, capacity: 4096, flush_lag_ms: 100 } } } } };
+    expect(row('queue', { feed: pressure }).state).toBe('degraded');
+    expect(row('queue', { feed: undefined }).state).toBe('unknown');
+  });
+  it('does not count cumulative counters as interval certification', () => {
+    expect(row('rest', { feed: { telemetry: { runtime: { http_bars: { completed: 100, server_errors: 0 } } } } }).state).toBe('unknown');
+    expect(row('wss').state).toBe('unknown');
+  });
+});

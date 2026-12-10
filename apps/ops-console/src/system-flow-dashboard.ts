@@ -1,5 +1,7 @@
 import { readLiveFeed } from './live-feed-snapshot';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
+import { OpsAPI, type OpsStatus } from './api';
+import { buildCertification, certificationSummary, type ReleaseManifest } from './live-certification-model';
 import './system-flow-dashboard.css';
 
 const esc = (value: unknown): string => String(value ?? '—').replace(/&/g, '&amp;')
@@ -18,6 +20,12 @@ let healthError = '';
 let catalogError = '';
 let lastHealthSymbol = '';
 let initialized = false;
+let releaseManifest: ReleaseManifest | undefined;
+let opsStatus: OpsStatus | undefined;
+let identityAt = 0;
+let identityAttempt = 0;
+const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher: (input, init) =>
+  fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }) });
 
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
@@ -36,6 +44,12 @@ export function systemFlowMarkup(): string {
       <div><small>Research persistence</small><strong id="flow-research-writes">Not observed</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
+    <section class="flow-certification" aria-label="Live acceptance evidence">
+      <h3>Live acceptance · selected instrument</h3>
+      <p id="flow-cert-summary" class="flow-incident" role="status" data-state="unknown">Waiting for evidence.</p>
+      <div class="flow-sideband flow-cert-rows" id="flow-cert-rows"></div>
+      <p class="flow-note">Evidence only, not full live certification. Identity/readiness sampled at most once per minute; existing feed and 5s health samples reused. Browser receipt, positive volume parity and host measurements need separate verification.</p>
+    </section>
     <div class="flow-legend" aria-label="Flow state legend">
       <span data-state="live">Observed</span><span data-state="fault">Fault</span>
       <span data-state="degraded">Degraded</span><span data-state="waiting">Waiting</span>
@@ -104,6 +118,30 @@ function render(): void {
     ? health?.symbols.find(s => s.instrument_id === selected) : undefined;
   const nodes = buildFlow(liveFeed, persisted, selected, now);
   nodes.forEach(applyNode);
+  const certification = buildCertification({ now, symbol: selected, feed: liveFeed,
+    health: persisted, healthGeneratedAt: health?.generated_at_ms, status: opsStatus,
+    manifest: releaseManifest, identityAt });
+  const summary = certificationSummary(certification);
+  set('flow-cert-summary', summary.detail);
+  const certSummary = document.getElementById('flow-cert-summary');
+  if (certSummary) certSummary.dataset.state = summary.state;
+  const certRows = document.getElementById('flow-cert-rows');
+  if (certRows) {
+    for (const row of certification) {
+      let item = certRows.querySelector<HTMLElement>('[data-cert-id="' + row.id + '"]');
+      if (!item) {
+        item = document.createElement('div');
+        item.dataset.certId = row.id;
+        item.append(document.createElement('small'), document.createElement('strong'), document.createElement('small'));
+        certRows.append(item);
+      }
+      item.dataset.state = row.state;
+      const values = [row.title, row.state.toUpperCase(), row.detail];
+      Array.from(item.children).forEach((child, index) => {
+        if (child.textContent !== values[index]) child.textContent = values[index];
+      });
+    }
+  }
   const fault = nodes.find(n => n.state === 'fault');
   const degraded = nodes.find(n => n.state === 'degraded');
   const waiting = nodes.find(n => n.state === 'waiting');
@@ -177,7 +215,19 @@ async function refresh(force = false): Promise<void> {
         health = value; lastHealth = Date.now(); lastHealthSymbol = target; healthError = '';
       }).catch(e => { if (selected === target) { healthError = (e as Error).message; health = undefined; lastHealth = Date.now(); lastHealthSymbol = target; } });
     }
-    await Promise.all([feedJob, healthJob]);
+    let identityJob: Promise<void> = Promise.resolve();
+    if (Date.now() - identityAttempt >= 60_000 || identityAttempt === 0) {
+      identityAttempt = Date.now();
+      identityJob = Promise.allSettled([
+        json<ReleaseManifest>(new URL('/qnext/qnext-release.json', location.origin)),
+        certificationAPI.status(),
+      ]).then(([manifest, status]) => {
+        releaseManifest = manifest.status === 'fulfilled' ? manifest.value : undefined;
+        opsStatus = status.status === 'fulfilled' ? status.value : undefined;
+        identityAt = Date.now();
+      });
+    }
+    await Promise.all([feedJob, healthJob, identityJob]);
   } finally { inFlight = false; render(); }
 }
 export function startSystemFlow(): void {
