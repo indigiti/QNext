@@ -33,7 +33,14 @@ Results: upstream graph.json and reports; QNext offline HTML and JSON show
 module edges, coverage, import cycle components, coupling hotspots and identical
 file candidates. Coupling is not cyclomatic complexity, and identical files are
 not semantic duplicates. Use language-native tools for detailed complexity and
-duplicate-block audits. Missing edges and inferred edges are not proof.
+duplicate-block audits. The source audit additionally computes 12-line normalized
+cross-file duplicate windows and tree-sitter branch-node proxy scores for Go,
+PHP, Python and JavaScript/TypeScript (not formal cyclomatic complexity).
+Run with the reviewed Graphify environment:
+
+    python tools/graphify/source_audit.py --output /tmp/qnext-source-audit.json
+
+Missing edges and inferred edges are not proof.
 The report validates the graph digest and exact committed blob inventory.
 
     python tools/graphify/graphify_pilot.py --output /tmp/qnext-new --reuse-cache /tmp/qnext-graph --run
@@ -61,8 +68,10 @@ dependencies and runs offline real-repository extraction, coverage (85% source
 file threshold), warm/cold comparison, synthetic incremental tests and graph
 output size (256 MiB) and timing measurement. Reports remain in runner temp;
 no public graph publication. To inspect local output, see commands above.
-This workflow is deliberately scoped to Graphify tooling changes. Expand
-routine PR execution only after measured overhead and accuracy review.
+Routine source PRs run a cheap standard-library inventory and protected-path
+scope review. Full dependency graph comparison and source audit are opt-in on
+same-repo PRs with the graphify-certify label, automatic for the pilot branch,
+or manually dispatched. Fork PRs never run third-party package extraction.
 The existing DigiOps workflow uses explicit runtime assembly, not tools/graphify.
 Exact built release artifact comparison remains required for claims of unchanged
 payload size. Do not deploy this development tooling.

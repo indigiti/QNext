@@ -1,10 +1,17 @@
 name: QNext Graphify architecture certification
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - 'tools/graphify/**'
       - 'docs/architecture/graphify-pilot.md'
       - 'AGENTS.md'
+      - 'apps/**'
+      - 'services/**'
+      - 'config/**'
+      - 'schemas/**'
+      - 'deploy/**'
+      - 'scripts/release/**'
       - '.github/workflows/qnext-graphify-pilot.yml'
   workflow_dispatch:
 permissions:
@@ -18,10 +25,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Test selection, architecture analysis and inventory
         run: |
           python3 -m unittest discover -s tools/graphify -p 'test_*.py'
           python3 tools/graphify/graphify_pilot.py --output "$RUNNER_TEMP/qnext-graph-pilot" > "$RUNNER_TEMP/qnext-graph-inventory.json"
+      - name: Routine PR scope and protected ownership review
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess,sys
+          sys.path.insert(0,"tools/graphify")
+          from graphify_analysis import PROTECTED,module
+          paths=[p for p in subprocess.check_output(["git","diff","--no-renames","--name-only","-z",os.environ["BASE"],os.environ["HEAD"]]).decode().split("\0") if p]
+          print(json.dumps({"changed_modules":sorted({module(p) for p in paths}),"protected_paths_changed":[p for p in paths if p.startswith(PROTECTED)],"graph_review":"opt in with graphify-certify label; scope report is not a dependency graph"},indent=2))
+          PY
       - name: Confirm pilot changes are outside runtime packaging
         if: github.event_name == 'pull_request' && github.head_ref == 'dev/graphify-architecture-pilot'
         env:
@@ -38,7 +59,7 @@ jobs:
   certify:
     # No execution of third-party packages on fork PRs. No write token, secrets,
     # cache sharing, graph uploads, or production deployment.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dev/graphify-architecture-pilot' || contains(github.event.pull_request.labels.*.name, 'graphify-certify')))
     needs: inventory
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -47,6 +68,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -74,6 +96,7 @@ jobs:
           # Drop privileges before invoking the package or repository tools.
           offline() { sudo unshare --net -- runuser -u "$(id -un)" -- "$@"; }
           offline "$V/python" tools/graphify/certify_incremental.py
+          offline "$V/python" tools/graphify/source_audit.py --output "$RUNNER_TEMP/qnext-source-audit.json"
           offline "$V/python" tools/graphify/graphify_pilot.py --output "$RUNNER_TEMP/qnext-graph-cold" --run
           offline "$V/python" tools/graphify/graphify_pilot.py --output "$RUNNER_TEMP/qnext-graph-warm" --reuse-cache "$RUNNER_TEMP/qnext-graph-cold" --run
           if [ -n "$BASE" ]; then
