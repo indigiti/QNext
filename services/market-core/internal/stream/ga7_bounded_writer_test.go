@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -88,9 +89,14 @@ func TestWebSocketOversizedRequestReleasesSubscriptions(t *testing.T) {
 	if err := conn.ReadJSON(&message); err != nil || message.Op != "subscribed" {
 		t.Fatalf("subscription failed: %+v %v", message, err)
 	}
-	payload := `{"op":"heartbeat","symbol":"` + strings.Repeat("x", streamReadLimit+1) + `"}`
-	if err := conn.WriteMessage(websocket.TextMessage, []byte(payload)); err != nil {
-		t.Fatal(err)
+	// A masked FIN/text frame declaring an oversized payload is enough to
+	// trigger the read limit. Do not send unread payload bytes: closing a
+	// socket with unread bytes may produce a TCP reset instead of a close frame.
+	header := make([]byte, 14)
+	header[0], header[1] = 0x81, 0xff
+	binary.BigEndian.PutUint64(header[2:10], uint64(streamReadLimit+1))
+	if n, err := conn.UnderlyingConn().Write(header); err != nil || n != len(header) {
+		t.Fatalf("write oversized frame header: %d %v", n, err)
 	}
 	if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
 		t.Fatalf("oversized message did not trigger read limit: %v", err)
