@@ -19,28 +19,31 @@ def main():
         run("git","init","-q",cwd=repo)
         run("git","config","user.name","Graphify Test",cwd=repo)
         run("git","config","user.email","graphify@example.invalid",cwd=repo)
-        src=repo/"services/intelligence/qnext_intelligence"
+        src=repo/"apps/workspace/src"
         src.mkdir(parents=True)
-        (src/"a.py").write_text("def f():\n    return 1\n")
-        (src/"b.py").write_text("from a import f\ndef g():\n    return f()\n")
+        (src/"a.ts").write_text("export function f() { return 1; }\n")
+        (src/"b.ts").write_text("import { f } from \"./a\";\nexport function g() { return f(); }\n")
         run("git","add",".",cwd=repo)
         run("git","commit","-qm","baseline",cwd=repo)
         def extract(name,*extra):
             run(sys.executable,PILOT,"--repo",repo,"--output",root/name,"--run",*extra,cwd=repo)
         extract("base")
-        (src/"a.py").unlink()
-        (src/"b.py").write_text("from c import h\ndef g():\n    return h()\n")
-        (src/"c.py").write_text("def h():\n    return 2\n")
+        (src/"a.ts").unlink()
+        (src/"b.ts").write_text("import { h } from \"./c\";\nexport function g() { return h(); }\n")
+        (src/"c.ts").write_text("export function h() { return 2; }\n")
         run("git","add","-A",cwd=repo)
         run("git","commit","-qm","change",cwd=repo)
         extract("warm","--reuse-cache",root/"base")
         extract("cold")
         run(sys.executable,ANALYSIS,"--repo",repo,"--graph",root/"warm",
-            "--baseline",root/"base","--require-equivalent",root/"cold","--minimum-coverage","1",cwd=repo)
+            "--baseline",root/"base","--require-equivalent",root/"cold","--minimum-coverage","1","--minimum-file-edges","1",cwd=repo)
         m,g=load(root/"warm")
         covered,edges=facts(m,g)
-        assert not any(p.endswith("/a.py") for p in covered)
-        assert any(p.endswith("/c.py") for p in covered)
+        assert not any(p.endswith("/a.ts") for p in covered)
+        assert any(p.endswith("/c.ts") for p in covered)
+        assert any(a.endswith("/b.ts") and b.endswith("/c.ts") for a,b,_,_ in edges), "expected b -> c dependency missing"
+        old_m,old_g=load(root/"base")
+        assert any(a.endswith("/b.ts") and b.endswith("/a.ts") for a,b,_,_ in facts(old_m,old_g)[1]), "expected b -> a baseline dependency missing"
         print("Changed/deleted/new-file warm/cold graph certification: PASS")
 
 if __name__=="__main__":

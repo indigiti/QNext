@@ -80,3 +80,7 @@ payload size. Do not deploy this development tooling.
 Status: implementation candidates; certification requires actual green CI,
 reviewed dependency lock/license audit, graph/source accuracy sampling and
 release isolation evidence. No claim of full certification from code alone.
+
+The pinned Graphify export restores directional source/target endpoints even
+when its storage graph has directed=false. Certification rejects zero resolved
+cross-file dependencies and tests known dependency directions after edits.

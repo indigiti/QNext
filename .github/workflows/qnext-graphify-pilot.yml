@@ -102,9 +102,9 @@ jobs:
           offline "$V/python" tools/graphify/graphify_pilot.py --output "$RUNNER_TEMP/qnext-graph-warm" --reuse-cache "$RUNNER_TEMP/qnext-graph-cold" --run
           if [ -n "$BASE" ]; then
             offline "$V/python" tools/graphify/graphify_pilot.py --ref "$BASE" --output "$RUNNER_TEMP/qnext-graph-base" --run
-            offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --baseline "$RUNNER_TEMP/qnext-graph-base" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85
+            offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --baseline "$RUNNER_TEMP/qnext-graph-base" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85 --minimum-file-edges 1
           else
-            offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85
+            offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85 --minimum-file-edges 1
           fi
           "$V/python" - <<'PY'
           import json, os, pathlib

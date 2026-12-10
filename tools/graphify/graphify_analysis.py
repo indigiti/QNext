@@ -36,8 +36,11 @@ def facts(manifest, graph):
     for e in graph.get("links", graph.get("edges", [])):
         if e.get("relation") not in DEPENDENCIES:
             continue
-        if not graph.get("directed") and not ("_src" in e and "_tgt" in e):
-            continue
+        # Graphify 0.9.129 export.to_json restores original source/target
+        # direction and removes _src/_tgt even when directed=false.
+        # load() checks the pinned exporter version and graph digest.
+        if ("_src" in e) != ("_tgt" in e):
+            raise ValueError("incomplete directional edge metadata")
         a = nodes.get(e.get("_src", e.get("source")))
         b = nodes.get(e.get("_tgt", e.get("target")))
         if a and b and a != b:
@@ -136,6 +139,7 @@ def main():
     p.add_argument("--baseline", type=Path)
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--minimum-coverage", type=float, default=0.0)
+    p.add_argument("--minimum-file-edges", type=int, default=0)
     p.add_argument("--require-equivalent", type=Path, help="Check cold versus cached structural equality")
     args = p.parse_args()
     m,g = load(args.graph)
@@ -158,6 +162,8 @@ def main():
     covered, _ = facts(m,g)
     if not source or len(source & covered)/len(source) < args.minimum_coverage:
         p.error("source coverage below requested gate")
+    if data["resolved_file_edges"] < args.minimum_file_edges:
+        p.error("resolved cross-file dependency count below requested gate")
     (args.graph/"qnext-analysis.json").write_text(json.dumps(data,indent=2)+"\n")
     (args.graph/"qnext-architecture.html").write_text(html_report(data))
     print(json.dumps({k:data[k] for k in ("commit","indexed_files","selected_files","nodes","resolved_file_edges","advisory")},indent=2))

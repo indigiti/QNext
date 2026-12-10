@@ -13,7 +13,8 @@ class AnalysisTest(unittest.TestCase):
                          {"source":0,"target":2,"relation":"calls"}]}
     def test_direction_and_impact(self):
         _, edges=facts(self.m,self.g)
-        self.assertEqual(len(edges),2)
+        self.assertEqual(len(edges),3)
+        self.assertIn((self.a,self.c,"calls","UNKNOWN"),edges)
         self.assertEqual(impact([self.b],edges),sorted([self.a,self.c]))
         r=report(self.m,self.g,[self.b])
         self.assertEqual(len(r["new_boundary_findings"]),1)
@@ -31,3 +32,9 @@ class AnalysisTest(unittest.TestCase):
     def test_import_cycles(self):
         edges={(self.a,self.b,"imports","EXTRACTED"),(self.b,self.a,"imports_from","EXTRACTED"),(self.c,self.a,"imports","EXTRACTED")}
         self.assertEqual(import_cycles(edges),[sorted([self.a,self.b])])
+
+    def test_exported_direction(self):
+        self.g["links"]=[{"source":0,"target":1,"relation":"imports","confidence":"EXTRACTED"}]
+        _,edges=facts(self.m,self.g)
+        self.assertEqual(impact([self.b],edges),[self.a])
+        self.assertEqual(impact([self.a],edges),[])
