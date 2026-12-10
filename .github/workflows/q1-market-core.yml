@@ -53,6 +53,9 @@ jobs:
           go test ./internal/provider/upstox -run '^TestPool' -count=20
           go test ./internal/provider/upstox -run '^$' -bench '^BenchmarkPlanSharedPoolRotation$' -benchtime=100ms -benchmem
 
+      - name: Isolated durable admission prototype benchmark
+        run: go test ./internal/history/admission -run "^$" -bench "^BenchmarkAdmissionDurableRoundTrip$" -benchtime=200ms -count=3 -benchmem
+
       - name: Build market core
         run: go build ./cmd/qnext-market-core
 

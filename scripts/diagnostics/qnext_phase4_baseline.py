@@ -165,6 +165,10 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
     observations = delta(first["provider_observations"], last["provider_observations"])
     if observations is not None and observations <= 0:
         warnings.append("No new provider ticks observed; latency certification needs live traffic")
+    persistence_peaks = {}
+    for field in ("queued", "pending", "flush_lag_ms"):
+        values = [number(sample["persistence"], field) for sample in samples]
+        persistence_peaks[field] = max(values) if all(v is not None for v in values) else None
     report = {
         "elapsed_seconds": elapsed_s,
         "workload": {"first_broker": first["broker"], "last_broker": last["broker"]},
@@ -183,6 +187,7 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
         "provider_observations_delta": observations,
         "newest_processed_age_ms": last["newest_processed_age_ms"],
         "persistence": last["persistence"],
+        "persistence_peak_sampled": persistence_peaks,
         "capture": last["capture"],
         "counter_deltas": counters,
         "http_bars": {"counter_deltas": http_deltas,

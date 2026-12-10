@@ -67,6 +67,17 @@ class BaselineTests(unittest.TestCase):
         self.assertTrue(any("provisional" in w for w in report["warnings"]))
         self.assertTrue(any("cumulative" in n for n in report["notes"]))
 
+    def test_persistence_peak_captures_transient_pressure(self):
+        samples = [baseline.sanitize_feed(feed(), 1_760_000_000 + i) for i in range(3)]
+        for sample, lag in zip(samples, (1, 35000, 2)):
+            sample["persistence"]["flush_lag_ms"] = lag
+        result = baseline.build_report({"commit": "abc"}, samples, "abc")
+        self.assertEqual(result["persistence_peak_sampled"]["flush_lag_ms"], 35000)
+        self.assertEqual(result["persistence"]["flush_lag_ms"], 2)
+        del samples[1]["persistence"]["flush_lag_ms"]
+        result = baseline.build_report({"commit": "abc"}, samples, "abc")
+        self.assertIsNone(result["persistence_peak_sampled"]["flush_lag_ms"])
+
     def test_commit_mismatch_must_fail(self):
         a = baseline.sanitize_feed(feed(), 1_760_000_000)
         with self.assertRaisesRegex(ValueError, "Staging commit mismatch"):

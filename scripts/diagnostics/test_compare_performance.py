@@ -1,6 +1,6 @@
 import copy
 import unittest
-from qnext_compare_performance import compare
+from qnext_compare_performance import compare, compare_ga
 from qnext_phase4_baseline import LATENCIES
 
 
@@ -37,3 +37,60 @@ class ComparisonTests(unittest.TestCase):
         new = report()
         new["error_deltas"]["capture.dropped"] = 1
         self.assertEqual(compare(report(), new)["status"], "FAIL")
+
+class GAComparisonTests(unittest.TestCase):
+    def fixtures(self):
+        old, new = report(), report()
+        for value, commit in ((old, "a" * 40), (new, "b" * 40)):
+            value["commit"] = commit
+            value["window"] = {"samples": 4}
+            value["http_bars"] = {"counter_deltas": {
+                "started": 120, "completed": 120, "client_errors": 0,
+                "server_errors": 0, "total_duration_us": 120000}}
+            value["counter_deltas"].update({"websocket_opened_delta": 0,
+                "websocket_write_errors_delta": 0, "dropped_forming_delta": 0})
+            value["persistence_peak_sampled"] = {"queued": 3, "pending": 5, "flush_lag_ms": 10}
+        return old, new
+
+    def compare(self, old, new):
+        return compare_ga(old, new, "a" * 40, "b" * 40)
+
+    def test_strict_complete_evidence(self):
+        old, new = self.fixtures()
+        self.assertEqual(self.compare(old, new)["status"], "PASS")
+
+    def test_missing_or_reset_telemetry_is_inconclusive(self):
+        old, new = self.fixtures()
+        new["counter_deltas"]["websocket_opened_delta"] = -1
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+
+    def test_no_rest_workload_is_inconclusive(self):
+        old, new = self.fixtures()
+        new["http_bars"]["counter_deltas"]["completed"] = 0
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+
+    def test_storage_pressure_or_socket_write_failures_fail(self):
+        old, new = self.fixtures()
+        new["persistence_peak_sampled"]["flush_lag_ms"] = 30000
+        self.assertEqual(self.compare(old, new)["status"], "FAIL")
+        old, new = self.fixtures()
+        new["counter_deltas"]["websocket_write_errors_delta"] = 1
+        self.assertEqual(self.compare(old, new)["status"], "FAIL")
+
+    def test_wrong_commit_and_rest_regression(self):
+        old, new = self.fixtures()
+        new["commit"] = "c" * 40
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+        old, new = self.fixtures()
+        new["http_bars"]["counter_deltas"]["total_duration_us"] *= 2
+        self.assertEqual(self.compare(old, new)["status"], "FAIL")
+
+    def test_rejected_requests_are_not_successful_workload(self):
+        old, new = self.fixtures()
+        new["http_bars"]["counter_deltas"]["client_errors"] = 120
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+
+    def test_short_live_window_is_inconclusive(self):
+        old, new = self.fixtures()
+        new["elapsed_seconds"] = 10
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
