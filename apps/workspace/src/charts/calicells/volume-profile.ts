@@ -41,3 +41,23 @@ export function buildVisibleProfile(rows: Iterable<PriceRow>, fraction: number) 
   }
   return { rows: sorted, total, delta, unknown, poc: sorted[poc]!.price, val: sorted[lo]!.price, vah: sorted[hi]!.price, max: volume(sorted[poc]!) };
 }
+
+// A renderer retains only its last visible profile. Poll payload row arrays
+// are immutable for their lifetime; identity and ordered membership are exact
+// cache keys, unlike a timestamp range that can conceal changed/repaired rows.
+export function createVisibleProfileCache() {
+  let previous: readonly (readonly PriceRow[])[] | undefined;
+  let previousFraction = 0;
+  let result: ReturnType<typeof buildVisibleProfile> = null;
+  return (groups: readonly (readonly PriceRow[])[], fraction: number) => {
+    if (previous && previousFraction === fraction && previous.length === groups.length &&
+        groups.every((group, i) => group === previous![i])) return result;
+    function* rows() {
+      for (const group of groups) yield* group;
+    }
+    result = buildVisibleProfile(rows(), fraction);
+    previous = groups.slice();
+    previousFraction = fraction;
+    return result;
+  };
+}
