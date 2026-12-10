@@ -43,6 +43,7 @@ class GAComparisonTests(unittest.TestCase):
         old, new = report(), report()
         for value, commit in ((old, "a" * 40), (new, "b" * 40)):
             value["commit"] = commit
+            value["window"] = {"samples": 4}
             value["http_bars"] = {"counter_deltas": {
                 "started": 120, "completed": 120, "client_errors": 0,
                 "server_errors": 0, "total_duration_us": 120000}}
@@ -83,3 +84,13 @@ class GAComparisonTests(unittest.TestCase):
         old, new = self.fixtures()
         new["http_bars"]["counter_deltas"]["total_duration_us"] *= 2
         self.assertEqual(self.compare(old, new)["status"], "FAIL")
+
+    def test_rejected_requests_are_not_successful_workload(self):
+        old, new = self.fixtures()
+        new["http_bars"]["counter_deltas"]["client_errors"] = 120
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+
+    def test_short_live_window_is_inconclusive(self):
+        old, new = self.fixtures()
+        new["elapsed_seconds"] = 10
+        self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")

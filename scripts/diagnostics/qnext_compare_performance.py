@@ -84,6 +84,11 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
     for label, report, commit in (("baseline", before, baseline_commit), ("candidate", after, candidate_commit)):
         if report.get("commit") != commit:
             issues.append(label + ": exact Market Core identity mismatch")
+        if not positive(report.get("elapsed_seconds")) or report["elapsed_seconds"] < 60:
+            issues.append(label + ": live evidence window shorter than 60 seconds")
+        samples = report.get("window", {}).get("samples")
+        if not finite_nonnegative(samples) or samples < 3:
+            issues.append(label + ": insufficient telemetry samples")
         counts = report.get("http_bars", {}).get("counter_deltas", {})
         values = [counts.get(k) for k in ("started", "completed", "client_errors", "server_errors", "total_duration_us")]
         if not all(finite_nonnegative(v) for v in values):
@@ -92,10 +97,11 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
             started, completed, client_errors, server_errors, duration = values
             if client_errors + server_errors > completed:
                 issues.append(label + ": inconsistent REST counters")
-            if completed < 100 or started < 100 or not positive(duration) or not positive(report.get("elapsed_seconds")):
-                issues.append(label + ": insufficient REST workload")
+            successful = completed - client_errors - server_errors
+            if successful < 100 or started < 100 or not positive(duration) or not positive(report.get("elapsed_seconds")):
+                issues.append(label + ": insufficient successful REST workload")
             else:
-                rates.append(completed / report["elapsed_seconds"])
+                rates.append(successful / report["elapsed_seconds"])
                 means.append(duration / completed)
             if server_errors > 0:
                 (failures if label == "candidate" else issues).append(label + ": REST server errors")
@@ -112,7 +118,7 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
             (failures if label == "candidate" else issues).append(label + ": sampled persistence lag exceeded gate")
     if len(rates) == 2:
         if abs(rates[1] / rates[0] - 1) > 0.20:
-            issues.append("REST request completion rates are not comparable")
+            issues.append("Successful REST completion rates are not comparable")
         else:
             change = means[1] / means[0] - 1
             metrics["rest_bars.mean_handler_us"] = {"baseline": means[0], "candidate": means[1],

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/history"
 )
 
 func fixture(revision uint32) domain.Bar {
@@ -187,6 +188,98 @@ func TestAdmissionRejectsFormingAndInterruptedPublication(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "partial" {
 		t.Fatal("interrupted publication evidence lost")
+	}
+}
+
+// commitFixture is restricted to disposable, single-writer test storage.
+// Store.AppendBar fsyncs the file; this test additionally fsyncs each known
+// parent directory. Runtime activation needs a real ownership/commit adapter.
+func commitFixture(root string, bar domain.Bar) error {
+	if err := history.New(root).AppendBar(bar); err != nil {
+		return err
+	}
+	path := filepath.Join(root, "market", "QNEXT_NIFTY-SYN+", "5s", "2026", "12")
+	for {
+		dir, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+			return err
+		}
+		if path == root {
+			return nil
+		}
+		path = filepath.Dir(path)
+	}
+}
+
+func TestAdmissionCrashAfterCanonicalApplyChild(t *testing.T) {
+	root := os.Getenv("QNEXT_ADMISSION_APPLY_ROOT")
+	if root == "" {
+		return
+	}
+	canonical := os.Getenv("QNEXT_ADMISSION_APPLY_CANONICAL")
+	j, err := openJournal(root, canonical, 4, true)
+	if err != nil {
+		os.Exit(28)
+	}
+	_, _ = j.ReplayOne(func(bar domain.Bar) error {
+		if err := commitFixture(canonical, bar); err != nil {
+			os.Exit(29)
+		}
+		os.Exit(30) // canonical file and dirs synced, journal still pending
+		return nil
+	})
+	os.Exit(31)
+}
+
+func TestAdmissionCanonicalReplayAfterUnacknowledgedCommit(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 4)
+	for _, r := range []uint32{1, 2} {
+		if err := j.Admit(fixture(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAdmissionCrashAfterCanonicalApplyChild$")
+	cmd.Env = append(os.Environ(), "QNEXT_ADMISSION_APPLY_ROOT="+root, "QNEXT_ADMISSION_APPLY_CANONICAL="+canonical)
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 30 {
+		t.Fatalf("post-commit crash fixture failed: %v", err)
+	}
+	first := fixture(1)
+	bars, err := history.New(canonical).LoadDay(first.InstrumentID, first.Timeframe, first.OpenTime)
+	if err != nil || len(bars) != 1 || bars[0].Revision != 1 {
+		t.Fatalf("canonical first commit not recovered: %+v %v", bars, err)
+	}
+	j = openFixture(t, root, canonical, 4)
+	if j.Pending() != 2 {
+		t.Fatal("unacknowledged canonical record disappeared from journal")
+	}
+	for i := 0; i < 2; i++ {
+		ok, err := j.ReplayOne(func(bar domain.Bar) error { return commitFixture(canonical, bar) })
+		if !ok || err != nil {
+			t.Fatalf("canonical replay failed: %v %v", ok, err)
+		}
+	}
+	want := fixture(2)
+	bars, err = history.New(canonical).LoadDay(want.InstrumentID, want.Timeframe, want.OpenTime)
+	if err != nil || len(bars) != 1 || bars[0].Revision != want.Revision ||
+		bars[0].Open != want.Open || bars[0].High != want.High || bars[0].Low != want.Low ||
+		bars[0].Close != want.Close || bars[0].Volume != want.Volume ||
+		bars[0].VolumeSource != want.VolumeSource || bars[0].VolumeStatus != want.VolumeStatus ||
+		bars[0].SourceSequence != want.SourceSequence || !bars[0].Final {
+		t.Fatalf("latest canonical OHLCV/revision parity failed: %+v %v", bars, err)
+	}
+	if j.Pending() != 0 {
+		t.Fatal("acknowledged records remained pending")
 	}
 }
 
