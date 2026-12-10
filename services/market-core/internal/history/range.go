@@ -21,7 +21,15 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
 	var result []domain.Bar
 	for day.Before(to) {
-		bars, err := s.loadDay(instrumentID, timeframe, day, false)
+		var bars []domain.Bar
+		var err error
+		next := day.AddDate(0, 0, 1)
+		if s.root != "" && instrumentID != "" && timeframe != "" &&
+			!s.isCurrentDay(day) && (from.After(day) || to.Before(next)) {
+			bars, err = s.loadDayDiskWindow(instrumentID, timeframe, day, from, to)
+		} else {
+			bars, err = s.loadDay(instrumentID, timeframe, day, false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -34,7 +42,7 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 			return !bars[i].OpenTime.Before(to)
 		})
 		result = append(result, bars[start:end]...)
-		day = day.AddDate(0, 0, 1)
+		day = next
 	}
 	return result, nil
 }

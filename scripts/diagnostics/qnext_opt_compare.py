@@ -18,6 +18,8 @@ BASELINE = "28cad42a9ba1ec6e41a10c0ec5d6a64ada41b52e"
 AP_BASELINE = "eb0b54f99c850aade624d243bcc176d16d1679f4"
 ASSEMBLER_WORKLOAD = "BenchmarkOptAssemblerLiveTick"
 ASSEMBLER_FILE = Path("services/market-core/internal/synthetic/opt_assembler_benchmark_test.go")
+AP_HISTORY_WORKLOAD = "BenchmarkAPHistoricalCompressedWindow"
+AP_HISTORY_FILE = Path("services/market-core/internal/history/ap_window_benchmark_test.go")
 
 
 def benchmark_digest(root, name, package, filename):
@@ -60,6 +62,14 @@ def main():
             raise ValueError("unexpected existing baseline assembler workload")
         target.write_bytes(source)
     WORKLOADS[ASSEMBLER_WORKLOAD] = ("synthetic", ASSEMBLER_FILE.name, ())
+    if args.ap_baseline:
+        # The standalone fixture uses the same existing history format/API
+        # and helpers in both revisions; copy its exact reviewed source.
+        target = baseline / AP_HISTORY_FILE
+        if target.exists():
+            raise ValueError("unexpected existing AP history workload")
+        target.write_bytes((candidate / AP_HISTORY_FILE).read_bytes())
+        WORKLOADS[AP_HISTORY_WORKLOAD] = ("history", AP_HISTORY_FILE.name, ())
     logs = {"baseline": [], "candidate": []}
     digests = {}
     for i, (name, (package, filename, _)) in enumerate(WORKLOADS.items()):
