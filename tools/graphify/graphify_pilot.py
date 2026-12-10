@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import shutil
+import hashlib
 
 VERSION = "0.9.129"
 ROOTS = tuple(map(PurePosixPath, (
@@ -52,18 +53,20 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--ref", default="HEAD")
+    p.add_argument("--reuse-cache", type=Path, help="Trusted prior pilot output, AST cache only")
     p.add_argument("--run", action="store_true", help="Run approved local extraction; default is inventory only")
     args = p.parse_args()
     repo = Path(os.fsdecode(git(args.repo, "rev-parse", "--show-toplevel")).strip()).resolve()
     out = args.output.resolve()
     if out == repo or repo in out.parents or out in repo.parents or out.exists():
         p.error("output must be a new directory outside the repository")
-    commit = git(repo, "rev-parse", "HEAD").decode().strip()
+    commit = git(repo, "rev-parse", "--verify", args.ref + "^{commit}").decode().strip()
     files = list(select(repo, commit))
     total = sum(x[2] for x in files)
     if not files or total > MAX_TOTAL:
         p.error("empty or oversized corpus")
-    manifest = {"commit": commit, "files": [str(x[0]) for x in files], "bytes": total}
+    manifest = {"commit": commit, "files": [str(x[0]) for x in files], "bytes": total, "blobs": {str(path): oid for path, oid, _ in files}}
     print(json.dumps(manifest, indent=2))
     if not args.run:
         return
@@ -73,6 +76,13 @@ def main():
         p.error("install reviewed Graphify in an isolated virtual environment first")
     if version != VERSION:
         p.error("expected graphifyy==" + VERSION)
+    if args.reuse_cache:
+        previous = args.reuse_cache.resolve()
+        if repo == previous or repo in previous.parents:
+            p.error("cache must be outside the checkout")
+        prior = json.loads((previous / "pilot-manifest.json").read_text())
+        if prior.get("graphify_version") != VERSION:
+            p.error("cache version mismatch")
     with tempfile.TemporaryDirectory(prefix="qnext-graphify-") as tmp:
         stage = Path(tmp) / "source"
         stage.mkdir()
@@ -82,6 +92,12 @@ def main():
             dest = stage.joinpath(*path.parts)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(git(repo, "cat-file", "blob", oid))
+        if args.reuse_cache:
+            cache = previous / "graphify-out" / "cache" / "ast"
+            if cache.is_dir():
+                if cache.is_symlink() or any(x.is_symlink() for x in cache.rglob("*")):
+                    p.error("symlink in cache")
+                shutil.copytree(cache, stage / "graphify-out" / "cache" / "ast")
         env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT") if k in os.environ}
         env.update(HOME=str(home), USERPROFILE=str(home), GRAPHIFY_BACKEND="none",
                    GRAPHIFY_QUERY_LOG_DISABLE="1", PYTHONNOUSERSITE="1")
@@ -95,7 +111,8 @@ def main():
         if not isinstance(parsed, dict) or not parsed.get("nodes"):
             raise RuntimeError("Graphify produced an empty or invalid graph")
         manifest.update(graphify_version=version, elapsed_seconds=round(time.monotonic()-start, 3),
-                        nodes=len(parsed["nodes"]))
+                        nodes=len(parsed["nodes"]), graph_sha256=hashlib.sha256(graph.read_bytes()).hexdigest(),
+                        cache_requested=bool(args.reuse_cache))
         out.mkdir(parents=True, exist_ok=False)
         shutil.copytree(graph.parent, out / "graphify-out")
         (out / "pilot-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
