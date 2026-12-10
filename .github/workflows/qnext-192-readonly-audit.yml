@@ -1,0 +1,19 @@
+name: QNeXT 192 read-only staging acceptance
+on:
+  push:
+    branches: ['audit/live-acceptance-192']
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing public smoke and exact release identity
+        run: python3 scripts/diagnostics/staging_audit_probe.py --expected-commit 0bb443e3dd3211615e618bd2a980768b6aa910ce --timeout 6
+      - name: Bounded previous-session 5s and 1m candle sample
+        if: always()
+        run: python3 scripts/diagnostics/acceptance_192_readonly.py
