@@ -62,13 +62,14 @@ type OptionsCollector struct {
 	ownsStore bool
 	mu        sync.Mutex
 
-	spot       float64
-	state      map[string]OptionSnapshot
-	sortedKeys []string
-	intervals  []time.Duration
-	buckets    map[time.Duration]time.Time
-	lastSource int64
-	closed     bool
+	spot          float64
+	state         map[string]OptionSnapshot
+	sortedKeys    []string
+	intervals     []time.Duration
+	buckets       map[time.Duration]time.Time
+	lastSource    int64
+	closed        bool
+	encodeScratch bytes.Buffer
 }
 
 func NewOptionsCollector(root string) (*OptionsCollector, error) {
@@ -241,8 +242,10 @@ func (c *OptionsCollector) flush(interval time.Duration, snapshotAt time.Time) e
 
 	label := intervalLabel(interval)
 	atMS := snapshotAt.UnixMilli()
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
+	buffer := &c.encodeScratch
+	buffer.Reset()
+	defer releaseResearchBuffer(buffer)
+	encoder := json.NewEncoder(buffer)
 	for _, key := range c.sortedKeys {
 		snapshot := c.state[key]
 		snapshot.Schema = OptionSnapshotSchema

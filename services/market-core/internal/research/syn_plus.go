@@ -95,6 +95,9 @@ type SynPlusCollector struct {
 	pairScratch   map[float64]synPlusPair
 	strikeScratch []float64
 	valueScratch  []float64
+	pairCount     int
+	pairReusable  bool
+	encodeScratch bytes.Buffer
 }
 
 func NewSynPlusCollector(root string, cfg SynPlusConfig) (*SynPlusCollector, error) {
@@ -250,34 +253,7 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		Quality:           "DEGRADED",
 	}
 
-	if c.pairScratch == nil {
-		c.pairScratch = make(map[float64]synPlusPair)
-	}
-	pairs := c.pairScratch
-	clear(pairs)
-	for key, contract := range plan.Contracts {
-		if contract.Expiry != plan.CurrentExpiry {
-			continue
-		}
-		entry := pairs[contract.StrikePrice]
-		switch strings.ToUpper(strings.TrimSpace(contract.InstrumentType)) {
-		case "CE", "CALL":
-			entry.callKey = key
-		case "PE", "PUT":
-			entry.putKey = key
-		}
-		pairs[contract.StrikePrice] = entry
-	}
-
-	strikes := c.strikeScratch[:0]
-	if cap(strikes) < len(pairs) {
-		strikes = make([]float64, 0, len(pairs))
-	}
-	for strike := range pairs {
-		strikes = append(strikes, strike)
-	}
-	sort.Float64s(strikes)
-	c.strikeScratch = strikes
+	pairs, strikes := c.preparePairs(plan)
 	values := c.valueScratch[:0]
 	if cap(values) < len(strikes) {
 		values = make([]float64, 0, len(strikes))
@@ -338,6 +314,84 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 	snapshot.MedianAbsoluteDeviation = medianInPlace(values)
 	snapshot.Quality = "GOOD"
 	return snapshot
+}
+
+// Reuse the sorted topology only after exact membership/strike/side checks.
+// Unknown or ambiguous sides retain the original rebuild path. Freshness,
+// fair prices, quality and median are still evaluated on every snapshot.
+func (c *SynPlusCollector) preparePairs(plan upstox.ResearchPlan) (map[float64]synPlusPair, []float64) {
+	if c.pairReusable {
+		count := 0
+		matches := true
+		for key, contract := range plan.Contracts {
+			if contract.Expiry != plan.CurrentExpiry {
+				continue
+			}
+			count++
+			pair, exists := c.pairScratch[contract.StrikePrice]
+			if !exists || key == "" {
+				matches = false
+				break
+			}
+			switch strings.ToUpper(strings.TrimSpace(contract.InstrumentType)) {
+			case "CE", "CALL":
+				matches = pair.callKey == key
+			case "PE", "PUT":
+				matches = pair.putKey == key
+			default:
+				matches = false
+			}
+			if !matches {
+				break
+			}
+		}
+		if matches && count == c.pairCount {
+			return c.pairScratch, c.strikeScratch
+		}
+	}
+
+	if c.pairScratch == nil {
+		c.pairScratch = make(map[float64]synPlusPair)
+	}
+	pairs := c.pairScratch
+	clear(pairs)
+	c.pairCount = 0
+	c.pairReusable = true
+	for key, contract := range plan.Contracts {
+		if contract.Expiry != plan.CurrentExpiry {
+			continue
+		}
+		c.pairCount++
+		entry := pairs[contract.StrikePrice]
+		if key == "" || math.IsNaN(contract.StrikePrice) {
+			c.pairReusable = false
+		}
+		switch strings.ToUpper(strings.TrimSpace(contract.InstrumentType)) {
+		case "CE", "CALL":
+			if entry.callKey != "" {
+				c.pairReusable = false
+			}
+			entry.callKey = key
+		case "PE", "PUT":
+			if entry.putKey != "" {
+				c.pairReusable = false
+			}
+			entry.putKey = key
+		default:
+			c.pairReusable = false
+		}
+		pairs[contract.StrikePrice] = entry
+	}
+	strikes := c.strikeScratch[:0]
+	if cap(strikes) < len(pairs) {
+		strikes = make([]float64, 0, len(pairs))
+	}
+	for strike := range pairs {
+		strikes = append(strikes, strike)
+	}
+	sort.Float64s(strikes)
+	c.strikeScratch = strikes
+	return pairs, strikes
 }
 
 func synPlusFairPrice(state upstox.MarketState) (float64, string, bool) {
@@ -401,8 +455,10 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 	if marketcalendar.IndexExpiryClosed(time.UnixMilli(snapshot.SnapshotAtMS), snapshot.Expiry) {
 		return nil
 	}
-	var buffer bytes.Buffer
-	if err := json.NewEncoder(&buffer).Encode(snapshot); err != nil {
+	buffer := &c.encodeScratch
+	buffer.Reset()
+	defer releaseResearchBuffer(buffer)
+	if err := json.NewEncoder(buffer).Encode(snapshot); err != nil {
 		return err
 	}
 	at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()

@@ -652,6 +652,7 @@ func (s *subscriberState) enqueue(event BarEvent) enqueueResult {
 			}
 			kept = append(kept, queued)
 		}
+		clear(s.queue[len(kept):]) // release references to evicted forming payloads
 		s.queue = kept
 		if len(s.queue) >= s.maxProtected {
 			return enqueueResult{droppedForming: dropped, overflow: true}
@@ -686,6 +687,7 @@ func (s *subscriberState) appendQueued(event BarEvent) {
 	wasEmpty := len(s.queue) == 0
 	if len(s.queue) == cap(s.queue) && len(s.queue) < cap(s.queueStorage) {
 		copy(s.queueStorage[:len(s.queue)], s.queue)
+		clear(s.queueStorage[len(s.queue):cap(s.queueStorage)])
 		s.queue = s.queueStorage[:len(s.queue)]
 	}
 	s.queue = append(s.queue, event)
