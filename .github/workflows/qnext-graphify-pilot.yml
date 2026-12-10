@@ -1,0 +1,22 @@
+name: QNext Graphify pilot inventory
+on:
+  pull_request:
+    paths:
+      - 'tools/graphify/**'
+      - 'docs/architecture/graphify-pilot.md'
+      - '.github/workflows/qnext-graphify-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test source selection and inventory
+        run: |
+          python3 -m unittest discover -s tools/graphify -p 'test_*.py'
+          python3 tools/graphify/graphify_pilot.py --output "$RUNNER_TEMP/qnext-graph-pilot" > "$RUNNER_TEMP/qnext-graph-inventory.json"
