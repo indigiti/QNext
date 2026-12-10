@@ -1,5 +1,5 @@
 import { readLiveFeed } from './live-feed-snapshot';
-import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
+import { buildFlow, describeMissingRanges, type FlowFeed, type FlowHealthResponse, type FlowNode, type LocalChartDelivery } from './system-flow-model';
 import './system-flow-dashboard.css';
 
 const esc = (value: unknown): string => String(value ?? '—').replace(/&/g, '&amp;')
@@ -18,6 +18,8 @@ let healthError = '';
 let catalogError = '';
 let lastHealthSymbol = '';
 let initialized = false;
+const localDeliveries = new Map<string, LocalChartDelivery>();
+let localDeliveryChannel: BroadcastChannel | undefined;
 
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
@@ -52,13 +54,14 @@ export function systemFlowMarkup(): string {
     <div class="flow-sideband">
       <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
+      <div><small>Missing 5s ranges (IST)</small><strong id="flow-gap-ranges">—</strong></div>
       <div><small>Research queue</small><strong id="flow-queue">—</strong></div>
       <div><small>Upstox sockets</small><strong id="flow-upstox-sockets">—</strong></div>
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
     </div>
     <p class="flow-note">Feed sample: 5 seconds · persisted health: 15 seconds · updates pause when this page is hidden.
       Candle formation feeds persistence and chart publishing independently. Green means an observed signal, not a guarantee of end-to-end integrity. Historical gaps and current flow are separate.
-      Browser chart receipt and uninstrumented layers remain unknown.</p>
+      Browser receipt requires a matching 5s chart open in the same browser. Next-frame timing is not screen paint evidence.</p>
     <div class="flow-links">
       <button type="button" data-flow-route="market">Market &amp; symbol health</button>
       <button type="button" data-flow-route="synthetic">Synthetic research</button>
@@ -102,7 +105,7 @@ function render(): void {
   const liveFeed = !error && now - lastFeed <= 15_000 ? feed : undefined;
   const persisted = !healthError && now - lastHealth <= 30_000 && lastHealthSymbol === selected
     ? health?.symbols.find(s => s.instrument_id === selected) : undefined;
-  const nodes = buildFlow(liveFeed, persisted, selected, now);
+  const nodes = buildFlow(liveFeed, persisted, selected, now, localDeliveries.get(selected));
   nodes.forEach(applyNode);
   const fault = nodes.find(n => n.state === 'fault');
   const degraded = nodes.find(n => n.state === 'degraded');
@@ -143,6 +146,7 @@ function render(): void {
     (sourceClose ?? 'Unknown') + ' close' + (isSynthetic && !expiry ? ' (expiry unverified)' : '') : 'Not reported');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');
+  set('flow-gap-ranges', describeMissingRanges(persisted));
   set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.total_dropped ?? r.dropped ?? 0) + ' dropped' : '—');
   set('flow-connections', String(t?.runtime?.broker?.websocket_connections ?? '—'));
 }
@@ -185,6 +189,30 @@ export function startSystemFlow(): void {
   const dashboard = document.getElementById('ops-dashboard-card');
   if (!dashboard?.querySelector('#flow-diagram')) return;
   initialized = true;
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      localDeliveryChannel = new BroadcastChannel('qnext-local-chart-delivery-v1');
+      localDeliveryChannel.onmessage = event => {
+        const value = event.data as LocalChartDelivery | null;
+        const now = Date.now();
+        if (!value || typeof value.instrument_id !== 'string' || value.instrument_id.length > 128 ||
+            value.timeframe !== '5s' || !Number.isFinite(value.received_at_ms) ||
+            value.received_at_ms > now || now - value.received_at_ms > 15000) return;
+        const validMetric = (metric: LocalChartDelivery['dispatch']) => metric &&
+          Number.isFinite(metric.samples) && metric.samples >= 0 && Number.isFinite(metric.p95_us) && metric.p95_us >= 0;
+        if (localDeliveries.size >= 64 && !localDeliveries.has(value.instrument_id)) {
+          const oldest = localDeliveries.keys().next().value;
+          if (oldest !== undefined) localDeliveries.delete(oldest);
+        }
+        localDeliveries.set(value.instrument_id, {
+          instrument_id: value.instrument_id, timeframe: value.timeframe, received_at_ms: value.received_at_ms,
+          dispatch: validMetric(value.dispatch) ? value.dispatch : undefined,
+          frame_opportunity: validMetric(value.frame_opportunity) ? value.frame_opportunity : undefined,
+        });
+        if (active() && selected === value.instrument_id) render();
+      };
+    } catch { /* Browser diagnostics are optional. */ }
+  }
   dashboard.addEventListener('click', e => {
     if (!(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLButtonElement>('[data-flow-route]');

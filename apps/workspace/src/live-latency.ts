@@ -68,3 +68,27 @@ export function observeNextFrameOpportunity(started: number): void {
 export function qnextFrameOpportunitySnapshot(): BrowserDispatchLatency {
   return nextFrameLatency.snapshot();
 }
+
+// Local diagnostics only: no network requests, prices, identifiers for users,
+// or persistent storage. Report accepted WSS deliveries after consumers return.
+let deliveryChannel: BroadcastChannel | undefined;
+const lastDeliveryReport = new Map<string, number>();
+export function reportLocalChartDelivery(instrumentID: string, timeframe: string): void {
+  if (typeof window === 'undefined' || typeof window.BroadcastChannel !== 'function' ||
+      typeof document === 'undefined') return;
+  const now = Date.now();
+  const key = instrumentID + '|' + timeframe;
+  if (now - (lastDeliveryReport.get(key) ?? 0) < 2000) return;
+  if (lastDeliveryReport.size >= 64 && !lastDeliveryReport.has(key)) {
+    const oldest = lastDeliveryReport.keys().next().value;
+    if (oldest !== undefined) lastDeliveryReport.delete(oldest);
+  }
+  lastDeliveryReport.set(key, now);
+  try {
+    deliveryChannel ??= new window.BroadcastChannel('qnext-local-chart-delivery-v1');
+    deliveryChannel.postMessage({
+      instrument_id: instrumentID, timeframe, received_at_ms: now,
+      dispatch: qnextBrowserLatencySnapshot(), frame_opportunity: qnextFrameOpportunitySnapshot(),
+    });
+  } catch { /* Optional local diagnostics must never interrupt delivery. */ }
+}

@@ -1,5 +1,5 @@
 import { normalizeCatalog, resolveCatalogInstrument, type CatalogInstrument } from './symbol-catalog';
-import { liveWSSDispatchLatency, observeNextFrameOpportunity } from './live-latency';
+import { liveWSSDispatchLatency, observeNextFrameOpportunity, reportLocalChartDelivery } from './live-latency';
 
 import {
   CORE_GROUP_ID, CORE_GROUP_LABEL, OKX_GOLD_GROUP_ID, OKX_GOLD_GROUP_LABEL, NSE_MINUTE_GROUP_ID,
@@ -605,6 +605,7 @@ export class QNextProvider {
         }
         subscription.lastSeq = message.seq;
         this.deliver(subscription, normalizeBar(message.bar));
+        if (subscription.callbacks.size > 0) reportLocalChartDelivery(subscription.instrumentID, subscription.timeframe);
         return;
       }
 

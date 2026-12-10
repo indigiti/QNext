@@ -839,6 +839,13 @@ func (b *synPlusShadowBridge) status() any {
 	recoveryAt := b.recoveryAt
 	recoverySnapshots := b.recoverySnapshots
 	activationBlocker := b.activationBlocker
+	var formation *pipeline.IntegrityEntry
+	if b.canonical != nil {
+		snapshot := b.canonical.SubminuteSnapshot()
+		if entry, ok := snapshot.Integrity.Latest[b.instrumentID]; ok {
+			formation = &entry
+		}
+	}
 	b.volumeMu.Unlock()
 
 	return map[string]any{
@@ -864,6 +871,7 @@ func (b *synPlusShadowBridge) status() any {
 		"median_absolute_deviation":    latest.MedianAbsoluteDeviation,
 		"chart_timeframes":             frames,
 		"canonical_candle_pipeline":    canonical,
+		"canonical_formation":          formation,
 		"recovery_at":                  recoveryAt,
 		"recovery_snapshots":           recoverySnapshots,
 		"canonical_activation_blocker": activationBlocker,
