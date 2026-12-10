@@ -60,7 +60,7 @@ jobs:
   certify:
     # No execution of third-party packages on fork PRs. No write token, secrets,
     # cache sharing, graph uploads, or production deployment.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'dev/graphify-') || contains(github.event.pull_request.labels.*.name, 'graphify-certify')))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'dev/graphify-') || startsWith(github.head_ref, 'dev/ga6-ga10-') || contains(github.event.pull_request.labels.*.name, 'graphify-certify')))
     needs: inventory
     runs-on: ubuntu-26.04
     timeout-minutes: 45

@@ -14,7 +14,7 @@ import hashlib
 
 VERSION = "0.9.129"
 ROOTS = tuple(map(PurePosixPath, (
-    "apps/workspace/src", "apps/ops-console/src",
+    "apps/workspace/src", "apps/ops-console/src", "apps/shared",
     "services/market-core/cmd", "services/market-core/internal",
     "services/ops-api/src", "services/ops-api/public",
     "services/intelligence/qnext_intelligence",

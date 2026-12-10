@@ -1,0 +1,11 @@
+# GA6–GA10 first runtime reliability increment
+
+Base: 68238a8d431047f25f1fb72e82d9d6f8eeaf0073. Preserve canonical SYN/SYN+ formulas, OHLCV, Vela chart engine, provider demand and release packaging.
+
+- GA6: close admission immediately, start the drain independently of a blocked producer, honor the caller's close context, and signal all registered writers before waiting. A previously accepted submission remains ordered and retryable until disk recovery. The bounded queue still backpressures during normal operation. A close timeout is not a successful drain or a crash-durable journal; forced process termination during persistent storage failure can still lose memory-only records. Fault injection covers a blocked write, full queue, deadline, rejection of new submissions and subsequent recovery of all three accepted finals.
+- GA7: bound outbound WebSocket writes to five seconds and inbound control messages to 64 KiB. A failed write closes the transport so the handler releases all demand. Keep existing replay, shared encoding, subscription and REST coalescing behavior. Test error paths and oversized control frame cleanup; existing 100–1000-client load tests remain authoritative.
+- GA8: move byte-identical theme implementations to apps/shared/theme.ts, retaining both compatibility entrypoints and independent bundles, no visual change. Add shared path triggers, dev-server allowance and identity regression test. Include shared root in Graphify indexing.
+- GA9: run regression tests, graph certification, race/vet checks and full release verification; graph candidates remain advisory. Do not delete any unused-code candidates automatically.
+- GA10: use existing comparative benchmarks, WSS load and release artifact gates. Measure exact release components and require staging confirmation for storage, provider reconnects and browser behavior. No live performance or crash durability claim from CI alone.
+
+Remaining broader work: persistent storage failure isolation/journal durability across forced process termination, sustained provider/API traffic measurements and validated module decomposition beyond the theme engine. This PR does not claim completion of those live requirements.

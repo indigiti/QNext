@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/workspace/**"
+      - "apps/shared/**"
       - "services/market-core/cmd/qnext-market-core/**"
       - "services/market-core/internal/authority/**"
       - "services/market-core/internal/httpapi/**"
@@ -16,6 +17,7 @@ on:
       - q2-workspace
     paths:
       - "apps/workspace/**"
+      - "apps/shared/**"
       - "services/market-core/cmd/qnext-market-core/**"
       - "services/market-core/internal/authority/**"
       - "services/market-core/internal/httpapi/**"

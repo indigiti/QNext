@@ -5,6 +5,7 @@ on:
     paths:
       - "deploy/**"
       - "apps/workspace/**"
+      - "apps/shared/**"
       - "apps/ops-console/**"
       - "services/ops-api/**"
       - "services/strategy-lab/**"

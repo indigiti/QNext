@@ -11,7 +11,7 @@ class CorpusTest(unittest.TestCase):
             def git(*args):
                 return subprocess.check_output(["git", "-C", str(repo), *args])
             git("init", "-q")
-            included = ["apps/workspace/src/main.ts", "services/market-core/internal/core.go",
+            included = ["apps/workspace/src/main.ts", "apps/shared/theme.ts", "services/market-core/internal/core.go",
                         "services/ops-api/src/Controller.php", "services/intelligence/qnext_intelligence/engine.py"]
             excluded = ["storage/ticks.py", "fixtures/market/example.py", "config/secret.py",
                         "apps/workspace/src/node_modules/a.js", "apps/workspace/src/secret.ts",

@@ -1,8 +1,10 @@
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   base: '/qnext/',
   server: {
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../shared', import.meta.url))] },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:18080',
