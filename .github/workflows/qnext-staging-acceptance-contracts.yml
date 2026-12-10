@@ -1,0 +1,28 @@
+name: QNeXT Staging Acceptance Contracts
+on:
+  pull_request:
+    paths:
+      - 'scripts/diagnostics/staging_audit_probe.py'
+      - 'scripts/diagnostics/test_staging_audit_probe.py'
+      - '.github/workflows/qnext-staging-acceptance-contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnostics/staging_audit_probe.py'
+      - 'scripts/diagnostics/test_staging_audit_probe.py'
+      - '.github/workflows/qnext-staging-acceptance-contracts.yml'
+permissions:
+  contents: read
+jobs:
+  contract-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fail-closed staging diagnostic contracts (offline fixtures only)
+        run: python -m unittest scripts/diagnostics/test_staging_audit_probe.py -v
