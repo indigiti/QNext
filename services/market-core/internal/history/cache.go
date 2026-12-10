@@ -24,7 +24,8 @@ type cachedSeries struct {
 	loaded  bool
 	bars    map[string]domain.Bar
 	disk    diskFingerprint
-	ordered []domain.Bar // immutable after publication; invalidate on accepted updates
+	ordered []domain.Bar // immutable after publication
+	pending []domain.Bar // bounded chronological suffix since the last snapshot
 }
 
 type currentDayCache struct {
@@ -266,10 +267,28 @@ func (c *currentDayCache) ensureDayLocked(day string) {
 // Caller holds cache.mu. Keep the same latest-revision rules as disk hydration.
 func (s *cachedSeries) merge(bar domain.Bar) {
 	key := bar.Key()
-	if previous, ok := s.bars[key]; !ok || bar.Revision >= previous.Revision {
-		s.bars[key] = bar
-		s.ordered = nil
+	previous, exists := s.bars[key]
+	if exists && (bar.Revision < previous.Revision || bar == previous) {
+		return
 	}
+	s.bars[key] = bar
+	if s.ordered != nil && !exists && len(s.pending) < 256 {
+		// Fast path for ordinary final candles. Keep the published slice
+		// immutable and delay materializing its new suffix until a read.
+		if len(s.pending) > 0 {
+			if s.pending[len(s.pending)-1].OpenTime.Before(bar.OpenTime) {
+				s.pending = append(s.pending, bar)
+				return
+			}
+		} else if len(s.ordered) == 0 || s.ordered[len(s.ordered)-1].OpenTime.Before(bar.OpenTime) {
+			s.pending = append(s.pending, bar)
+			return
+		}
+	}
+	// Corrections, out-of-order arrivals and large batches take the
+	// original full rebuild path.
+	s.ordered = nil
+	s.pending = nil
 }
 
 // Caller holds cache.mu. Never mutate a published snapshot: range readers may
@@ -277,7 +296,13 @@ func (s *cachedSeries) merge(bar domain.Bar) {
 func (s *cachedSeries) snapshot() []domain.Bar {
 	if s.ordered == nil {
 		s.ordered = sortedBars(s.bars)
+	} else if len(s.pending) > 0 {
+		next := make([]domain.Bar, len(s.ordered)+len(s.pending))
+		n := copy(next, s.ordered)
+		copy(next[n:], s.pending)
+		s.ordered = next
 	}
+	s.pending = nil
 	return s.ordered
 }
 
