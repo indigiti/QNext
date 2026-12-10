@@ -48,7 +48,7 @@ export function systemFlowMarkup(): string {
       <h3>Live acceptance · selected instrument</h3>
       <p id="flow-cert-summary" class="flow-incident" role="status" data-state="unknown">Waiting for evidence.</p>
       <div class="flow-sideband flow-cert-rows" id="flow-cert-rows"></div>
-      <p class="flow-note">Evidence only, not full live certification. Identity/readiness sampled at most once per minute; existing feed and 5s health samples reused. Browser receipt, positive volume parity and host measurements need separate verification.</p>
+      <p class="flow-note">Evidence only. Identity/readiness: 60s; feed/5s health reused. Browser, volume parity and host evidence require separate checks.</p>
     </section>
     <div class="flow-legend" aria-label="Flow state legend">
       <span data-state="live">Observed</span><span data-state="fault">Fault</span>
@@ -120,7 +120,7 @@ function render(): void {
   nodes.forEach(applyNode);
   const certification = buildCertification({ now, symbol: selected, feed: liveFeed,
     health: persisted, healthGeneratedAt: health?.generated_at_ms, status: opsStatus,
-    manifest: releaseManifest, identityAt });
+    manifest: releaseManifest, identityAt, flowNodes: nodes });
   const summary = certificationSummary(certification);
   set('flow-cert-summary', summary.detail);
   const certSummary = document.getElementById('flow-cert-summary');

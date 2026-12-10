@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildCertification, certificationSummary, type CertificationInput } from './live-certification-model';
-import type { FlowHealth, FlowFeed } from './system-flow-model';
+import { buildFlow, type FlowHealth, type FlowFeed } from './system-flow-model';
 import type { OpsStatus } from './api';
 
 const now = 1_800_000_000_000;
@@ -71,6 +71,10 @@ describe('Q10 evidence panel', () => {
     const pressure: FlowFeed = { telemetry: { runtime: { history: { persistence: { pending: 4096, queued: 4096, capacity: 4096, flush_lag_ms: 100 } } } } };
     expect(row('queue', { feed: pressure }).state).toBe('degraded');
     expect(row('queue', { feed: undefined }).state).toBe('unknown');
+  });
+  it('reuses the system-flow nodes without changing evidence output', () => {
+    const nodes = buildFlow(feed, health, symbol, now);
+    expect(buildCertification({ ...input, flowNodes: nodes })).toEqual(buildCertification(input));
   });
   it('does not count cumulative counters as interval certification', () => {
     expect(row('rest', { feed: { telemetry: { runtime: { http_bars: { completed: 100, server_errors: 0 } } } } }).state).toBe('unknown');

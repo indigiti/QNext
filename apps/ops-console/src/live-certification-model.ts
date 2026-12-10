@@ -1,4 +1,4 @@
-import { buildFlow, type FlowFeed, type FlowHealth, type FlowState } from './system-flow-model';
+import { buildFlow, type FlowFeed, type FlowHealth, type FlowState, type FlowNode } from './system-flow-model';
 import type { OpsStatus } from './api';
 
 export type ReleaseManifest = { schema?: string; commit?: string; version?: string; component_identity?: { market_core?: { source_commit?: string } } };
@@ -12,6 +12,7 @@ export type CertificationInput = {
   status?: OpsStatus;
   manifest?: ReleaseManifest;
   identityAt?: number;
+  flowNodes?: FlowNode[];
 };
 
 const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -43,7 +44,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   const releaseValid = manifest?.schema === 'QNEXT.RELEASE/1' && sha(manifest.commit) &&
     manifest.version === manifest.commit.slice(0, 12);
   if (!releaseValid || !sha(expected) || !sha(actual)) {
-    add('identity', 'Release / Market Core identity', 'unknown', 'Exact deployed manifest and running component identity required');
+    add('identity', 'Release / Market Core identity', 'unknown', 'Release/component identity unavailable');
   } else {
     add('identity', 'Release / Market Core identity', expected === actual ? 'live' : 'fault',
       'Release ' + manifest.version + ' · core ' + actual.slice(0, 12) + (expected === actual ? ' matches manifest' : ' differs from manifest ' + expected.slice(0, 12)));
@@ -52,11 +53,11 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   const healthy = status?.marketCore?.health;
   add('core', 'Market Core readiness', !ready || !healthy ? 'unknown' :
     ready.ok === true && healthy.ok === true ? 'live' : 'fault',
-    !ready || !healthy ? 'No recent authenticated probe' : 'Health ' + (healthy.ok ? 'PASS' : 'FAIL') + ' · readiness ' + (ready.ok ? 'PASS' : 'FAIL'));
-  add('session', 'Instrument session', session, session === 'unknown' ? 'Calendar/session evidence unavailable' :
-    session === 'live' ? 'Within reported regular session' : session === 'closed' ? 'Outside reported regular session' : 'Waiting for first completed bucket');
+    !ready || !healthy ? 'No recent status probe' : 'Health ' + (healthy.ok ? 'PASS' : 'FAIL') + ' · readiness ' + (ready.ok ? 'PASS' : 'FAIL'));
+  add('session', 'Instrument session', session, session === 'unknown' ? 'Session evidence unavailable' :
+    session === 'live' ? 'Regular session' : session === 'closed' ? 'Outside regular session' : 'Awaiting completed bucket');
 
-  const nodes = buildFlow(feed, health, symbol, now);
+  const nodes = input.flowNodes ?? buildFlow(feed, health, symbol, now);
   const node = (id: string) => nodes.find(n => n.id === id);
   const sessionGated = (state: FlowState): FlowState => session === 'live' ? state : session;
   const price = node('price');
@@ -68,7 +69,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   // slots. It cannot prove no duplicate physical records exist on disk.
   if (!health || ![health.expected, health.present, health.missing, health.degraded].every(valid) ||
       health.present > health.expected || health.missing !== health.expected - health.present || health.degraded > health.present) {
-    add('storage5s', '5s persisted coverage', 'unknown', 'No valid fresh per-instrument coverage sample');
+    add('storage5s', '5s persisted coverage', 'unknown', 'Valid coverage sample unavailable');
   } else {
     const coverageState = health.missing > 0 || health.degraded > 0 ? 'degraded' :
       session === 'live' && health.expected > 0 ? (fresh(health.last_5s_ms, now, 30_000) ? 'live' : 'fault') : session;
@@ -82,14 +83,14 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   add('publish1m', '1m final publication', !auditComplete || !valid(minute?.final_events) || minute.final_events === 0 ? 'unknown' :
     sessionGated(fresh(minute.last_final_open_ms, now, 150_000) ? 'live' : 'fault'),
     !auditComplete || !valid(minute?.final_events) ? 'No complete monitor evidence' :
-      minute.final_events + ' observed final events since monitor start; not a disk check');
+      minute.final_events + ' final events since start; not a disk check');
   const alerts = Array.isArray(audit?.recent) ? audit.recent.filter(a => a.instrument_id === symbol &&
     ['SYN_FUTURES_VOLUME_LAG', 'VOLUME_REGRESSION', 'UNREVISIONED_FINAL', 'STALE_REVISION_PUBLISHED'].includes(a.kind ?? '') &&
     fresh(a.at_ms, now, 120_000)) : [];
   // Absence of a recent alert is not evidence of positive volume parity.
   add('volume', 'Volume / revision integrity', alerts.length ? 'degraded' : 'unknown',
     alerts.length ? alerts.length + ' recent observed integrity alert(s)' : auditComplete ?
-      'Monitor present; positive futures-proxy parity not established' : 'Monitor disabled, incomplete or unavailable');
+      'Monitor present; volume parity unverified' : 'Monitor unavailable or incomplete');
 
   const persistence = feed?.telemetry?.runtime?.history?.persistence;
   const completeQueue = valid(persistence?.pending) && valid(persistence?.queued) && valid(persistence?.capacity) &&
@@ -105,16 +106,18 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   const broker = feed?.telemetry?.runtime?.broker;
   const http = feed?.telemetry?.runtime?.http_bars;
   add('wss', 'WebSocket counters', 'unknown', valid(broker?.websocket_connections) && valid(broker?.websocket_write_errors) ?
-    broker.websocket_connections + ' connected · ' + broker.websocket_write_errors + ' cumulative write errors; interval required' : 'Connection/error counters unavailable');
+    broker.websocket_connections + ' connected · ' + broker.websocket_write_errors + ' total write errors; interval needed' : 'Counters unavailable');
   add('rest', 'REST bars counters', 'unknown', valid(http?.completed) && valid(http?.server_errors) ?
-    http.completed + ' completed · ' + http.server_errors + ' cumulative server errors; interval required' : 'REST counters unavailable');
-  add('browser', 'Vela / browser receipt', 'unknown', 'Broker publication is not browser delivery or HTF parity');
-  add('host', 'CPU / RSS / disk capacity', 'unknown', 'Host evidence required; see existing Storage and Diagnostics pages');
+    http.completed + ' completed · ' + http.server_errors + ' total server errors; interval needed' : 'REST counters unavailable');
+  add('browser', 'Vela / browser receipt', 'unknown', 'Browser delivery and HTF parity unverified');
+  add('host', 'CPU / RSS / disk capacity', 'unknown', 'See Storage and Diagnostics; host evidence needed');
   return rows;
 }
 
 export function certificationSummary(rows: CertificationRow[]): { state: FlowState; detail: string } {
-  const counts = (state: FlowState) => rows.filter(row => row.state === state).length;
+  const totals: Record<FlowState, number> = { live: 0, fault: 0, degraded: 0, waiting: 0, closed: 0, unknown: 0 };
+  for (const row of rows) totals[row.state]++;
+  const counts = (state: FlowState) => totals[state];
   const state: FlowState = counts('fault') ? 'fault' : counts('degraded') ? 'degraded' :
     counts('unknown') || !rows.length ? 'unknown' : counts('waiting') ? 'waiting' : counts('closed') ? 'closed' : 'live';
   return { state, detail: counts('live') + ' observed · ' + counts('fault') + ' faults · ' + counts('degraded') +

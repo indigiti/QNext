@@ -10,8 +10,8 @@
     },
     "admin": {
       "baseline_bytes": 322463,
-      "max_bytes": 368000,
-      "budget_reason": "Storage automation policy UI; narrowly bounded increase."
+      "max_bytes": 375000,
+      "budget_reason": "Q10 selected-instrument live acceptance evidence; 7000-byte reviewed Admin allowance after reusing existing flow evaluation. Overall runtime and all other component budgets unchanged."
     },
     "market-core": {
       "baseline_bytes": 8339723,

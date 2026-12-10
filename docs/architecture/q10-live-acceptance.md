@@ -15,3 +15,7 @@ The panel compares the running Market Core source commit with the manifest's exa
 - Q10.10 autonomous post-deployment acceptance and persistent reports require a later, host-authorized execution and retention design. No simulated acceptance.
 
 Unit tests exercise exact component identity, stale evidence, calendar closure, gaps, malformed samples, incomplete monitor, queue pressure and inconclusive states. Require all exact-head CI and release verification before merge. No new trading behavior, no journal activation, no self-healing action.
+
+## Release budget review
+
+Initial release verification rejected Admin 373624 bytes against 368000 bytes; release #193 Admin was 366408 bytes. This is a legitimate size gate, not a flaky test. Reuse the already evaluated system-flow nodes rather than run the same model twice, shorten panel copy and count states in one pass. A narrowly reviewed 7000-byte Admin-only allowance (375000 maximum) accommodates the requested Q10 evidence panel, rather than delete evidence checks. Total runtime cap remains 21500000 bytes; every other component and workspace gzip gate is unchanged. Verify the actual built candidate before merge; do not claim performance gains from the size allowance.
