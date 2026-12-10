@@ -68,15 +68,81 @@ def compare(before, after, growth=0.15, workload_tolerance=0.20):
             "scope": "server CPU/RSS and cumulative sampled latency only; browser paint and live continuity require separate checks"}
 
 
+def finite_nonnegative(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
+    """Strict GA acceptance, not a browser or independent-storage certification."""
+    import re
+    result = compare(before, after, growth)
+    issues, failures, metrics = result["inconclusive"], result["failures"], result["metrics"]
+    if (not all(isinstance(c, str) and re.fullmatch(r"[0-9a-f]{40}", c)
+                for c in (baseline_commit, candidate_commit)) or baseline_commit == candidate_commit):
+        issues.append("two distinct full Market Core commit IDs are required")
+    rates, means = [], []
+    for label, report, commit in (("baseline", before, baseline_commit), ("candidate", after, candidate_commit)):
+        if report.get("commit") != commit:
+            issues.append(label + ": exact Market Core identity mismatch")
+        counts = report.get("http_bars", {}).get("counter_deltas", {})
+        values = [counts.get(k) for k in ("started", "completed", "client_errors", "server_errors", "total_duration_us")]
+        if not all(finite_nonnegative(v) for v in values):
+            issues.append(label + ": missing/reset REST counters")
+        else:
+            started, completed, client_errors, server_errors, duration = values
+            if client_errors + server_errors > completed:
+                issues.append(label + ": inconsistent REST counters")
+            if completed < 100 or started < 100 or not positive(duration) or not positive(report.get("elapsed_seconds")):
+                issues.append(label + ": insufficient REST workload")
+            else:
+                rates.append(completed / report["elapsed_seconds"])
+                means.append(duration / completed)
+            if server_errors > 0:
+                (failures if label == "candidate" else issues).append(label + ": REST server errors")
+        for key in ("websocket_opened_delta", "websocket_write_errors_delta", "dropped_forming_delta"):
+            v = report.get("counter_deltas", {}).get(key)
+            if not finite_nonnegative(v):
+                issues.append(label + ": missing/reset " + key)
+            elif key != "websocket_opened_delta" and v > 0:
+                (failures if label == "candidate" else issues).append(label + ": " + key + " increased")
+        peak = report.get("persistence_peak_sampled", {})
+        if not all(finite_nonnegative(peak.get(k)) for k in ("queued", "pending", "flush_lag_ms")):
+            issues.append(label + ": missing sampled persistence peaks")
+        elif peak["flush_lag_ms"] >= 30000:
+            (failures if label == "candidate" else issues).append(label + ": sampled persistence lag exceeded gate")
+    if len(rates) == 2:
+        if abs(rates[1] / rates[0] - 1) > 0.20:
+            issues.append("REST request completion rates are not comparable")
+        else:
+            change = means[1] / means[0] - 1
+            metrics["rest_bars.mean_handler_us"] = {"baseline": means[0], "candidate": means[1],
+                                                    "change_pct": round(100 * change, 2)}
+            if change > growth:
+                failures.append("REST mean handler duration exceeds reviewed tolerance")
+    result["status"] = "FAIL" if failures else "INCONCLUSIVE" if issues else "PASS"
+    result["scope"] = ("GA server-only comparison; sampled persistence peaks, REST handler time and WSS counters. "
+                       "Browser paint, feed recovery and independent-disk crash durability require separate evidence.")
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("baseline", type=Path)
     p.add_argument("candidate", type=Path)
     p.add_argument("--max-growth", type=float, default=0.15)
+    p.add_argument("--ga-strict", action="store_true")
+    p.add_argument("--baseline-commit")
+    p.add_argument("--candidate-commit")
     args = p.parse_args()
     if not 0 <= args.max_growth <= 1:
         p.error("--max-growth must be 0..1")
-    result = compare(json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text()), args.max_growth)
+    before, after = json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text())
+    if args.ga_strict:
+        if not args.baseline_commit or not args.candidate_commit:
+            p.error("--ga-strict requires both exact Market Core commit IDs")
+        result = compare_ga(before, after, args.baseline_commit, args.candidate_commit, args.max_growth)
+    else:
+        result = compare(before, after, args.max_growth)
     print(json.dumps(result, indent=2, sort_keys=True))
     return {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}[result["status"]]
 

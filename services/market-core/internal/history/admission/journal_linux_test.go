@@ -1,0 +1,210 @@
+//go:build linux
+
+package admission
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
+)
+
+func fixture(revision uint32) domain.Bar {
+	at := time.Date(2026, 12, 10, 3, 45, 0, 0, time.UTC)
+	return domain.Bar{
+		InstrumentID: "QNEXT:NIFTY-SYN+", Timeframe: "5s",
+		OpenTime: at, CloseTime: at.Add(5 * time.Second),
+		Open: 25100, High: 25110, Low: 25090, Close: 25101 + float64(revision),
+		Volume: 44, VolumeSource: "fixture", VolumeStatus: "KNOWN",
+		Final: true, Revision: revision, AuthorityProvider: "fixture",
+		Quality: domain.QualityGood, SyntheticVersion: "fixture",
+		SourceSequence: uint64(revision) + 10,
+	}
+}
+
+func openFixture(t *testing.T, root, canonical string, cap int) *Journal {
+	t.Helper()
+	j, err := openJournal(root, canonical, cap, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = j.Close() })
+	return j
+}
+
+func TestAdmissionRequiresSeparateDeviceAndOwner(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	if j, err := Open(root, canonical, 2); err == nil {
+		_ = j.Close()
+		t.Fatal("same-device journal admitted")
+	}
+	if _, err := openJournal(root, root, 2, true); err == nil {
+		t.Fatal("overlapping journal admitted")
+	}
+	_ = openFixture(t, root, canonical, 2)
+	if j, err := openJournal(root, canonical, 2, true); !errors.Is(err, ErrBusy) {
+		if j != nil {
+			_ = j.Close()
+		}
+		t.Fatalf("second owner must fail: %v", err)
+	}
+}
+
+func TestAdmissionOrderedReplayAndCapacity(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 2)
+	for _, r := range []uint32{1, 2} {
+		if err := j.Admit(fixture(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Admit(fixture(3)); !errors.Is(err, ErrFull) {
+		t.Fatalf("capacity must reject, not drop: %v", err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	j = openFixture(t, root, canonical, 2)
+	fault := errors.New("canonical disk unavailable")
+	if ok, err := j.ReplayOne(func(domain.Bar) error { return fault }); ok || !errors.Is(err, fault) || j.Pending() != 2 {
+		t.Fatalf("failed canonical commit changed pending records: %v %v", ok, err)
+	}
+	for _, r := range []uint32{1, 2} {
+		ok, err := j.ReplayOne(func(bar domain.Bar) error {
+			if bar != fixture(r) {
+				return fmt.Errorf("bar parity failed: %+v", bar)
+			}
+			return nil
+		})
+		if !ok || err != nil {
+			t.Fatalf("replay failed: %v %v", ok, err)
+		}
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if j = openFixture(t, root, canonical, 2); j.Pending() != 0 {
+		t.Fatal("durably acknowledged records returned")
+	}
+}
+
+func TestAdmissionAbruptExitChild(t *testing.T) {
+	root := os.Getenv("QNEXT_ADMISSION_TEST_ROOT")
+	if root == "" {
+		return
+	}
+	j, err := openJournal(root, os.Getenv("QNEXT_ADMISSION_TEST_CANONICAL"), 4, true)
+	if err != nil || j.Admit(fixture(1)) != nil || j.Admit(fixture(2)) != nil {
+		os.Exit(26)
+	}
+	os.Exit(27) // no Close, no canonical write
+}
+
+func TestAdmissionRecoversAcknowledgedBarsAfterAbruptExit(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAdmissionAbruptExitChild$")
+	cmd.Env = append(os.Environ(), "QNEXT_ADMISSION_TEST_ROOT="+root, "QNEXT_ADMISSION_TEST_CANONICAL="+canonical)
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 27 {
+		t.Fatalf("crash fixture did not complete durable admission: %v", err)
+	}
+	j := openFixture(t, root, canonical, 4)
+	if j.Pending() != 2 {
+		t.Fatalf("restart lost admitted records: %d", j.Pending())
+	}
+	for _, r := range []uint32{1, 2} {
+		ok, err := j.ReplayOne(func(bar domain.Bar) error {
+			if bar != fixture(r) {
+				return fmt.Errorf("restart changed bar: %+v", bar)
+			}
+			return nil
+		})
+		if !ok || err != nil {
+			t.Fatalf("restart replay failed: %v %v", ok, err)
+		}
+	}
+}
+
+func TestAdmissionCorruptRecordFailsClosed(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 2)
+	if err := j.Admit(fixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, filename(1))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(data, []byte("25102"), []byte("25103"), 1)
+	if bytes.Equal(data, changed) {
+		t.Fatal("corruption fixture did not modify payload")
+	}
+	if err := os.WriteFile(path, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := openJournal(root, canonical, 2, true); err == nil {
+		_ = j.Close()
+		t.Fatal("corrupt record accepted")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, changed) {
+		t.Fatalf("corruption evidence changed: %v", err)
+	}
+}
+
+func TestAdmissionRejectsFormingAndInterruptedPublication(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 2)
+	bar := fixture(1)
+	bar.Final = false
+	if err := j.Admit(bar); err == nil || j.Pending() != 0 {
+		t.Fatal("forming record admitted")
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".pending-interrupted")
+	if err := os.WriteFile(path, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := openJournal(root, canonical, 2, true); err == nil {
+		_ = j.Close()
+		t.Fatal("interrupted publication should require inspection")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "partial" {
+		t.Fatal("interrupted publication evidence lost")
+	}
+}
+
+func BenchmarkAdmissionDurableRoundTrip(b *testing.B) {
+	j, err := openJournal(b.TempDir(), b.TempDir(), 2, true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer j.Close()
+	bar := fixture(1)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := j.Admit(bar); err != nil {
+			b.Fatal(err)
+		}
+		if ok, err := j.ReplayOne(func(domain.Bar) error { return nil }); !ok || err != nil {
+			b.Fatalf("round trip: %v %v", ok, err)
+		}
+	}
+}

@@ -183,6 +183,9 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
         "provider_observations_delta": observations,
         "newest_processed_age_ms": last["newest_processed_age_ms"],
         "persistence": last["persistence"],
+        "persistence_peak_sampled": {field: max(values) if len(values) == len(samples) else None
+            for field in ("queued", "pending", "flush_lag_ms")
+            for values in [[v for sample in samples if (v := number(sample["persistence"], field)) is not None]]},
         "capture": last["capture"],
         "counter_deltas": counters,
         "http_bars": {"counter_deltas": http_deltas,
