@@ -1,0 +1,30 @@
+name: QNext Local Acceptance Contracts
+on:
+  pull_request:
+    paths:
+      - 'scripts/diagnostics/qnext_local_acceptance.py'
+      - 'scripts/diagnostics/test_local_acceptance.py'
+      - 'scripts/diagnostics/qnext_phase4_baseline.py'
+      - '.github/workflows/qnext-local-acceptance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnostics/qnext_local_acceptance.py'
+      - 'scripts/diagnostics/test_local_acceptance.py'
+      - 'scripts/diagnostics/qnext_phase4_baseline.py'
+      - '.github/workflows/qnext-local-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostic-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s scripts/diagnostics -p 'test_local_acceptance.py' -v
+      - run: python -m py_compile scripts/diagnostics/qnext_local_acceptance.py
