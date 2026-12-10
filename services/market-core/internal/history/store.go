@@ -172,12 +172,22 @@ func (s *Store) loadDay(instrumentID, timeframe string, day time.Time, copyCurre
 }
 
 func (s *Store) loadDayDisk(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
+	return s.loadDayDiskWindow(instrumentID, timeframe, day, time.Time{}, time.Time{})
+}
+
+// A range read can avoid retaining out-of-window records, but must still
+// decode every record and validate every archive. Retired history keeps its
+// complete checksum/reconstruction and overlay contract.
+func (s *Store) loadDayDiskWindow(instrumentID, timeframe string, day, from, to time.Time) ([]domain.Bar, error) {
 	path := s.dayPath(instrumentID, timeframe, day)
 	base, err := s.readRetiredDay(instrumentID, timeframe, day, path)
 	if err != nil {
 		return nil, err
 	}
-	latest, err := s.scanDayDisk(path)
+	if base != nil {
+		from, to = time.Time{}, time.Time{}
+	}
+	latest, err := s.scanDayDiskWindow(path, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +208,10 @@ func (s *Store) loadDayDisk(instrumentID, timeframe string, day time.Time) ([]do
 }
 
 func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
+	return s.scanDayDiskWindow(path, time.Time{}, time.Time{})
+}
+
+func (s *Store) scanDayDiskWindow(path string, from, to time.Time) (map[string]domain.Bar, error) {
 	// A scan remains mutually exclusive with append+fsync to its file.
 	// Unrelated files can make progress unless they share a lock stripe.
 	lock := s.diskLock(path)
@@ -229,7 +243,7 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 			err = lockHistoryFile(file, false)
 		}
 		if err == nil {
-			err = scanHistoryFile(file, compressed, latest)
+			err = scanHistoryFileWindow(file, compressed, latest, from, to)
 		}
 		closeErr := file.Close()
 		if err != nil {
@@ -243,6 +257,10 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 }
 
 func scanHistoryFile(file io.Reader, compressed bool, latest map[string]domain.Bar) error {
+	return scanHistoryFileWindow(file, compressed, latest, time.Time{}, time.Time{})
+}
+
+func scanHistoryFileWindow(file io.Reader, compressed bool, latest map[string]domain.Bar, from, to time.Time) error {
 	if compressed {
 		reader, err := gzip.NewReader(file)
 		if err != nil {
@@ -262,8 +280,12 @@ func scanHistoryFile(file io.Reader, compressed bool, latest map[string]domain.B
 			return fmt.Errorf("unsupported history schema %q", record.Schema)
 		}
 		bar := record.toBar()
-		if previous, ok := latest[bar.Key()]; !ok || bar.Revision >= previous.Revision {
-			latest[bar.Key()] = bar
+		if (!from.IsZero() && bar.OpenTime.Before(from)) || (!to.IsZero() && !bar.OpenTime.Before(to)) {
+			continue
+		}
+		key := bar.Key()
+		if previous, ok := latest[key]; !ok || bar.Revision >= previous.Revision {
+			latest[key] = bar
 		}
 	}
 	return scanner.Err()
