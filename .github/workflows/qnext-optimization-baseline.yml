@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'services/market-core/**'
+      - 'apps/workspace/src/charts/calicells/**'
       - 'scripts/diagnostics/**'
       - '.github/workflows/qnext-optimization-baseline.yml'
   workflow_dispatch:
@@ -43,4 +44,34 @@ jobs:
         with:
           name: qnext-opt-comparison
           path: ${{ runner.temp }}/opt-comparison/
+          if-no-files-found: error
+
+  ap-release-195-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eb0b54f99c850aade624d243bcc176d16d1679f4
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache-dependency-path: candidate/services/market-core/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compare exact release 195 source
+        run: python candidate/scripts/diagnostics/qnext_opt_compare.py baseline candidate "${RUNNER_TEMP}/ap-comparison" --ap-baseline
+      - name: Upload AP comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qnext-ap-release-195-comparison
+          path: ${{ runner.temp }}/ap-comparison/
           if-no-files-found: error

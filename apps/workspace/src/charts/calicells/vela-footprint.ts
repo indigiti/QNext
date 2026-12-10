@@ -2,7 +2,7 @@ import { registerChartType, registerRendererLayer, registerNativeIndicator, type
 import type { QNextProvider } from '../../qnext-provider';
 import { paintCaliCells, cellSettings } from './vela-calicells';
 import { EMPTY_READINGS, createResearchPoll, fetchResearchReadings, researchStep, sharedRequest, type ResearchHost, type ReadingMap } from './readings';
-import { EMPTY_FLOW, parseFlow, buildVisibleProfile, type Flow, type PriceRow } from './volume-profile';
+import { EMPTY_FLOW, parseFlow, createVisibleProfileCache, type Flow, type PriceRow } from './volume-profile';
 
 export const FOOTPRINT_STYLE = 'qnext-footprint';
 export const COMBINED_STYLE = 'qnext-calicells-footprint';
@@ -43,22 +43,24 @@ function flowIndex(flow: Flow): ReadonlyMap<number, PriceRow[]> {
   }
   return index;
 }
-function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow: Flow, profileOnly: boolean, settings: Record<string, unknown>): void {
+function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow: Flow, profileOnly: boolean, settings: Record<string, unknown>, cachedProfile: ReturnType<typeof createVisibleProfileCache>): void {
   const { coords, bounds, scale, bars } = args;
   const range = coords.visibleLogicalRange();
   const byTime = flowIndex(flow);
-  const visible: PriceRow[] = [];
+  const visible: PriceRow[][] = [];
   const proxy = flow.coverage === 'FUTURES_PROXY_ESTIMATED';
   const showCells = !proxy && !profileOnly && coords.pxPerBar() >= 62;
   ctx.save(); ctx.beginPath(); ctx.rect(0,bounds.top,coords.width,bounds.height); ctx.clip();
   ctx.font = '10px sans-serif';
   for (let i=Math.max(0,Math.floor(range.from)); i<=Math.min(bars.length-1,Math.ceil(range.to)); i++) {
     const b = bars[i]!;
-    const x = showCells ? coords.logicalToX(i) : 0;
+    const rows = byTime.get(b.time);
+    if (!rows?.length) continue;
+    visible.push(rows);
+    if (!showCells) continue;
+    const x = coords.logicalToX(i);
     let previousY = -Infinity;
-    for (const row of byTime.get(b.time) ?? []) {
-      visible.push(row);
-      if (!showCells) continue;
+    for (const row of rows) {
       const y = coords.priceToY(row.price,scale,bounds);
       if (!Number.isFinite(y) || Math.abs(y-previousY)<11) continue;
       previousY=y;
@@ -68,7 +70,7 @@ function paintFlow(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, flow:
     }
   }
   const area = typeof settings.valueAreaPct==='number' && Number.isFinite(settings.valueAreaPct) ? settings.valueAreaPct/100 : 0.7;
-  const profile = buildVisibleProfile(visible,area);
+  const profile = cachedProfile(visible,area);
   if (proxy) {
     // Independent reference-price inset. Never plot futures price/quantity on
     // the synthetic chart's price scale, and never invent a buy/sell split.
@@ -130,9 +132,10 @@ export function registerCapturedFootprint(): void {
       id,placement:'above-data',
       create:()=> {
         let canvas:HTMLCanvasElement|null=null,ctx:CanvasRenderingContext2D|null=null,painted=false;
+        let cachedProfile=createVisibleProfileCache();
         return {
           mount(c){canvas=c;ctx=c.getContext('2d');},
-          destroy(){canvas=null;ctx=null;painted=false;},
+          destroy(){canvas=null;ctx=null;painted=false;cachedProfile=createVisibleProfileCache();},
           render(args){
             if(!canvas||!ctx||(!painted&&args.priceStyle!==id))return;
             const dpr=args.coords.dpr;
@@ -141,7 +144,7 @@ export function registerCapturedFootprint(): void {
             if(!painted)return;
             const data=(args.data as Payload|undefined)??EMPTY;
             if(combined) paintCaliCells(ctx,args,data.readings instanceof Map?data.readings:EMPTY_READINGS,43);
-            paintFlow(ctx,args,data.flow??EMPTY_FLOW,false,args.settings);
+            paintFlow(ctx,args,data.flow??EMPTY_FLOW,false,args.settings,cachedProfile);
           },
         };
       },
@@ -172,15 +175,16 @@ export function registerCapturedFootprint(): void {
     id:PROFILE_ID,placement:'above-data',
     create:()=>{
       let canvas:HTMLCanvasElement|null=null,ctx:CanvasRenderingContext2D|null=null;
+      let cachedProfile=createVisibleProfileCache();
       return {
         mount(c){canvas=c;ctx=c.getContext('2d');},
-        destroy(){canvas=null;ctx=null;},
+        destroy(){canvas=null;ctx=null;cachedProfile=createVisibleProfileCache();},
         render(args){
           if(!canvas||!ctx)return;
           const dpr=args.coords.dpr;
           ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);
           const d=args.data as {flow:Flow;settings:Record<string,unknown>}|null|undefined;
-          if(d)paintFlow(ctx,args,d.flow,true,d.settings);
+          if(d)paintFlow(ctx,args,d.flow,true,d.settings,cachedProfile);
         },
       };
     },

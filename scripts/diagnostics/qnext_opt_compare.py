@@ -15,6 +15,7 @@ from pathlib import Path
 from qnext_certify_microbench import WORKLOADS, REPEATS, compare, parse, run
 
 BASELINE = "28cad42a9ba1ec6e41a10c0ec5d6a64ada41b52e"
+AP_BASELINE = "eb0b54f99c850aade624d243bcc176d16d1679f4"
 ASSEMBLER_WORKLOAD = "BenchmarkOptAssemblerLiveTick"
 ASSEMBLER_FILE = Path("services/market-core/internal/synthetic/opt_assembler_benchmark_test.go")
 
@@ -32,6 +33,7 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--ap-baseline", action="store_true", help="Compare exact release #195 source, not installed component identity")
     args = parser.parse_args()
     baseline, candidate, output = (p.resolve() for p in (args.baseline, args.candidate, args.output))
     if baseline == candidate:
@@ -40,8 +42,9 @@ def main():
     roots = {"baseline": baseline, "candidate": candidate}
     commits = {label: run(["git", "rev-parse", "HEAD"], root).strip()
                for label, root in roots.items()}
-    if commits["baseline"] != BASELINE:
-        parser.error("unexpected pre-OPT baseline")
+    expected = AP_BASELINE if args.ap_baseline else BASELINE
+    if commits["baseline"] != expected or commits["candidate"] == expected:
+        parser.error("unexpected baseline or candidate identity")
     for root in roots.values():
         if run(["git", "status", "--porcelain"], root).strip():
             parser.error("clean checkouts required")
@@ -49,9 +52,13 @@ def main():
     # Copy exact bytes only after validating both checkouts are clean.
     source = (candidate / ASSEMBLER_FILE).read_bytes()
     target = baseline / ASSEMBLER_FILE
-    if target.exists():
-        raise ValueError("unexpected existing baseline assembler workload")
-    target.write_bytes(source)
+    if args.ap_baseline:
+        if not target.is_file() or target.read_bytes() != source:
+            raise ValueError("release #195 assembler workload differs")
+    else:
+        if target.exists():
+            raise ValueError("unexpected existing baseline assembler workload")
+        target.write_bytes(source)
     WORKLOADS[ASSEMBLER_WORKLOAD] = ("synthetic", ASSEMBLER_FILE.name, ())
     logs = {"baseline": [], "candidate": []}
     digests = {}
