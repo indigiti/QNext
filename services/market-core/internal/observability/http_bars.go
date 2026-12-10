@@ -19,8 +19,8 @@ type HTTPBarsStats struct {
 
 type httpBarsCounters struct {
 	started, completed, clientErrors, serverErrors atomic.Uint64
-	totalDuration, maxDuration                      atomic.Uint64
-	inFlight                                        atomic.Int64
+	totalDuration, maxDuration                     atomic.Uint64
+	inFlight                                       atomic.Int64
 }
 
 var barsHTTP httpBarsCounters
