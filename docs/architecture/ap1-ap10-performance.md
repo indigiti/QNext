@@ -1,0 +1,23 @@
+# AP1–AP10 performance acceptance
+
+Baseline: release #195, artifact 16445650317, application commit eb0b54f99c850aade624d243bcc176d16d1679f4. The installed Market Core component commit must be independently read from the staging manifest; an artifact match does not prove installation or live performance.
+
+AP extends existing OPT/GA/Q10 work. No new engines, runtime dependencies, storage formats, chart engine switches, pricing formulas, retention changes or budget increases.
+
+| Phase | Current work / next evidence |
+|---|---|
+| AP1 | Existing loopback Phase 4 collector and strict GA comparator; collect matched live windows with CPU/RSS, requests, event rate and persistence pressure before changing deployment. |
+| AP2 | This increment updates only the changed fixed-basket SYN strike and caches the latest-per-leg maximum; rescans on a regressing maximum. The shared Compute path still evaluates all candidates, preserving age/skew/median. SYN+ incremental candidate validity is not included. |
+| AP3 | Removes the fixed assembler's duplicated latest-tick map and per-tick full candidate reconstruction. Measure ns/op, B/op and allocs/op using identical existing BenchmarkOptAssemblerLiveTick; no improvement asserted yet. |
+| AP4 | Shorter work under the same assembler mutex; no ordering or synchronization change. Profile contention before any further partitioning. |
+| AP5 | Existing bounded batching and parallel research persist; durable admission prototype remains inactive. Independent storage, crash/replay and volume durability evidence required. |
+| AP6 | Existing shared encoding, exact ordering and bounded subscriber queues; repeat existing 100/500/1000 client workload before changing protocol. |
+| AP7 | Vela primary, existing viewport/footprint optimizations; measure actual browser paint, frame time and long tasks across 1/2/4 panes. |
+| AP8 | Preserve native Pine worker and HTF scheduling; profile duplicate indicator evaluation and verify refresh, templates and late revisions before changing cache keys. |
+| AP9 | Existing bounded history queries, revision cache and storage compression; compare cold/warm scans and retention parity. Never delete chart-required history. |
+| AP10 | Exact candidate CI, existing release budgets, artifact identity, Q10 bounded local acceptance, strict matched staging evidence and browser/live parity. Missing evidence is inconclusive. |
+
+## Candidate acceptance
+Run existing full Go tests/race checks, including TestAPIncrementalAssemblerReplayParity, which compares every deterministic input with a rebuilt reference basket and explicitly checks unique/tied maximum regressions. Use the existing same-runner optimization comparison with identical workload source. Do not weaken existing gates. No claim of zero allocation or improved latency without measurements.
+
+Before deploying any further candidate, collect release #195 baseline using docs/architecture/ga6-ga10-final-acceptance.md and docs/architecture/go-performance-phase4-baseline.md. Compare exact component revisions, not overall release IDs. Preserve NIFTY, SYN and SYN+ OHLCV, finality, revision and replay semantics. AP phases are not all complete; this is a bounded first source increment with live gates outstanding.
