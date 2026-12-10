@@ -30,14 +30,18 @@ type strikePair struct {
 	putID  string
 }
 
+type indexedLeg struct {
+	index int
+	side  LegSide
+}
+
 type Assembler struct {
 	mu         sync.Mutex
 	def        Definition
-	bindings   map[string]LegBinding
-	pairs      []strikePair
-	latest     map[string]domain.Tick
+	bindings   map[string]indexedLeg
 	candidates []Candidate
 	values     []float64
+	at         time.Time
 	nextSeq    func() uint64
 }
 
@@ -84,12 +88,17 @@ func NewAssembler(def Definition, legs []LegBinding, nextSeq func() uint64) (*As
 		pairs = append(pairs, strikePair{strike: strike, callID: pair[LegCall], putID: pair[LegPut]})
 	}
 	sort.Slice(pairs, func(i, j int) bool { return pairs[i].strike < pairs[j].strike })
+	indexed := make(map[string]indexedLeg, len(bindings))
+	candidates := make([]Candidate, len(pairs))
+	for i, pair := range pairs {
+		indexed[pair.callID] = indexedLeg{index: i, side: LegCall}
+		indexed[pair.putID] = indexedLeg{index: i, side: LegPut}
+		candidates[i].Strike = pair.strike
+	}
 	return &Assembler{
 		def:        def,
-		bindings:   bindings,
-		pairs:      pairs,
-		latest:     make(map[string]domain.Tick, len(bindings)),
-		candidates: make([]Candidate, len(pairs)),
+		bindings:   indexed,
+		candidates: candidates,
 		values:     make([]float64, 0, len(pairs)),
 		nextSeq:    nextSeq,
 	}, nil
@@ -109,7 +118,8 @@ func (a *Assembler) SetRouteObserver(observer func([]string, bool)) {
 
 func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 	// Bindings are immutable after construction. Unrelated ticks need no lock.
-	if _, ok := a.bindings[tick.InstrumentID]; !ok {
+	leg, ok := a.bindings[tick.InstrumentID]
+	if !ok {
 		return domain.Tick{}, false, nil
 	}
 	a.mu.Lock()
@@ -117,28 +127,39 @@ func (a *Assembler) Apply(tick domain.Tick) (domain.Tick, bool, error) {
 	if tick.EventTime.IsZero() || tick.Price <= 0 {
 		return domain.Tick{}, false, errors.New("synthetic leg tick requires event time and positive price")
 	}
-	a.latest[tick.InstrumentID] = tick
+	// Update only the triggering strike. Still evaluate every candidate at the
+	// current basket clock: unchanged legs can become stale as time advances.
+	candidate := &a.candidates[leg.index]
+	var previous time.Time
+	if leg.side == LegCall {
+		previous = candidate.CallEventTime
+		candidate.CallPrice = tick.Price
+		candidate.CallEventTime = tick.EventTime
+	} else {
+		previous = candidate.PutEventTime
+		candidate.PutPrice = tick.Price
+		candidate.PutEventTime = tick.EventTime
+	}
 
 	at := tick.EventTime.UTC()
-	for _, latest := range a.latest {
-		if latest.EventTime.After(at) {
-			at = latest.EventTime.UTC()
+	if a.at.IsZero() || at.After(a.at) {
+		a.at = at
+	} else if !previous.IsZero() && previous.UTC().Equal(a.at) && at.Before(a.at) {
+		// Preserve the original latest-per-leg semantics for out-of-order ticks.
+		// Replacing a maximum timestamp with an older one can move the basket
+		// clock backwards, even when another leg ties the previous maximum.
+		a.at = at
+		for _, c := range a.candidates {
+			if !c.CallEventTime.IsZero() && c.CallEventTime.After(a.at) {
+				a.at = c.CallEventTime.UTC()
+			}
+			if !c.PutEventTime.IsZero() && c.PutEventTime.After(a.at) {
+				a.at = c.PutEventTime.UTC()
+			}
 		}
 	}
 
-	for i, pair := range a.pairs {
-		call := a.latest[pair.callID]
-		put := a.latest[pair.putID]
-		a.candidates[i] = Candidate{
-			Strike:        pair.strike,
-			CallPrice:     call.Price,
-			PutPrice:      put.Price,
-			CallEventTime: call.EventTime,
-			PutEventTime:  put.EventTime,
-		}
-	}
-
-	observation, err := compute(a.def, at, a.candidates, a.values, false)
+	observation, err := compute(a.def, a.at, a.candidates, a.values, false)
 	if err != nil {
 		return domain.Tick{}, false, err
 	}
