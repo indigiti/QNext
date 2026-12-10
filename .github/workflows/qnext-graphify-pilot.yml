@@ -78,6 +78,22 @@ jobs:
           python -m venv "$RUNNER_TEMP/graphify-venv"
           V="$RUNNER_TEMP/graphify-venv/bin"
           "$V/python" -m pip install --only-binary=:all: 'pip==26.3.1'
+          "$V/python" -m pip install --dry-run --ignore-installed --only-binary=:all: --report "$RUNNER_TEMP/graphify-wheel-report.json" -r tools/graphify/requirements-ci.txt
+          "$V/python" - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          report=json.loads((Path(os.environ["RUNNER_TEMP"])/"graphify-wheel-report.json").read_text())
+          rows=[]
+          for item in report["install"]:
+              m=item["metadata"]
+              h=item["download_info"]["archive_info"]["hashes"]["sha256"]
+              assert re.fullmatch("[0-9a-f]{64}",h)
+              rows.append(m["name"]+"=="+m["version"]+" --hash=sha256:"+h)
+          assert len(rows)==60, "unexpected resolved wheel count"
+          print("BEGIN_GRAPHIFY_WHEEL_LOCK")
+          print("\n".join(sorted(rows,key=str.lower)))
+          print("END_GRAPHIFY_WHEEL_LOCK")
+          PY
           "$V/python" -m pip install --only-binary=:all: -r tools/graphify/requirements-ci.txt
           "$V/pip" check
           "$V/pip" freeze --all > "$RUNNER_TEMP/graphify-resolved.txt"
@@ -106,6 +122,18 @@ jobs:
           else
             offline "$V/python" tools/graphify/graphify_analysis.py --graph "$RUNNER_TEMP/qnext-graph-warm" --require-equivalent "$RUNNER_TEMP/qnext-graph-cold" --minimum-coverage 0.85 --minimum-file-edges 1
           fi
+          offline "$V/python" - "$RUNNER_TEMP/qnext-graph-warm" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"tools/graphify")
+          from graphify_analysis import load,facts
+          m,g=load(Path(sys.argv[1]))
+          _,edges=facts(m,g)
+          expected=[("apps/workspace/src/main.ts","apps/workspace/src/"+p) for p in ("symbol-catalog.ts","qnext-provider.ts","browser-tab.ts","theme.ts","screen-awake.ts")]
+          for a,b in expected:
+              assert any(x==a and y==b for x,y,_,_ in edges), f"missing known source relationship {a} -> {b}"
+          print("QNext sampled known dependencies: PASS",len(expected))
+          PY
           "$V/python" - <<'PY'
           import json, os, pathlib
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
@@ -116,3 +144,6 @@ jobs:
               print(name,"seconds",m["elapsed_seconds"],"output bytes",size,"nodes",m["nodes"])
               assert size<=256*1024*1024, "graph output budget exceeded"
           PY
+  release-candidate:
+    if: github.event_name == 'pull_request' && github.head_ref == 'dev/graphify-architecture-pilot' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/qnext-release.yml

@@ -84,3 +84,15 @@ release isolation evidence. No claim of full certification from code alone.
 The pinned Graphify export restores directional source/target endpoints even
 when its storage graph has directed=false. Certification rejects zero resolved
 cross-file dependencies and tests known dependency directions after edits.
+
+## Pre-merge license and package review
+
+The five missing license metadata fields were checked against exact-version upstream license files (MIT: markdown-it-py 4.3.0, mdurl 0.1.2, tomli-w 1.2.0, tree-sitter Python bindings 0.25.2; Apache-2.0: pip-audit 2.10.1):
+
+- https://github.com/executablebooks/markdown-it-py/blob/v4.3.0/LICENSE
+- https://github.com/executablebooks/mdurl/blob/0.1.2/LICENSE
+- https://github.com/hukkin/tomli-w/blob/1.2.0/LICENSE
+- https://github.com/tree-sitter/py-tree-sitter/blob/v0.25.2/LICENSE
+- https://github.com/pypa/pip-audit/blob/v2.10.1/LICENSE
+
+This is an upstream source license check, not formal legal approval or review of every bundled wheel notice. Existing CI license metadata and notices must be retained. The pilot CI now emits wheel hashes for a reviewed hash-pinned follow-up; generated hashes alone are not yet a committed enforcement lock. It checks five known TypeScript imports in the actual QNext graph and invokes the existing release workflow for an immutable pre-merge candidate. Compare its runtime component inventory to the base release; no graph is published or deployed.
