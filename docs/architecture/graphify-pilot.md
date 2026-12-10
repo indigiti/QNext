@@ -8,9 +8,10 @@ functional, performance and release gates are authoritative.
 ## GF1: compatibility/security
 
 Candidate: graphifyy==0.9.129, upstream Apache-2.0 (review bundled notices and
-transitive licenses). Python 3.12 CI. CI resolves wheel-only dependencies,
-runs pip check and pip-audit, records exact resolved versions and prints license
-metadata. These are evidence, not a completed human supply-chain review.
+transitive licenses). Python 3.12 CI. CI installs exact version pins from tools/graphify/requirements-ci.txt
+(wheel-only), runs pip check and pip-audit, records exact resolved versions and
+prints license metadata. The first run caught an outdated pip 25.0.1; the
+candidate now pins pip 26.3.1 without suppressing advisories. These are evidence, not a completed human supply-chain review.
 Lock transitive dependency hashes and review licenses before broad adoption.
 No package execution on fork PRs. No credentials or graph artifacts are uploaded.
 The Graphify run occurs with network namespace isolation and a non-root user.

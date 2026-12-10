@@ -77,7 +77,8 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/graphify-venv"
           V="$RUNNER_TEMP/graphify-venv/bin"
-          "$V/pip" install --only-binary=:all: 'graphifyy==0.9.129' pip-audit
+          "$V/python" -m pip install --only-binary=:all: 'pip==26.3.1'
+          "$V/python" -m pip install --only-binary=:all: -r tools/graphify/requirements-ci.txt
           "$V/pip" check
           "$V/pip" freeze --all > "$RUNNER_TEMP/graphify-resolved.txt"
           "$V/pip-audit" --local --strict
