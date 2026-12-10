@@ -9,6 +9,7 @@ type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
 export type FlowFeed = {
   live_configured?: boolean;
+  live_integrity?: { enabled?: boolean; state?: string; audit_dropped?: number; persist_errors?: number; recent?: { instrument_id?: string; kind?: string; at_ms?: number }[]; series_evidence?: Record<string, { final_events?: number; last_final_open_ms?: number }> };
   telemetry?: {
     providers?: Record<string, Timed>;
     instruments?: Record<string, Timed>;
@@ -16,12 +17,13 @@ export type FlowFeed = {
     system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
-      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number } };
-      broker?: { details?: Stream[]; websocket_connections?: number };
+      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string } };
+      broker?: { details?: Stream[]; websocket_connections?: number; websocket_opened?: number; websocket_write_errors?: number; dropped_forming?: number };
+      http_bars?: { started?: number; completed?: number; in_flight?: number; client_errors?: number; server_errors?: number };
     };
   };
 };
-export type FlowHealth = { instrument_id: string; symbol: string; status: string; expected: number; present: number; missing: number; degraded: number; last_5s_ms?: number; healthy_pct: number };
+export type FlowHealth = { instrument_id: string; symbol: string; status: string; calendar_id?: string; session_start_ms?: number; session_end_ms?: number; expected: number; present: number; missing: number; degraded: number; last_5s_ms?: number; healthy_pct: number };
 export type FlowHealthResponse = { generated_at_ms: number; symbols: FlowHealth[] };
 
 function age(at: number | undefined, now: number): string {

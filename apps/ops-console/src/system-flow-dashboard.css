@@ -106,3 +106,12 @@ html[data-qnext-theme="light"] .ops-control-room {
   --flow-panel:#f5f8fa; --flow-line:#c9d6dc; --flow-text:#17262e; --flow-muted:#50646e;
   --flow-live:#16744e; --flow-fault:#a92538; --flow-degraded:#9a5d00;
 }
+
+/* Q10 reuses the control-room density, theme and measured state colours. */
+.ops-control-room .flow-certification { display:grid; gap:8px; }
+.ops-control-room .flow-certification h3 { margin:0; font-size:1rem; }
+.ops-control-room .flow-certification p { margin:0; }
+.ops-control-room .flow-cert-rows { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.ops-control-room .flow-cert-rows > div { border-left:3px solid var(--flow-state-color); }
+.ops-control-room .flow-cert-rows strong { color:var(--flow-state-color); font-size:.82rem; }
+@media (max-width:680px) { .ops-control-room .flow-cert-rows { grid-template-columns:repeat(2,minmax(0,1fr)); } }
