@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   QNextIndicatorEngine,
   calculateAdaptiveEma,
+  createAdaptiveEmaCalculator,
   type AdaptiveEmaDefaults,
 } from '../src/qnext-indicator-engine';
 
@@ -97,5 +98,67 @@ describe('QNextIndicatorEngine', () => {
     });
 
     session.stop();
+  });
+});
+
+describe('AP8 incremental native indicator parity', () => {
+  it('reuses exact unchanged data and recomputes every affected suffix including in-place revisions', () => {
+    const cache = createAdaptiveEmaCalculator();
+    const opts = {...settings, emaLength: 7, lookbackPeriod: 9, atrLength: 5};
+    const bars = Array.from({length:120}, (_,i) => {
+      const close = 100 + Math.sin(i/3)*7 + i/10;
+      return {time:i*5000,open:close-0.2,high:close+1,low:close-1,close};
+    });
+    const check = (input = opts) => {
+      const actual = cache.calculate(bars,input);
+      expect(actual).toEqual(calculateAdaptiveEma(bars,input));
+      return actual;
+    };
+    const first = check();
+    expect(check()).toBe(first);
+    expect(check({...opts,upColor:'#112233',colorBars:false})).toBe(first);
+    bars[bars.length-1]!.close += 0.4;
+    const forming = check();
+    expect(forming).not.toBe(first);
+    expect(first).not.toEqual(forming);
+    bars.push({...bars[bars.length-1]!,time:bars.length*5000});
+    check();
+    bars[31]!.high += 10;
+    check();
+    bars[1]!.close += 3;
+    check();
+    bars.unshift({time:-5000,open:90,high:92,low:89,close:91});
+    check();
+    bars.splice(40);
+    check();
+    for (const source of ['open','high','low','close','hl2','hlc3','ohlc4']) {
+      check({...opts,priceSource:source,atrLength:11,lookbackPeriod:12});
+      bars[17]!.open += 0.01;
+      check({...opts,priceSource:source,atrLength:11,lookbackPeriod:12});
+    }
+    bars.splice(2);
+    check();
+    bars.push({time:15000,open:90,high:92,low:89,close:91});
+    check();
+    bars.length = 0;
+    check();
+    cache.clear();
+    expect(check()).toEqual(calculateAdaptiveEma([],opts));
+  });
+
+  it('keeps the exact original two-pass standard deviation arithmetic', () => {
+    const bars = Array.from({length:100}, (_,i) => {
+      const close = 25000 + Math.sin(i/7)*0.05;
+      return {time:i*5000,open:close,high:close+1,low:close-1,close};
+    });
+    const opts = {...settings,lookbackPeriod:17};
+    const result = calculateAdaptiveEma(bars,opts);
+    const reference = result.ema.map((_,i) => {
+      if (i+1 < opts.lookbackPeriod) return null;
+      const window = result.ema.slice(i+1-opts.lookbackPeriod,i+1);
+      const mean = window.reduce((s,v)=>s+v,0)/window.length;
+      return Math.sqrt(window.reduce((s,v)=>s+(v-mean)**2,0)/window.length);
+    });
+    expect(result.stddev).toEqual(reference);
   });
 });

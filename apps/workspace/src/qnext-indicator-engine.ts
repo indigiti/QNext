@@ -105,6 +105,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
 
     let stopped = false;
     let snapshot: EngineContextSnapshot | null = null;
+    const calculator = createAdaptiveEmaCalculator();
 
     const run = (): void => {
       if (stopped) return;
@@ -112,7 +113,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       try {
         const bars = req.getBars?.() ?? req.bars;
         const settings = settingsFromInputs(values, defaults);
-        const result = calculateAdaptiveEma(bars, settings);
+        const result = calculator.calculate(bars, settings);
         const emaId = stableSeriesId({
           instanceId: prepared.instanceId,
           kind: 'line',
@@ -306,6 +307,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       stop: () => {
         stopped = true;
+        calculator.clear();
       },
       update: (next) => {
         Object.assign(values, next);
@@ -323,14 +325,26 @@ export function calculateAdaptiveEma(
   bars: readonly OHLCV[],
   settings: AdaptiveEmaDefaults,
 ): AdaptiveEmaCalculation {
-  const source = bars.map((bar) => priceSourceValue(bar, settings.priceSource));
-  const ema = emaSeries(source, settings.emaLength);
-  const stddev = rollingStdev(ema, settings.lookbackPeriod);
-  const atr = atrSeries(bars, settings.atrLength);
-  const trend: number[] = [];
+  return calculateAdaptiveEmaSuffix(bars, settings, 0);
+}
 
-  let state = 0;
-  for (let index = 0; index < bars.length; index += 1) {
+// Preserve exactly the original arithmetic and recurrence. Only the prefix
+// known to be unchanged is reused; emitted results never mutate afterwards.
+function calculateAdaptiveEmaSuffix(
+  bars: readonly OHLCV[],
+  settings: AdaptiveEmaDefaults,
+  start: number,
+  previous?: AdaptiveEmaCalculation,
+): AdaptiveEmaCalculation {
+  const source = previous?.source.slice(0, start) ?? [];
+  for (let i = start; i < bars.length; i++) source.push(priceSourceValue(bars[i]!, settings.priceSource));
+  const ema = emaSeries(source, settings.emaLength, start, previous?.ema);
+  const stddev = rollingStdev(ema, settings.lookbackPeriod, start, previous?.stddev);
+  const atr = atrSeries(bars, settings.atrLength, start, previous?.atr);
+  const trend = previous?.trend.slice(0, start) ?? [];
+
+  let state = trend.at(-1) ?? 0;
+  for (let index = start; index < bars.length; index += 1) {
     const emaValue = ema[index];
     const sdValue = stddev[index];
     const atrValue = atr[index];
@@ -357,6 +371,51 @@ export function calculateAdaptiveEma(
   }
 
   return { source, ema, stddev, atr, trend };
+}
+
+// Only one bounded snapshot per native indicator execution session. Copy
+// primitive OHLC/time values rather than trusting mutable bar identities,
+// timestamp-only keys or hashes. Volume does not enter this native formula.
+const MAX_ADAPTIVE_CACHE_BARS = 12_000;
+export function createAdaptiveEmaCalculator() {
+  let previous: AdaptiveEmaCalculation | undefined;
+  let priorBars: number[] = [];
+  let priorSettings: string | undefined;
+  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; };
+  return {
+    clear,
+    calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
+      if (bars.length > MAX_ADAPTIVE_CACHE_BARS) {
+        clear();
+        return calculateAdaptiveEma(bars, settings);
+      }
+      const key = JSON.stringify([settings.priceSource, settings.emaLength, settings.lookbackPeriod,
+        settings.stddevMultiplier, settings.atrLength, settings.atrMultiplier]);
+      let start = 0;
+      if (previous && key === priorSettings) {
+        const limit = Math.min(bars.length, priorBars.length / 5);
+        while (start < limit) {
+          const bar = bars[start]!, offset = start * 5;
+          if (!Object.is(bar.time, priorBars[offset]) ||
+              !Object.is(bar.open, priorBars[offset + 1]) ||
+              !Object.is(bar.high, priorBars[offset + 2]) ||
+              !Object.is(bar.low, priorBars[offset + 3]) ||
+              !Object.is(bar.close, priorBars[offset + 4])) break;
+          start++;
+        }
+        if (start === bars.length && priorBars.length === bars.length * 5) return previous;
+      }
+      const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
+      priorBars.length = start * 5;
+      for (let i = start; i < bars.length; i++) {
+        const bar = bars[i]!;
+        priorBars.push(bar.time, bar.open, bar.high, bar.low, bar.close);
+      }
+      previous = next;
+      priorSettings = key;
+      return next;
+    },
+  };
 }
 
 function parseDefinition(source: string): QNextIndicatorDefinition {
@@ -518,13 +577,13 @@ function priceSourceValue(bar: OHLCV, source: string): number {
   }
 }
 
-function emaSeries(values: readonly number[], period: number): number[] {
+function emaSeries(values: readonly number[], period: number, start = 0, prior?: number[]): number[] {
   if (values.length === 0) return [];
   const alpha = 2 / (period + 1);
-  const out: number[] = [];
-  let previous = values[0] ?? 0;
+  const out = prior?.slice(0, start) ?? [];
+  let previous = start > 0 ? out[start - 1]! : values[0] ?? 0;
 
-  for (let index = 0; index < values.length; index += 1) {
+  for (let index = start; index < values.length; index += 1) {
     const value = values[index] ?? previous;
     previous = index === 0 ? value : alpha * value + (1 - alpha) * previous;
     out.push(previous);
@@ -533,30 +592,35 @@ function emaSeries(values: readonly number[], period: number): number[] {
   return out;
 }
 
-function rollingStdev(values: readonly number[], period: number): Array<number | null> {
-  const out: Array<number | null> = [];
-  for (let index = 0; index < values.length; index += 1) {
+function rollingStdev(values: readonly number[], period: number, start = 0, prior?: Array<number | null>): Array<number | null> {
+  const out = prior?.slice(0, start) ?? [];
+  for (let index = start; index < values.length; index += 1) {
     if (index + 1 < period) {
       out.push(null);
       continue;
     }
 
-    const window = values.slice(index + 1 - period, index + 1);
-    const mean = window.reduce((sum, value) => sum + value, 0) / period;
-    const variance =
-      window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / period;
-    out.push(Math.sqrt(variance));
+    // Identical two-pass summation order without allocating a window slice.
+    const first = index + 1 - period;
+    let sum = 0;
+    for (let j = first; j <= index; j++) sum += values[j]!;
+    const mean = sum / period;
+    let squared = 0;
+    for (let j = first; j <= index; j++) squared += (values[j]! - mean) ** 2;
+    out.push(Math.sqrt(squared / period));
   }
   return out;
 }
 
-function atrSeries(bars: readonly OHLCV[], period: number): Array<number | null> {
-  const out: Array<number | null> = [];
+function atrSeries(bars: readonly OHLCV[], period: number, start = 0, prior?: Array<number | null>): Array<number | null> {
+  // A prefix shorter than the seed period has no complete ATR recurrence.
+  if (start < period) start = 0;
+  const out = prior?.slice(0, start) ?? [];
   let seed = 0;
-  let previousAtr: number | null = null;
-  let previousClose: number | null = null;
+  let previousAtr: number | null = start > 0 ? out[start - 1]! : null;
+  let previousClose: number | null = start > 0 ? bars[start - 1]!.close : null;
 
-  for (let index = 0; index < bars.length; index += 1) {
+  for (let index = start; index < bars.length; index += 1) {
     const bar = bars[index]!;
     const trueRange = previousClose === null
       ? bar.high - bar.low
