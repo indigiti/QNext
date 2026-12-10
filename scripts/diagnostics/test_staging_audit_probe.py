@@ -1,6 +1,7 @@
 """Test the read-only staging acceptance probe without contacting staging."""
 import json
 import unittest
+from urllib import error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,6 +50,57 @@ class StagingProbeTests(unittest.TestCase):
             len([x for x in checks if x["check"].startswith("historical ") and x["result"] == "PASS"]),
             3,
         )
+
+
+    def test_edge_denial_is_inconclusive_not_missing_symbols(self):
+        with patch.object(probe, "fetch", return_value=(403, b"<html>Denied</html>", "text/html")) as fetch:
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(all(x["result"] == "INCONCLUSIVE" for x in checks), checks)
+        self.assertFalse(any("/api/v1/bars/" in call.args[1] for call in fetch.call_args_list))
+        self.assertEqual(len([x for x in checks if x["check"].startswith("historical ")]), 3)
+
+    def test_transport_failure_is_not_application_failure(self):
+        with patch.object(probe, "fetch", side_effect=error.URLError("network unavailable")):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(all(x["result"] == "INCONCLUSIVE" for x in checks), checks)
+
+    def test_http_server_error_remains_failure(self):
+        def fetch(base, path, timeout):
+            if path == "/api/v1/symbols/":
+                return 500, b"server error", "text/plain"
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(any(x["check"] == "public symbol catalog" and x["result"] == "FAIL" for x in checks))
+        self.assertTrue(all(x["result"] == "INCONCLUSIVE" for x in checks if x["check"].startswith("historical ")))
+
+    def test_actual_missing_symbol_remains_failure(self):
+        def fetch(base, path, timeout):
+            if path == "/api/v1/symbols/":
+                return 200, b'{"symbols":[]}', "application/json"
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertEqual(len([x for x in checks if x["check"].startswith("historical ") and x["result"] == "FAIL"]), 3)
+
+    def test_vela_primary_required(self):
+        def fetch(base, path, timeout):
+            if path == "/api/v1/workspace-settings/":
+                return 200, b'{"chartEngine":"lightweight"}', "application/json"
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(any(x["check"] == "Vela primary chart engine" and x["result"] == "FAIL" for x in checks))
+
+    def test_cli_exit_codes_fail_closed(self):
+        for checks, expected in (
+            ([{"check": "fixture", "result": "PASS"}], 0),
+            ([{"check": "fixture", "result": "INCONCLUSIVE"}], 2),
+            ([{"check": "fixture", "result": "INCONCLUSIVE"}, {"check": "fixture", "result": "FAIL"}], 1),
+            ([], 2),
+        ):
+            with self.subTest(expected=expected), patch.object(probe, "inspect", return_value=checks), patch("sys.argv", ["probe"]):
+                self.assertEqual(probe.main(), expected)
 
     def test_mismatched_staging_commit_is_not_accepted(self):
         with patch.object(probe, "fetch", side_effect=self.fake_fetch):

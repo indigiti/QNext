@@ -79,12 +79,21 @@ def classify_nifty(ticker: str) -> str | None:
 def inspect(base: str, timeout: float, public_markers: bool, expected_commit: str | None = None) -> list[dict]:
     results: list[dict] = []
 
+    def unavailable(name: str, reason: str) -> None:
+        results.append({"check": name, "result": "INCONCLUSIVE", "reason": reason})
+
     def check(name: str, path: str, expected: int, required: dict[str, type] | None = None) -> dict | None:
         try:
             status, body, content_type = fetch(base, path, timeout)
+            if expected == 200 and status in (401, 403, 429):
+                unavailable(name, f"HTTP {status}: access or request limit prevents verification")
+                return None
             if status != expected:
                 raise ValueError(f"HTTP {status}, expected {expected}")
             if required is not None:
+                if expected == 403 and "json" not in content_type.lower():
+                    unavailable(name, "HTTP 403 without application JSON; access boundary not verified")
+                    return None
                 document = validate_json(body, required)
             else:
                 if "html" not in content_type.lower() and b"<html" not in body.lower():
@@ -92,13 +101,18 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
                 document = {}
             results.append({"check": name, "result": "PASS", "status": status})
             return document
+        except (error.URLError, TimeoutError, OSError):
+            unavailable(name, "transport unavailable; application response not verified")
+            return None
         except Exception as exc:
             results.append({"check": name, "result": "FAIL", "error": str(exc)})
             return None
 
     release = check("release manifest", "/qnext-release.json", 200,
                     {"version": str, "commit": str})
-    if release is not None:
+    if release is None:
+        unavailable("deployed commit identity", "release manifest not verified")
+    else:
         deployed = release["commit"]
         if expected_commit:
             results.append({
@@ -115,11 +129,20 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
     check("admin entry page", "/admin/", 200)
     check("public timeframes", "/api/v1/timeframes/", 200, {"timeframes": list})
     symbols = check("public symbol catalog", "/api/v1/symbols/", 200, {"symbols": list})
-    check("workspace settings", "/api/v1/workspace-settings/", 200, {"chartEngine": str})
+    settings = check("workspace settings", "/api/v1/workspace-settings/", 200, {"chartEngine": str})
+    if settings is None:
+        unavailable("Vela primary chart engine", "workspace settings not verified")
+    elif settings["chartEngine"].lower() != "vela":
+        results.append({"check": "Vela primary chart engine", "result": "FAIL",
+                        "error": "workspace is not configured for Vela"})
+    else:
+        results.append({"check": "Vela primary chart engine", "result": "PASS"})
     check("feed status", "/api/v1/feed-status/", 200, {})
     paper = check("paper marker visibility", "/api/v1/paper-markers/", 200,
                   {"available": bool, "enabled": bool, "markers": list})
-    if paper is not None and not public_markers:
+    if paper is None and not public_markers:
+        unavailable("no public paper executions", "paper marker endpoint not verified")
+    elif paper is not None and not public_markers:
         if paper["markers"] or paper["available"] or paper["enabled"]:
             results.append({"check": "no public paper executions", "result": "FAIL",
                             "error": "public paper execution data is enabled"})
@@ -146,6 +169,9 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
     start_ms = end_ms - 14 * 24 * 60 * 60 * 1000
     for label, instrument_id in targets.items():
         name = f"historical {label} candles and volume"
+        if symbols is None:
+            unavailable(name, "symbol catalog not verified; no candle request made")
+            continue
         if not isinstance(instrument_id, str) or not instrument_id:
             results.append({"check": name, "result": "FAIL",
                             "error": "symbol is missing from public catalog"})
@@ -155,12 +181,17 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
                                  "to_ms": end_ms, "limit": 100})
         try:
             status, body, _ = fetch(base, "/api/v1/bars/?" + query, timeout)
+            if status in (401, 403, 429):
+                unavailable(name, f"HTTP {status}: candle response inaccessible")
+                continue
             if status != 200:
                 raise ValueError(f"HTTP {status}, expected 200")
             payload = validate_json(body, {"bars": list})
             validate_bars(payload["bars"], label)
             results.append({"check": name, "result": "PASS",
                             "bars_checked": len(payload["bars"])})
+        except (error.URLError, TimeoutError, OSError):
+            unavailable(name, "transport unavailable; candle response not verified")
         except Exception as exc:
             results.append({"check": name, "result": "FAIL", "error": str(exc)})
 
@@ -179,9 +210,11 @@ def main() -> int:
     for item in checks:
         print(f"{item['result']:4} {item['check']} "
               f"{item.get('error', item.get('observed', item.get('reason', '')))}")
+    passed = sum(c["result"] == "PASS" for c in checks)
     failed = sum(c["result"] == "FAIL" for c in checks)
-    print(f"Staging read-only smoke: {len(checks) - failed} non-fail, {failed} failed")
-    return 1 if failed else 0
+    inconclusive = len(checks) - passed - failed
+    print(f"Staging read-only smoke: {passed} passed, {failed} failed, {inconclusive} inconclusive")
+    return 1 if failed else 2 if inconclusive or not checks else 0
 
 
 if __name__ == "__main__":
