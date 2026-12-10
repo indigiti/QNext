@@ -20,7 +20,9 @@ LATENCIES = (
     "publish_to_ws_write_latency",
     "ws_write_latency",
 )
-COUNTERS = ("slow_disconnects", "dropped_forming", "coalesced_forming")
+COUNTERS = ("slow_disconnects", "dropped_forming", "coalesced_forming",
+            "websocket_opened", "websocket_write_errors")
+HTTP_BARS_COUNTERS = ("started", "completed", "client_errors", "server_errors", "total_duration_us")
 IDENTITY = ("streams", "active_streams", "idle_streams", "subscribers",
             "websocket_connections", "replay_slots", "replay_bytes_estimated")
 
@@ -74,6 +76,9 @@ def sanitize_feed(feed: dict, at: float) -> dict:
     history = runtime.get("history") or {}
     persistence = history.get("persistence") or {} if isinstance(history, dict) else {}
     capture = runtime.get("capture") or {}
+    http_bars = runtime.get("http_bars") or {}
+    if not isinstance(http_bars, dict):
+        http_bars = {}
     instruments = telemetry.get("instruments") or {}
     processed = [number(s, "last_processed_time_ms") for s in instruments.values()
                  if isinstance(s, dict)] if isinstance(instruments, dict) else []
@@ -88,6 +93,8 @@ def sanitize_feed(feed: dict, at: float) -> dict:
         "newest_processed_age_ms": max(0, round(at * 1000 - recent)) if recent else None,
         "persistence": {field: number(persistence, field)
                         for field in ("queued", "pending", "errors", "flush_lag_ms")},
+        "http_bars": {field: number(http_bars, field)
+                      for field in (*HTTP_BARS_COUNTERS, "in_flight", "max_duration_us")},
         "capture": {field: number(capture, field)
                     for field in ("dropped", "errors", "queued")},
     }
@@ -144,6 +151,17 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
             difference = delta(first[source][field], last[source][field])
             if difference is not None and difference > 0:
                 warnings.append(source + "." + field + ": increased during collection")
+    http_deltas = {field: delta(first.get("http_bars", {}).get(field), last.get("http_bars", {}).get(field))
+                   for field in HTTP_BARS_COUNTERS}
+    http_complete = http_deltas["completed"]
+    http_duration = http_deltas["total_duration_us"]
+    http_valid = all(v is not None and v >= 0 for v in http_deltas.values())
+    if not http_valid or not http_complete:
+        warnings.append("REST bars: missing/reset counters or no completed requests; not certified")
+    if http_valid and http_deltas["server_errors"] > 0:
+        warnings.append("REST bars: server errors increased")
+    if (counters.get("websocket_write_errors_delta") or 0) > 0:
+        warnings.append("WebSocket write errors increased")
     observations = delta(first["provider_observations"], last["provider_observations"])
     if observations is not None and observations <= 0:
         warnings.append("No new provider ticks observed; latency certification needs live traffic")
@@ -167,6 +185,11 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
         "persistence": last["persistence"],
         "capture": last["capture"],
         "counter_deltas": counters,
+        "http_bars": {"counter_deltas": http_deltas,
+                      "mean_handler_us": round(http_duration / http_complete, 2)
+                          if http_valid and http_complete else None,
+                      "latest_in_flight": last.get("http_bars", {}).get("in_flight"),
+                      "scope": "handler time only; no network or browser paint"},
         "warnings": warnings,
         "notes": [
             "Histogram percentiles are cumulative, sampled log2 upper bounds; not interval p99.",

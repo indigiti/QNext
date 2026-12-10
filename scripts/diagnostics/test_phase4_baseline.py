@@ -86,6 +86,26 @@ class BaselineTests(unittest.TestCase):
                                        [start, end], "d74b82f100f2")
         self.assertTrue(any("persistence.errors" in w for w in report["warnings"]))
 
+    def test_http_bars_and_websocket_deltas_do_not_export_labels(self):
+        first, last = feed(), feed(observed=90, samples=240)
+        for payload, completed, duration, opened, errors in (
+            (first, 10, 1000, 4, 0), (last, 15, 2500, 6, 1)
+        ):
+            runtime = payload["telemetry"]["runtime"]
+            runtime["http_bars"] = {"started": completed, "completed": completed,
+                                    "client_errors": 0, "server_errors": 0,
+                                    "total_duration_us": duration, "in_flight": 0,
+                                    "secret_url": "SECRET"}
+            runtime["broker"]["websocket_opened"] = opened
+            runtime["broker"]["websocket_write_errors"] = errors
+        report = baseline.build_report({"commit": "abc"},
+            [baseline.sanitize_feed(first, 1_760_000_000),
+             baseline.sanitize_feed(last, 1_760_000_010)], "abc")
+        self.assertEqual(report["http_bars"]["counter_deltas"]["completed"], 5)
+        self.assertEqual(report["http_bars"]["mean_handler_us"], 300)
+        self.assertEqual(report["counter_deltas"]["websocket_opened_delta"], 2)
+        self.assertEqual(report["counter_deltas"]["websocket_write_errors_delta"], 1)
+        self.assertNotIn("SECRET", str(report))
 
 if __name__ == "__main__":
     unittest.main()
