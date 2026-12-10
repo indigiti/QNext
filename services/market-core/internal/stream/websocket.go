@@ -28,6 +28,11 @@ import (
 
 const researchBridgeTokenHeader = "X-QNext-Research-Token"
 
+const (
+	streamWriteTimeout = 5 * time.Second
+	streamReadLimit    = 64 * 1024
+)
+
 type WebSocketHandler struct {
 	Broker        *Broker
 	AllowedOrigin func(*http.Request) bool
@@ -246,18 +251,14 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Broker.webSocketConnections.Add(1)
 	defer h.Broker.webSocketConnections.Add(-1)
 	defer connection.Close()
+	connection.SetReadLimit(streamReadLimit)
 
 	var writeMu sync.Mutex
 	write := func(message serverMessage) error {
 		started := time.Now()
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		var err error
-		if message.encoded != nil && message.encoded.data != nil {
-			err = connection.WriteMessage(websocket.TextMessage, message.encoded.data)
-		} else {
-			err = connection.WriteJSON(message)
-		}
+		err := writeBoundedStreamMessage(connection, message, streamWriteTimeout)
 		h.Broker.writeLatency.observe(time.Since(started))
 		if err == nil && !message.LivePublishedAt.IsZero() {
 			h.Broker.publishToWriteLatency.observe(time.Since(message.LivePublishedAt))

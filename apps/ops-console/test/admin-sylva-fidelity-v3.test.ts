@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 const shell = readFileSync(new URL('../src/admin-shell.ts', import.meta.url), 'utf8');
 const styling = readFileSync(new URL('../src/admin-sylva-v3.css', import.meta.url), 'utf8');
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
-const theme = readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8');
+const themeEntry = readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8');
+const theme = readFileSync(new URL('../../shared/theme.ts', import.meta.url), 'utf8');
 const prior = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url), 'utf8');
 
 describe('QNext sidebar and dashboard screenshot fidelity without copied CRM code', () => {
@@ -26,6 +27,7 @@ describe('QNext sidebar and dashboard screenshot fidelity without copied CRM cod
     expect(shell).toContain('Session protected');
     expect(bootstrap).toContain("document.querySelector<HTMLElement>('#ops-theme-host')");
     expect(bootstrap).toContain('mountThemeControl({ container: appearanceHost })');
+    expect(themeEntry).toContain("export * from '../../shared/theme'");
     expect(theme).toContain('setThemePreference');
     expect(theme).toContain('currentTheme()');
   });

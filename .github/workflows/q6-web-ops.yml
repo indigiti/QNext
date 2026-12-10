@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "apps/ops-console/**"
+      - "apps/shared/**"
       - "services/ops-api/**"
       - "deploy/**"
       - ".github/workflows/qnext-release.yml"
@@ -14,6 +15,7 @@ on:
       - q6-web-ops-console
     paths:
       - "apps/ops-console/**"
+      - "apps/shared/**"
       - "services/ops-api/**"
       - "deploy/**"
       - ".github/workflows/qnext-release.yml"

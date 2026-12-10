@@ -8,7 +8,7 @@ import html
 from graphify_pilot import git, select, VERSION, CONTEXT
 
 DEPENDENCIES = {"imports", "imports_from", "calls", "indirect_call", "inherits", "uses", "references"}
-PROTECTED = ("services/market-core/", "apps/workspace/", "services/ops-api/",
+PROTECTED = ("services/market-core/", "apps/workspace/", "apps/shared/", "services/ops-api/",
              "services/intelligence/", "services/strategy-lab/", "config/", "schemas/", "deploy/")
 
 def module(path):

@@ -19,13 +19,13 @@ type persistRequest struct {
 type AsyncWriter struct {
 	store    *Store
 	queue    chan persistRequest
-	stop     chan struct{}
+	closing  chan struct{} // admission closed, possibly still draining an accepted submission
+	stop     chan struct{} // all accepted submissions have entered queue
 	done     chan struct{}
 	writeFn  func(domain.Bar) error
 	batchFn  func([]domain.Bar) error
 	submitMu sync.Mutex
 	stopOnce sync.Once
-	closed   bool
 
 	enqueued       atomic.Uint64
 	writes         atomic.Uint64
@@ -74,10 +74,11 @@ func newAsyncWriter(store *Store, capacity int, batch bool) *AsyncWriter {
 		capacity = 4096
 	}
 	writer := &AsyncWriter{
-		store: store,
-		queue: make(chan persistRequest, capacity),
-		stop:  make(chan struct{}),
-		done:  make(chan struct{}),
+		store:   store,
+		queue:   make(chan persistRequest, capacity),
+		closing: make(chan struct{}),
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 	if store != nil {
 		writer.writeFn = store.appendBarDisk
@@ -188,7 +189,12 @@ func FlushAsyncWriters(ctx context.Context) error {
 }
 
 func CloseAsyncWriters(ctx context.Context) error {
-	for _, writer := range snapshotAsyncWriters() {
+	writers := snapshotAsyncWriters()
+	// Stop admission for every store before waiting on any one disk.
+	for _, writer := range writers {
+		writer.beginClose()
+	}
+	for _, writer := range writers {
 		if err := writer.Close(ctx); err != nil {
 			return err
 		}
@@ -204,11 +210,19 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 		return err
 	}
 
+	// Fast rejection even when a previously accepted submission is blocked.
+	select {
+	case <-w.closing:
+		return errors.New("history async writer is closed")
+	default:
+	}
 	request := persistRequest{bar: bar, queuedAt: time.Now().UTC()}
 	w.submitMu.Lock()
 	defer w.submitMu.Unlock()
-	if w.closed {
+	select {
+	case <-w.closing:
 		return errors.New("history async writer is closed")
+	default:
 	}
 
 	// Make the finalized candle immediately visible to current-day history.
@@ -342,14 +356,25 @@ func (w *AsyncWriter) Flush(ctx context.Context) error {
 	}
 }
 
+// beginClose never waits for a full queue or a stalled disk. A producer that
+// already passed the admission check retains its place and can finish sending
+// once persistence recovers. Only then may the worker drain and exit.
+func (w *AsyncWriter) beginClose() {
+	w.stopOnce.Do(func() {
+		close(w.closing)
+		go func() {
+			w.submitMu.Lock()
+			close(w.stop)
+			w.submitMu.Unlock()
+		}()
+	})
+}
+
 func (w *AsyncWriter) Close(ctx context.Context) error {
 	if w == nil {
 		return nil
 	}
-	w.submitMu.Lock()
-	w.closed = true
-	w.submitMu.Unlock()
-	w.stopOnce.Do(func() { close(w.stop) })
+	w.beginClose()
 
 	select {
 	case <-w.done:
