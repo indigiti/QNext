@@ -117,7 +117,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/health", s.health)
 	s.mux.HandleFunc("/ready", s.ready)
 	s.mux.HandleFunc("/version", s.version)
-	s.mux.HandleFunc("/api/v1/bars", s.bars)
+	s.mux.HandleFunc("/api/v1/bars", observeBars(s.bars))
 	s.mux.HandleFunc("/api/v1/history-parity", s.historyParity)
 	s.mux.HandleFunc("/api/v1/orderflow", s.orderFlow)
 	s.mux.HandleFunc("/api/v1/symbols", s.symbols)

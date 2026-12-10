@@ -140,19 +140,12 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o640)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	n, err := file.Write(data)
-	if err != nil {
-		return err
-	}
-	if n != len(data) {
-		return io.ErrShortWrite
-	}
-	return file.Sync()
+	return appendHistoryRecords(file, data, file.Write)
 }
 
 func (s *Store) LoadDay(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
@@ -230,7 +223,14 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 		if latest == nil {
 			latest = make(map[string]domain.Bar)
 		}
-		err = scanHistoryFile(file, compressed, latest)
+		// Cooperating writers hold an exclusive lock during append/rollback.
+		// Immutable gzip archives do not need a file lock.
+		if !compressed {
+			err = lockHistoryFile(file, false)
+		}
+		if err == nil {
+			err = scanHistoryFile(file, compressed, latest)
+		}
 		closeErr := file.Close()
 		if err != nil {
 			return nil, err

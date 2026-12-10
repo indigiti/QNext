@@ -32,6 +32,8 @@ type Broker struct {
 	streams               map[string]*streamState
 	nextSubscriberID      uint64
 	webSocketConnections  atomic.Int64
+	webSocketOpened       atomic.Uint64
+	webSocketWriteErrors  atomic.Uint64
 	publishLatency        sampledLatencyHistogram
 	writeLatency          sampledLatencyHistogram
 	tickHandleLatency     sampledLatencyHistogram
@@ -111,6 +113,8 @@ type BrokerStats struct {
 	IdleStreams           int                 `json:"idle_streams"`
 	Subscribers           int                 `json:"subscribers"`
 	WebSocketConnections  int                 `json:"websocket_connections"`
+	WebSocketOpened       uint64              `json:"websocket_opened"`
+	WebSocketWriteErrors  uint64              `json:"websocket_write_errors"`
 	ReplayEvents          int                 `json:"replay_events"`
 	ReplaySlots           int                 `json:"replay_slots"`
 	ReplayBytesEstimated  int64               `json:"replay_bytes_estimated"`
@@ -369,6 +373,8 @@ func (b *Broker) Stats() BrokerStats {
 	stats := BrokerStats{
 		Streams:               len(b.streams),
 		WebSocketConnections:  int(b.webSocketConnections.Load()),
+		WebSocketOpened:       b.webSocketOpened.Load(),
+		WebSocketWriteErrors:  b.webSocketWriteErrors.Load(),
 		CompactedStreams:      b.compactedStreams,
 		ReclaimedReplaySlots:  b.reclaimedReplaySlots,
 		EvictedEmptyStreams:   b.evictedEmptyStreams,

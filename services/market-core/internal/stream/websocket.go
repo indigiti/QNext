@@ -249,6 +249,7 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Broker.webSocketConnections.Add(1)
+	h.Broker.webSocketOpened.Add(1)
 	defer h.Broker.webSocketConnections.Add(-1)
 	defer connection.Close()
 	connection.SetReadLimit(streamReadLimit)
@@ -259,6 +260,9 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		err := writeBoundedStreamMessage(connection, message, streamWriteTimeout)
+		if err != nil {
+			h.Broker.webSocketWriteErrors.Add(1)
+		}
 		h.Broker.writeLatency.observe(time.Since(started))
 		if err == nil && !message.LivePublishedAt.IsZero() {
 			h.Broker.publishToWriteLatency.observe(time.Since(message.LivePublishedAt))
