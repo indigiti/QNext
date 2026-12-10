@@ -5,8 +5,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import html
-import subprocess
-from graphify_pilot import git, select, VERSION
+from graphify_pilot import git, select, VERSION, CONTEXT
 
 DEPENDENCIES = {"imports", "imports_from", "calls", "indirect_call", "inherits", "uses", "references"}
 PROTECTED = ("services/market-core/", "apps/workspace/", "services/ops-api/",
@@ -64,6 +63,43 @@ def forbidden(edges):
         (a.startswith("services/market-core/") and b.startswith(("apps/", "services/ops-api/", "services/intelligence/", "services/strategy-lab/"))) or
         (a.startswith("apps/") and b.startswith("services/")))
 
+def import_cycles(edges):
+    # Iterative Kosaraju SCC; no recursion limit on large repositories.
+    forward, reverse = defaultdict(set), defaultdict(set)
+    for a,b,r,_ in edges:
+        if r in {"imports", "imports_from"}:
+            forward[a].add(b)
+            reverse[b].add(a)
+    vertices = set(forward) | set(reverse)
+    done, order = set(), []
+    for root in sorted(vertices):
+        if root in done:
+            continue
+        stack = [(root,False)]
+        while stack:
+            v, finish = stack.pop()
+            if finish:
+                order.append(v)
+            elif v not in done:
+                done.add(v)
+                stack.append((v,True))
+                stack.extend((w,False) for w in sorted(forward[v], reverse=True) if w not in done)
+    done, cycles = set(), []
+    for root in reversed(order):
+        if root in done:
+            continue
+        component, stack = [], [root]
+        done.add(root)
+        while stack:
+            v = stack.pop()
+            component.append(v)
+            for w in reverse[v] - done:
+                done.add(w)
+                stack.append(w)
+        if len(component)>1:
+            cycles.append(sorted(component))
+    return sorted(cycles)
+
 def report(manifest, graph, changed=(), baseline=()):
     covered, edges = facts(manifest, graph)
     links = Counter((module(a), module(b)) for a,b,_,_ in edges if module(a)!=module(b))
@@ -77,6 +113,7 @@ def report(manifest, graph, changed=(), baseline=()):
             "nodes": len(graph["nodes"]), "resolved_file_edges": len(edges),
             "module_edges": [[a,b,n] for (a,b),n in sorted(links.items())],
             "coupling_hotspots": degree.most_common(30),
+            "import_cycle_components": import_cycles(edges),
             "identical_file_candidates": sorted(sorted(v) for v in groups.values() if len(v)>1),
             "changed_paths": sorted(changed),
             "protected_paths_changed": sorted(p for p in changed if p.startswith(PROTECTED)),
@@ -98,6 +135,7 @@ def main():
     p.add_argument("--graph", type=Path, required=True)
     p.add_argument("--baseline", type=Path)
     p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--minimum-coverage", type=float, default=0.0)
     p.add_argument("--require-equivalent", type=Path, help="Check cold versus cached structural equality")
     args = p.parse_args()
     m,g = load(args.graph)
@@ -116,6 +154,10 @@ def main():
         if other["blobs"] != m["blobs"] or facts(m,g) != facts(other,other_graph):
             p.error("cold and cached file graphs disagree")
     data = report(m,g,changed,old_edges)
+    source = set(m["files"]) - {str(x) for x in CONTEXT}
+    covered, _ = facts(m,g)
+    if not source or len(source & covered)/len(source) < args.minimum_coverage:
+        p.error("source coverage below requested gate")
     (args.graph/"qnext-analysis.json").write_text(json.dumps(data,indent=2)+"\n")
     (args.graph/"qnext-architecture.html").write_text(html_report(data))
     print(json.dumps({k:data[k] for k in ("commit","indexed_files","selected_files","nodes","resolved_file_edges","advisory")},indent=2))

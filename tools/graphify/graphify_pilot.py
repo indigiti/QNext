@@ -20,6 +20,11 @@ ROOTS = tuple(map(PurePosixPath, (
     "services/intelligence/qnext_intelligence",
     "services/strategy-lab/qnext_strategy_lab",
 )))
+CONTEXT = set(map(PurePosixPath, (
+    "services/market-core/go.mod", "apps/workspace/package.json",
+    "apps/workspace/tsconfig.json", "apps/ops-console/package.json",
+    "apps/ops-console/tsconfig.json", "services/intelligence/pyproject.toml",
+)))
 EXT = {".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php"}
 DENY = {"storage", "data", "logs", "node_modules", "vendor", "dist", "build",
         "coverage", "graphify-out", "secrets", "credentials", "fixtures",
@@ -39,11 +44,11 @@ def select(repo, commit):
         path = PurePosixPath(os.fsdecode(raw_path))
         if mode not in {"100644", "100755"} or kind != "blob":
             continue
-        if not any(root in path.parents for root in ROOTS):
+        if path not in CONTEXT and not any(root in path.parents for root in ROOTS):
             continue
         if any(p.lower() in DENY or p.startswith(".") for p in path.parts):
             continue
-        if path.suffix.lower() not in EXT or int(size) > MAX_BYTES:
+        if (path not in CONTEXT and path.suffix.lower() not in EXT) or int(size) > MAX_BYTES:
             continue
         if any(x in path.stem.lower() for x in ("secret", "credential", "private_key")):
             continue
@@ -61,7 +66,7 @@ def main():
     out = args.output.resolve()
     if out == repo or repo in out.parents or out in repo.parents or out.exists():
         p.error("output must be a new directory outside the repository")
-    commit = git(repo, "rev-parse", "--verify", args.ref + "^{commit}").decode().strip()
+    commit = git(repo, "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}").decode().strip()
     files = list(select(repo, commit))
     total = sum(x[2] for x in files)
     if not files or total > MAX_TOTAL:

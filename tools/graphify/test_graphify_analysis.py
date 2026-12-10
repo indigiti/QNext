@@ -1,5 +1,5 @@
 import unittest
-from graphify_analysis import facts, impact, report, html_report
+from graphify_analysis import facts, impact, report, html_report, import_cycles
 
 class AnalysisTest(unittest.TestCase):
     def setUp(self):
@@ -27,3 +27,7 @@ class AnalysisTest(unittest.TestCase):
     def test_unresolved_graph_rejected(self):
         with self.assertRaises(ValueError):
             facts(self.m,{"nodes":[],"links":[]})
+
+    def test_import_cycles(self):
+        edges={(self.a,self.b,"imports","EXTRACTED"),(self.b,self.a,"imports_from","EXTRACTED"),(self.c,self.a,"imports","EXTRACTED")}
+        self.assertEqual(import_cycles(edges),[sorted([self.a,self.b])])
