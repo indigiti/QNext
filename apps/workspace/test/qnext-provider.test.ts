@@ -288,7 +288,7 @@ describe('QNextProvider', () => {
       },
     ]);
   });
-  it.each(['5s', '5S'])('loads persisted SYN+ %s history across a closed market without widening explicit ranges', async (timeframe) => {
+  it.each(['1s', '1S', '5s', '5S'])('loads persisted SYN+ %s history across a closed market without widening explicit ranges', async (timeframe) => {
     const now = Date.UTC(2026, 10, 29, 17, 34);
     const bar = {
       time: Date.UTC(2026, 10, 27, 10, 9, 55),
@@ -306,7 +306,7 @@ describe('QNextProvider', () => {
       if (url.pathname === '/api/v1/symbols/') return jsonResponse({ symbols: [synthetic] });
       expect(url.pathname).toBe('/api/v1/bars/');
       expect(url.searchParams.get('instrument_id')).toBe(synthetic.instrument_id);
-      expect(url.searchParams.get('timeframe')).toBe('5s');
+      expect(url.searchParams.get('timeframe')).toBe(timeframe.toLowerCase());
       expect(url.searchParams.get('limit')).toBe('1500');
       const from = Number(url.searchParams.get('from_ms'));
       const to = Number(url.searchParams.get('to_ms'));
