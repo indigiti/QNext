@@ -21,6 +21,7 @@ require_once dirname(__DIR__) . '/src/LoginThrottle.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 require_once dirname(__DIR__) . '/src/StoragePolicy.php';
 require_once dirname(__DIR__) . '/src/DirectFeedConfig.php';
+require_once dirname(__DIR__) . '/src/AdminAudit.php';
 
 const QNEXT_OPS_SESSION_COOKIE = 'qnext_ops_session';
 
@@ -32,6 +33,13 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
 
 function respond(int $status, array $payload): never
 {
+    if (isset($GLOBALS['qnextAudit'])) {
+        [$audit, $method, $operation] = $GLOBALS['qnextAudit'];
+        if (!$audit->record($method, $operation, $status)) {
+            $payload['audit_recorded'] = false;
+            error_log('QNext admin audit write failed');
+        }
+    }
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     exit;
@@ -226,6 +234,17 @@ try {
     }
     if ($sessionAuthorized && !$headerAuthorized && !in_array($method, ['GET', 'HEAD'], true)) {
         require_admin_browser_request();
+    }
+
+    $audit = new \QNext\Ops\AdminAudit($config->privateRoot . '/run/admin-audit.jsonl');
+    if ($method === 'GET' && $path === '/audit-log') {
+        respond(200, ['events' => $audit->events()]);
+    }
+    if (in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
+        // Only the static first route segment; never tokens, bodies, IDs or URLs.
+        $operation = explode('/', ltrim($path, '/'), 2)[0];
+        if (!in_array($operation, ['auth','config','active-markets','candle-timeframes','chart-timeframes','session-policy','direct-feeds','okx-xauusd','okx-xauusdt','service','releases','rollback','secrets','storage-policy','storage-days','history-repair','custom-indicators','workspace-settings','intelligence','intelligence-lab','syn-plus-paper','smoke','dhan-standby-check'], true)) $operation = 'other';
+        $GLOBALS['qnextAudit'] = [$audit, $method, $operation];
     }
 
     if ($method === 'POST' && $path === '/auth/recovery-code') {

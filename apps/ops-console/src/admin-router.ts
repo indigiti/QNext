@@ -6,7 +6,7 @@ export {};
 type OpsView =
   | 'dashboard'
   | 'market'
-  | 'directory'
+  | 'directory' | 'providers' | 'symbols' | 'routing' | 'sessions' | 'pipeline' | 'jobs' | 'audit'
   | 'candles'
   | 'synthetic'
   | 'indicators'
@@ -22,13 +22,14 @@ type OpsView =
 const routeByView: Record<OpsView, string> = {
   dashboard: 'dashboard',
   market: 'market-data',
-  directory: 'market-directory',
+  directory: 'exchanges',
+  providers: 'data-providers', symbols: 'all-symbols', routing: 'provider-routing', sessions: 'market-sessions', pipeline: 'data-pipeline', jobs: 'scheduled-jobs', audit: 'audit-log',
   candles: 'candles-history',
   synthetic: 'synthetic',
   indicators: 'indicators',
   intelligence: 'intelligence',
   lab: 'intelligence-lab',
-  runtime: 'runtime',
+  runtime: 'system-health',
   releases: 'releases',
   diagnostics: 'diagnostics',
   storage: 'storage',
@@ -40,6 +41,8 @@ const viewByRoute = new Map<string, OpsView>(
   Object.entries(routeByView).map(([view, route]) => [route, view as OpsView]),
 );
 viewByRoute.set('indicators-intelligence', 'intelligence');
+viewByRoute.set('market-directory', 'directory');
+viewByRoute.set('runtime', 'runtime');
 
 const ADMIN_BASE = '/qnext/admin/';
 const QNEXT_API_PREFIX = '/qnext/api/v1/';

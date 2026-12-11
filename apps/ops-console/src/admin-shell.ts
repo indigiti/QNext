@@ -3,17 +3,19 @@ import './admin-sylva.css';
 import './admin-sylva-v2.css';
 import './admin-sylva-v3.css';
 import './admin-all-screens.css';
-import { installMarketDirectory, refreshMarketDirectory } from './universal-market-directory';
+import { installMarketDirectory, refreshMarketDirectory, selectDirectoryPage } from './universal-market-directory';
 import './universal-console.css';
 import { installScreenPages, syncScreenPageSections } from './admin-screens';
-import { startSystemFlow, systemFlowMarkup } from './system-flow-dashboard';
+import { startSystemFlow, systemFlowMarkup, selectFlowPage } from './system-flow-dashboard';
+
+import { installEvidencePages, refreshEvidencePage } from './operations-evidence';
 
 export {};
 
 type View =
   | 'dashboard'
   | 'market'
-  | 'directory'
+  | 'directory' | 'providers' | 'symbols' | 'routing' | 'sessions' | 'pipeline' | 'jobs' | 'audit'
   | 'candles'
   | 'synthetic'
   | 'indicators'
@@ -33,13 +35,20 @@ type ViewMeta = {
 
 const views: Record<View, ViewMeta> = {
   dashboard: {
-    title: 'Control Centre',
+    title: 'Overview',
     description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
   },
   directory: {
-    title: 'Market directory',
+    title: 'Exchanges',
     description: 'Exchange and provider catalog, registered instruments and available configuration routes.',
   },
+  providers: { title: 'Data providers', description: 'Configured and observed providers.' },
+  symbols: { title: 'All symbols', description: 'Registered instruments and direct-feed settings.' },
+  routing: { title: 'Provider routing', description: 'Market configuration and broker credentials.' },
+  sessions: { title: 'Market sessions', description: 'Exchange calendars and future session rules.' },
+  pipeline: { title: 'Data pipeline', description: 'Live feed, candle integrity and acceptance evidence.' },
+  jobs: { title: 'Scheduled jobs', description: 'Observed maintenance and supervisor activity.' },
+  audit: { title: 'Audit log', description: 'Recent authenticated administration API responses.' },
   market: {
     title: 'Markets',
     description: 'Live feed, browser transport, active markets and current-day canonical 5s health.',
@@ -65,7 +74,7 @@ const views: Record<View, ViewMeta> = {
     description: 'Isolated chart experiments, ML challengers, backtests and certification.',
   },
   runtime: {
-    title: 'Runtime',
+    title: 'System health',
     description: 'Market Core state and service lifecycle controls.',
   },
   releases: {
@@ -93,10 +102,16 @@ const views: Record<View, ViewMeta> = {
 // One visible navigation list; keep stable routes and route-scoped polling.
 const navGroups: Array<{ label: string; items: Array<{ view: View; label: string; icon: string }> }> = [
   { label: 'Control Centre', items: [
-    { view: 'dashboard', label: 'Dashboard', icon: '▦' },
+    { view: 'dashboard', label: 'Overview', icon: '▦' },
+    { view: 'runtime', label: 'System health', icon: '⚡' },
   ] },
   { label: 'Market & Data Manager', items: [
-    { view: 'directory', label: 'Exchanges, providers & symbols', icon: '◎' },
+    { view: 'directory', label: 'Exchanges', icon: '◎' },
+    { view: 'providers', label: 'Data providers', icon: '◎' },
+    { view: 'symbols', label: 'All symbols', icon: '◉' },
+    { view: 'routing', label: 'Provider routing', icon: '◎' },
+    { view: 'sessions', label: 'Market sessions', icon: '▦' },
+    { view: 'pipeline', label: 'Data pipeline', icon: '◉' },
     { view: 'market', label: 'Market health & subscriptions', icon: '◉' },
     { view: 'candles', label: 'Repair & History', icon: '▥' },
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
@@ -108,7 +123,8 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
     { view: 'intelligence', label: 'Quant Intelligence', icon: '◫' },
   ] },
   { label: 'System Operations', items: [
-    { view: 'runtime', label: 'Runtime & services', icon: '⚡' },
+    { view: 'jobs', label: 'Scheduled jobs', icon: '⚡' },
+    { view: 'audit', label: 'Audit log', icon: '▤' },
     { view: 'diagnostics', label: 'Logs & diagnostics', icon: '▤' },
     { view: 'releases', label: 'Releases & rollback', icon: '⬆' },
   ] },
@@ -159,8 +175,9 @@ function classifyCards(): void {
   setCardView(document.querySelector<HTMLElement>('#intelligence-lab-card'), 'lab');
 
   setCardView(document.querySelector<HTMLElement>('#workspace-settings-card'), 'settings');
-  setCardView(findCard('#secret-form'), 'settings', 'broker-secrets-card');
-  setCardView(findCard('#config-editor'), 'settings', 'market-config-card');
+  setCardView(findCard('#secret-form'), 'routing', 'broker-secrets-card');
+  setCardView(findCard('#config-editor'), 'routing', 'market-config-card');
+  setCardView(document.querySelector<HTMLElement>('#session-policy-card'), 'sessions');
   setCardView(document.querySelector<HTMLElement>('#admin-access-card'), 'security');
 
   document.querySelectorAll<HTMLElement>('main.grid > .card:not([data-ops-view])').forEach((card) => {
@@ -187,6 +204,7 @@ function classifyCards(): void {
 // Inline, fixed SVG glyphs keep the navigation crisp across DPI and
 // platforms without loading a font CDN or additional icon runtime.
 const navIconPaths: Record<View, string> = {
+  providers: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16"/>', symbols: '<path d="M4 5h16M4 12h16M4 19h16"/>', routing: '<path d="M4 4v16M4 12h16m-5-5 5 5-5 5"/>', sessions: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/>', pipeline: '<path d="M3 12h18m-5-5 5 5-5 5"/>', jobs: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>', audit: '<path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h8"/>',
   dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   directory: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',
   market: '<path d="M3 12h3l3-7 4 14 3-7h5"/><path d="M3 4v2M21 18v2"/>',
@@ -320,6 +338,7 @@ function installShell(): void {
 
   installDashboard(grid);
   installMarketDirectory(grid);
+  installEvidencePages(grid);
   installScreenPages(grid, (view) => applyView(view, true));
   installNavigation(sidebar, topbar, grid);
   syncScreenPageSections(grid);
@@ -373,6 +392,9 @@ function applyView(view: View, updateHash: boolean): void {
   if (grid) syncScreenPageSections(grid);
   const changed = document.body.dataset.opsView !== view;
   document.body.dataset.opsView = view;
+  selectDirectoryPage(view);
+  selectFlowPage(view);
+  refreshEvidencePage(view);
 
   document.querySelectorAll<HTMLElement>('main.grid > [data-ops-view]').forEach((section) => {
     section.hidden = section.dataset.opsView !== view;
@@ -385,7 +407,7 @@ function applyView(view: View, updateHash: boolean): void {
     else button.removeAttribute('aria-current');
   });
 
-  if (view === 'directory') void refreshMarketDirectory();
+  if (view === 'directory' || view === 'providers' || view === 'symbols') void refreshMarketDirectory();
   if (changed && view === 'market') document.dispatchEvent(new Event('qnext-market-scope'));
   syncWorkspaceNavigation();
   const heading = document.querySelector<HTMLElement>('.ops-page-heading');
@@ -478,7 +500,7 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     if (wasMobileOpen) {
       const title = view === 'dashboard'
         ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2')
-        : view === 'directory' ? document.querySelector<HTMLElement>('#universal-market-directory h2') : document.getElementById('ops-screen-' + view + '-title');
+        : ['directory','providers','symbols'].includes(view) ? document.querySelector<HTMLElement>('#universal-market-directory h2') : document.getElementById('ops-screen-' + view + '-title');
       title?.focus({ preventScroll: true });
     }
   };

@@ -476,6 +476,10 @@ export class OpsAPI {
     }, false);
   }
 
+  auditLog(): Promise<{events: {at:string; method:string; operation:string; http_status:number}[]}> {
+    return this.request('/audit-log');
+  }
+
   status(): Promise<OpsStatus> {
     return this.request<OpsStatus>('/status');
   }
