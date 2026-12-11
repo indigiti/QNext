@@ -90,6 +90,7 @@ export interface StorageDayInventory {
   complete: boolean;
   minimum_age_days: number;
   manual_remove_min_age_days?: number;
+  manual_actions_enabled?: boolean;
   manual_remove?: { state: string; symbol: string; date: string; reclaimed_bytes?: number; error?: string } | null;
   actions_enabled: boolean;
   notice: string;
@@ -560,9 +561,9 @@ export class OpsAPI {
     });
   }
 
-  removeStorageDay(symbol: string, date: string): Promise<{ state: string }> {
+  removeStorageDay(symbol: string, date: string, scope: 'candles' | 'raw' | 'options' = 'candles'): Promise<{ state: string }> {
     return this.request<{ state: string }>('/storage-days/remove', {
-      method: 'POST', body: JSON.stringify({ symbol, date, confirm: 'PERMANENTLY REMOVE' }),
+      method: 'POST', body: JSON.stringify({ symbol, date, scope, confirm: 'PERMANENTLY REMOVE' }),
     });
   }
 
