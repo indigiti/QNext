@@ -77,8 +77,8 @@ class MaintenanceTests(unittest.TestCase):
         with patch.object(maintenance, "MIN_FREE", 0):
             report = maintenance.research_pass(self.root, p, self.now, self.helpers)
         self.assertEqual(report["state"], "ARCHIVED_ORIGINAL_RETAINED")
-        with self.assertRaises((ValueError, OSError)):
-            maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+        self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)["state"],
+                         "CANDLE_CERTIFICATION_REQUIRED")
         self.assertTrue(source.exists())
         # A same-filesystem folder must not be accepted as an independent backup.
         backup_root = self.root / "backup"
@@ -130,6 +130,50 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(report["blocked_days_skipped"], 1)
         self.assertTrue(sources[0].exists())
         self.assertFalse(sources[1].exists())
+
+    def test_certified_staged_day_prioritized_for_backup(self):
+        lane = self.root / "storage/research/options/1s/2026/10"
+        sources = [lane / ("2026-10-" + day + ".jsonl") for day in ("01", "02")]
+        p = {**maintenance.DEFAULT, "research_auto_retire": True}
+        for source in sources:
+            source.write_bytes(b'{"sample":123}\\n' * 10000)
+            os.utime(source, (self.now.timestamp()-172800,)*2)
+            self.helpers["operation"](self.root, "1s", source.stem, "archive", now=self.now)
+        self.certify_candles(sources[1])
+        with patch.object(maintenance, "backup_verified_archive") as backup:
+            report = maintenance.research_pass(self.root, p, self.now, self.helpers)
+        self.assertEqual(report["day"], sources[1].stem)
+        self.assertEqual(backup.call_args.args[2], sources[1].stem)
+        self.assertTrue(all(source.exists() for source in sources))
+
+    def test_readonly_research_preflight_pass_and_missing_lane(self):
+        source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
+        source.write_bytes(b'{"sample":123}\\n' * 100)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        binary = self.root / "market-core"
+        binary.touch()
+        instrument = "QNEXT:NIFTY-SYN+"
+        audit = {"instrument_id": instrument, "utc_day": source.stem,
+                 "lanes": [{"timeframe": tf, "complete_regular_window": True,
+                            "expected_regular_buckets": n, "present": n, "missing": 0,
+                            "invalid": 0, "degraded_quality": 0}
+                           for tf, n in (("1s", 22500), ("5s", 4500), ("1m", 375))],
+                 "pairs": [{"source": src, "target": dst, "checked": True,
+                            "compared": n, "mismatched": 0}
+                           for src, dst, n in (("1s", "5s", 4500), ("5s", "1m", 375))]}
+        with patch.object(maintenance.subprocess, "run") as run:
+            run.return_value.stdout = json.dumps(audit).encode()
+            result = maintenance.audit_research_day(self.root, "1s", source.stem, [instrument],
+                                                     binary, self.helpers, self.now)
+            self.assertEqual(result["state"], "CANDLE_PARITY_PASSED")
+            self.assertFalse(result["deletion_authorized"])
+            audit["lanes"][0]["missing"] = 1
+            run.return_value.stdout = json.dumps(audit).encode()
+            result = maintenance.audit_research_day(self.root, "1s", source.stem, [instrument],
+                                                     binary, self.helpers, self.now)
+            self.assertEqual(result["state"], "CANDLE_PARITY_BLOCKED")
+        self.assertTrue(source.exists())
+        self.assertFalse((self.root / "config/research-candle-certificates").exists())
 
     def test_post_close_requires_certified_calendar_and_active_off(self):
         p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}

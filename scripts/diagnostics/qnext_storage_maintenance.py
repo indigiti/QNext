@@ -11,6 +11,7 @@ import re
 import runpy
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -284,17 +285,24 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
         lock = root / "run/research-archive.lock"
         with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            backup = research_backup_path(root, interval, day, helpers)
             expected = helpers["manifest_digest"](archive)
-            if helpers["manifest_digest"](backup) != expected:
-                raise ValueError("verified separate backup required")
             if not candle_day_certificate(root, interval, day, expected, helpers):
-                # Skip uncertified days before decompressing backups.
+                # Missing certificates must not require a backup or block later days.
                 blocked_count += 1
                 if blocked is None:
                     blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
                                "notice": "Verify historical symbol scope, 1s/5s/1m candles, volume and recovery dependencies."}
                 continue
+            backup = research_backup_path(root, interval, day, helpers)
+            try:
+                backup_manifest = helpers["manifest_digest"](backup)
+            except FileNotFoundError:
+                blocked_count += 1
+                if blocked is None:
+                    blocked = {"state": "BACKUP_REQUIRED", "day": day, "interval": interval}
+                continue
+            if backup_manifest != expected:
+                raise ValueError("verified separate backup required")
             if helpers["archive_digest"](backup) != expected:
                 raise ValueError("verified separate backup required")
             if post_close:
@@ -324,6 +332,17 @@ def research_pass(root, p, now, helpers):
     if not off_session(now):
         return {"state": "MARKET_WINDOW"}
     rows = candidates(root, p, now, helpers)
+    # Prioritize certified staged days. An older held archive must not starve
+    # a later certified archive of its backup. Never expand local archive
+    # staging merely because an older day has no certificate.
+    if p["research_auto_retire"]:
+        def staged_priority(row):
+            day, interval, _, archive = row
+            if not archive.is_file() or archive.is_symlink():
+                return 2
+            expected = helpers["manifest_digest"](archive)
+            return 0 if candle_day_certificate(root, interval, day, expected, helpers) else 1
+        rows = sorted(rows, key=staged_priority)
     for day, interval, info, archive in rows:
         if archive.exists() or archive.is_symlink():
             # Do not accumulate extra copies until this staged day is resolved.
@@ -503,10 +522,59 @@ def sweep(root, p, now):
         atomic_report(root, report)
 
 
+def audit_research_day(root, interval, day, instruments, binary, helpers, now):
+    """Read-only preflight of the exact source and operator-supplied historical scope."""
+    if interval not in ("1s", "15s") or not day or not instruments or len(instruments) > 7:
+        raise ValueError("provide interval, closed UTC day and historical instrument scope")
+    allowed = {"QNEXT:NIFTY-SYN", "QNEXT:NIFTY-SYN+", "QNEXT:BANKNIFTY-SYN",
+               "QNEXT:MIDCPNIFTY-SYN", "QNEXT:FINNIFTY-SYN", "QNEXT:SENSEX-SYN", "QNEXT:BANKEX-SYN"}
+    if len(set(instruments)) != len(instruments) or not set(instruments) <= allowed:
+        raise ValueError("invalid or duplicate historical synthetic instrument")
+    if binary is None or not binary.is_absolute() or not binary.is_file():
+        raise ValueError("absolute installed Market Core binary required")
+    source, _, date = helpers["paths"](root, interval, day)
+    before = helpers["eligible"](source, date, now)
+    reports = {}
+    for instrument in sorted(instruments):
+        try:
+            result = subprocess.run([str(binary), "--audit-canonical-day", str(root / "storage"),
+                                     instrument, day], check=True, capture_output=True, timeout=30)
+            audit = json.loads(result.stdout)
+            lanes = audit.get("lanes", [])
+            pairs = audit.get("pairs", [])
+            passed = (audit.get("instrument_id") == instrument and audit.get("utc_day") == day
+                      and len(lanes) == 3 and {lane.get("timeframe") for lane in lanes} == {"1s", "5s", "1m"}
+                      and all(lane.get("complete_regular_window") is True
+                              and lane.get("expected_regular_buckets", 0) > 0
+                              and lane.get("present") == lane.get("expected_regular_buckets")
+                              and lane.get("missing") == 0 and lane.get("invalid") == 0
+                              and lane.get("degraded_quality") == 0 for lane in lanes)
+                      and len(pairs) == 2
+                      and {(pair.get("source"), pair.get("target")) for pair in pairs} == {("1s", "5s"), ("5s", "1m")}
+                      and all(pair.get("checked") is True and pair.get("compared", 0) > 0
+                              and pair.get("mismatched") == 0 for pair in pairs))
+            reports[instrument] = {"state": "CANDLE_PARITY_PASSED" if passed else "CANDLE_PARITY_BLOCKED",
+                                   "audit": audit}
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+            reports[instrument] = {"state": "AUDIT_FAILED", "error": str(exc)[:500]}
+    if helpers["identity"](source.lstat()) != helpers["identity"](before):
+        raise ValueError("source changed during audit")
+    passed = all(row["state"] == "CANDLE_PARITY_PASSED" for row in reports.values())
+    return {"schema": "QNEXT.RESEARCH.CANDLE_PREFLIGHT/1", "day": day, "interval": interval,
+            "state": "CANDLE_PARITY_PASSED" if passed else "CANDLE_PARITY_BLOCKED",
+            "source_bytes": before.st_size, "instruments": reports,
+            "deletion_authorized": False,
+            "notice": "Historical scope, source OHLC/volume authority, calendars, dependencies and backup require independent certification. No receipt generated."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research", "retire-after-close"))
+    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research", "retire-after-close", "audit-research-day"))
+    parser.add_argument("--day")
+    parser.add_argument("--interval")
+    parser.add_argument("--instrument", action="append", default=[])
+    parser.add_argument("--market-core", type=Path)
     args = parser.parse_args()
     try:
         root = args.root
@@ -515,6 +583,11 @@ def main():
         root = root.resolve(strict=True)
         p = policy(root)
         now = dt.datetime.now(dt.timezone.utc)
+        if args.action == "audit-research-day":
+            report = audit_research_day(root, args.interval, args.day, args.instrument,
+                                        args.market_core, archive_helpers(), now)
+            print(json.dumps(report))
+            return 0 if report["state"] == "CANDLE_PARITY_PASSED" else 3
         if args.action == "runtime-env":
             print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"], p["raw_capture"])
         elif args.action == "rotate-closed-logs":

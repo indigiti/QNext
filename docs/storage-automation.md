@@ -108,3 +108,21 @@ receipts without evidence. A missing or mismatched receipt retains the source
 and reports CANDLE_CERTIFICATION_REQUIRED. The final unlink guard rechecks
 the receipt. Automatic receipt generation and permanent 1s recording
 certification remain outstanding. No actual candle is removed by this worker.
+
+### Read-only historical cleanup preflight
+
+On a stopped runtime or consistent storage copy, use the existing packaged
+maintenance helper and installed Market Core binary, for example:
+
+    python3 "$PAYLOAD/deploy/qnext-storage-maintenance" "$ROOT" audit-research-day --day 2026-10-01 --interval 1s --market-core "$PAYLOAD/private/bin/qnext-market-core" --instrument QNEXT:NIFTY-SYN --instrument QNEXT:NIFTY-SYN+
+
+Supply every historically affected synthetic instrument, not today's enabled
+set. Repeat for each source day and interval. The report uses the shared Go
+history store and reports each 1s/5s/1m coverage and rollup comparison. Exit 3
+means blocked, exit 2 means invalid input or source. It never writes a receipt,
+repairs candles, or authorizes retirement. Independently verify exact source
+identity, calendars, original OHLC/volume authority, readers, recovery and backup
+before issuing the existing host certificate. Missing subminute candles must
+not be fabricated. Certified staged archives receive backup priority over held
+archives; uncertified days do not require a backup before being skipped by the
+retirement loop. Existing local staging and disk reserve limits remain.
