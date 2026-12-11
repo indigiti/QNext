@@ -322,6 +322,8 @@ root.innerHTML = `
           <button id="refresh-history-repair" class="secondary">Refresh status</button>
         </div>
         <div id="historical-repair-status" class="status-grid"></div>
+        <label>Cash index <select id="repair-market"><option value="">All active cash indices</option></select></label>
+        <label><input id="repair-intraday" type="checkbox" checked/> Intraday only (faster; excludes weekly/monthly provider requests)</label>
         <div class="actions history-repair-actions">
           <button data-history-days="3" class="secondary">Repair 3 days</button>
           <button data-history-days="7" class="secondary">Repair 7 days</button>
@@ -1181,9 +1183,9 @@ function renderStorageDays(data: StorageDayInventory): void {
     const toggle = day.state === 'active' || day.state === 'quarantined'
       ? `<button type="button" class="secondary compact" data-storage-action="keep" data-day="${day.date}" data-keep="${day.kept ? 'false' : 'true'}">${day.kept ? 'Unkeep' : 'Keep'}</button>`
       : '';
-    const move = data.complete && day.state === 'quarantined' && data.actions_enabled
+    const move = day.state === 'quarantined' && data.actions_enabled
       ? `<button type="button" class="secondary compact" data-storage-action="restore" data-day="${day.date}">Restore</button>`
-      : data.complete && day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Quarantine</button>` : '';
+      : day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Quarantine</button>` : '';
     return `<tr>
       <td>${storageEscape(day.date)}</td><td>${storageEscape(day.timeframes.join(', '))}</td>
       <td>${day.files.toLocaleString()}</td><td>${formatStorageBytes(day.bytes)}</td>
@@ -1280,6 +1282,10 @@ const marketLabels: Record<string, string> = {
 function renderActiveMarkets(available: string[], active: string[]) {
   const grid = document.querySelector<HTMLDivElement>('#active-markets-grid')!;
   const activeSet = new Set(active);
+  const repairPicker = document.querySelector<HTMLSelectElement>('#repair-market')!;
+  const previousMarket = repairPicker.value;
+  repairPicker.replaceChildren(new Option('All active cash indices', ''), ...active.map(symbol => new Option(symbol, symbol)));
+  repairPicker.value = activeSet.has(previousMarket) ? previousMarket : '';
   grid.innerHTML = available.map((symbol) => `
     <label class="market-toggle">
       <input type="checkbox" name="active-market" value="${symbol}" ${activeSet.has(symbol) ? 'checked' : ''} />
@@ -1471,7 +1477,7 @@ function renderHistoricalRepairStatus(response: HistoricalRepairStatusResponse) 
   `;
 }
 
-function renderHistoricalRepairResult(result: HistoricalRepairResult) {
+function renderHistoricalRepairResult(result: HistoricalRepairResult, partial = false) {
   const target = document.querySelector<HTMLDivElement>('#historical-repair-result')!;
   const order = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '1D', '1W', '1M', '3M', '6M', '12M'];
   const rows = result.markets.map((market) => {
@@ -1484,14 +1490,20 @@ function renderHistoricalRepairResult(result: HistoricalRepairResult) {
       .join(' · ');
     return `<div><strong>${storageEscape(market.symbol)}</strong> — ${summary || 'no completed bars in window'}</div>`;
   }).join('');
-  target.innerHTML = `<div><strong>${result.days}-day repair complete</strong></div>${rows}`;
+  target.innerHTML = `<div><strong>${result.days}-day repair ${partial ? 'partial / failed' : 'finished — source coverage not certified'}</strong></div>${rows}`;
 }
 
 async function loadHistoricalRepairStatus() {
   try {
-    renderHistoricalRepairStatus(await api.historicalRepairStatus());
+    const response = await api.historicalRepairStatus();
+    renderHistoricalRepairStatus(response);
+    if (response.ok && response.body?.last_result && !response.body.running) {
+      renderHistoricalRepairResult(response.body.last_result, Boolean(response.body.last_error));
+    }
+    return Boolean(response.ok && response.body?.running);
   } catch (error) {
     renderHistoricalRepairStatus({ ok: false, error: (error as Error).message });
+    return false;
   }
 }
 
@@ -2054,7 +2066,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((but
     });
     try {
       toast(`Running ${days}-day historical repair...`);
-      const result = await api.runHistoricalRepair(days);
+      const market = document.querySelector<HTMLSelectElement>('#repair-market')!.value;
+      const intraday = document.querySelector<HTMLInputElement>('#repair-intraday')!.checked;
+      const result = await api.runHistoricalRepair(days, market ? [market] : [], intraday);
       renderHistoricalRepairResult(result);
       await loadHistoricalRepairStatus();
       toast(`${days}-day historical repair completed.`);
@@ -2206,10 +2220,23 @@ secretForm.addEventListener('submit', async (event) => {
   }
 });
 
+// Load expensive storage inventory only on entering its route. The shell
+// mounts after main, so observe just the route attribute (not the DOM subtree).
+let lastStorageView = '';
+function refreshStorageOnEntry(): void {
+  const view = document.body.dataset.opsView ?? '';
+  if (view === lastStorageView) return;
+  lastStorageView = view;
+  if (view === 'storage') {
+    void loadStorageHealth();
+    void loadStorageDays();
+  }
+}
+new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
+refreshStorageOnEntry();
+
 async function bootstrapAuthenticatedAdmin() {
   await refresh();
-  await loadStorageHealth();
-  await loadStorageDays();
   await loadConfig();
   await loadSessionPolicy();
   await loadActiveMarkets();
