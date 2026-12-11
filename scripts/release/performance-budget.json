@@ -41,8 +41,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 127500,
-      "budget_reason": "Release #225 measured 118969 bytes. Bounded 8531-byte allowance for incremental source-scope audit and verified archive conversion; total cap unchanged."
+      "max_bytes": 135000,
+      "budget_reason": "Release #225 measured 118969 bytes. Bounded 8531-byte allowance for incremental source-scope audit and verified archive conversion; total cap unchanged. SP07/SP08 add guarded intraday expiry and 1s compression to the existing workers. Provisional 7.5 KB component allowance; exact candidate bytes must pass release verification. Overall runtime cap unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,
