@@ -9,18 +9,15 @@ const theme = readFileSync(new URL('../../shared/theme.ts', import.meta.url), 'u
 const prior = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url), 'utf8');
 
 describe('QNext sidebar and dashboard screenshot fidelity without copied CRM code', () => {
-  it('renders five primary workspaces with contextual specialist routes', () => {
-    expect(shell).toContain('function areaMarkup(): string');
-    expect(shell).toContain("view: 'market', label: 'Market Data'");
-    expect(shell).toContain("view: 'indicators', label: 'Research'");
-    expect(shell).toContain("view: 'runtime', label: 'Operations'");
-    expect(shell).toContain("view: 'dashboard', label: 'Control Centre'");
-    expect(shell).toContain("view: 'settings', label: 'Settings'");
+  it('renders one persistent grouped navigation with direct task routes', () => {
+    expect(shell).toContain('function navMarkup(): string');
+    expect(shell).toContain("view: 'storage', label: 'Storage & Cleanup'");
+    expect(shell).toContain("view: 'candles', label: 'Repair & History'");
     expect(shell).toContain('function syncWorkspaceNavigation()');
-    expect(shell).toContain('data-ops-area=');
     expect(shell).toContain('data-ops-nav=');
-    expect(shell).toContain('aria-pressed="false"');
-    expect(shell).toContain("button.setAttribute('aria-pressed', String(selected))");
+    expect(shell).not.toContain('data-ops-area=');
+    expect(shell).toContain("button.setAttribute('aria-current', 'page')");
+    expect(shell).toContain('group.hidden = matching === 0;');
     expect(shell).not.toContain('Gld Heat');
   });
 
