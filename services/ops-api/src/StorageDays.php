@@ -19,6 +19,7 @@ final class StorageDays
 {
     private const SCHEMA = 'QNEXT.STORAGE.KEEP/1';
     private const MIN_AGE_DAYS = 35;
+    private const CORE_TIMEFRAMES = ['1s', '5s', '1m'];
     private const MAX_SCAN_ENTRIES = 6000;
     private const SCAN_BUDGET_SECONDS = 0.25;
     private const MAX_FILES_PER_ACTION = 64;
@@ -98,7 +99,8 @@ final class StorageDays
             $row['timeframes'] = array_keys($row['timeframes']);
             sort($row['timeframes']);
             $row['kept'] = isset($pins[$symbol . '|' . $date]);
-            $row['protected'] = !$this->oldEnough($date);
+            $row['core_candles_protected'] = count(array_intersect(self::CORE_TIMEFRAMES, $row['timeframes'])) > 0;
+            $row['protected'] = !$this->oldEnough($date) || $row['core_candles_protected'];
             $row['state'] = $row['active_files'] > 0 && $row['quarantined_files'] > 0
                 ? 'mixed' : ($row['active_files'] > 0 ? 'active' : 'quarantined');
             $row['removal_eligible'] = !$row['protected'] && !$row['kept'] && $row['state'] === 'active';
@@ -112,7 +114,7 @@ final class StorageDays
             'complete' => $complete,
             'minimum_age_days' => self::MIN_AGE_DAYS,
             'actions_enabled' => $this->actionsEnabled,
-            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space.',
+            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Days containing 1s, 5s or 1m candles are protected from day removal.',
         ];
     }
 
@@ -154,6 +156,13 @@ final class StorageDays
             $files = $this->dayFiles($this->activeRoot(), $symbol, $date);
             if ($files === [] || count($files) > self::MAX_FILES_PER_ACTION) {
                 throw new RuntimeException('No eligible day files, or too many timeframes for a safe action.');
+            }
+            foreach ($files as $path) {
+                $relative = substr($path, strlen($this->activeRoot()) + 1);
+                $parts = explode('/', $relative);
+                if (in_array($parts[1] ?? '', self::CORE_TIMEFRAMES, true)) {
+                    throw new RuntimeException('Core 1s, 5s and 1m candles are protected from day removal.');
+                }
             }
             if ($this->dayFiles($this->quarantineRoot(), $symbol, $date) !== []) {
                 throw new RuntimeException('Quarantine already has this symbol/day; refusing to overwrite.');

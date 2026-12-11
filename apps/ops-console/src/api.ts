@@ -106,6 +106,7 @@ export interface FullStorageInventory {
 export interface StoragePolicy {
   schema: 'QNEXT.STORAGE.POLICY/1';
   raw_days: number | null;
+  raw_capture?: 'inherit' | 'off' | 'on';
   option_sampling: 'inherit' | '1s+15s' | '15s' | 'off';
   archive_enabled: boolean;
   archive_after_days: number;
@@ -221,6 +222,7 @@ export interface NSEMinuteFeedSnapshot {
 export interface FeedStatusBody {
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
   option_recording?: 'off' | '15s' | '1s+15s';
+  raw_capture_configured?: boolean;
   nse_1m?: NSEMinuteFeedSnapshot;
   raw_retention?: RawRetentionStatus;
   live_configured: boolean;

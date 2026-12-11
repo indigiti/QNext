@@ -430,6 +430,7 @@ func main() {
 				"synthetic_instrument_id": syntheticID,
 				"markets":                 marketStatus,
 				"option_recording":        optionRecording,
+				"raw_capture_configured":  config != nil && strings.TrimSpace(os.Getenv("QNEXT_RAW_CAPTURE")) == "1",
 				"telemetry":               snapshot,
 				"resilience":              resilienceMetrics.Snapshot(),
 				"gap_recovery":            gapRecoveryTracker.Snapshot(),

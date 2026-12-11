@@ -91,14 +91,14 @@ root.innerHTML = `
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
         <div class="storage-task">
           <h3>1. Stop unnecessary recording</h3>
-          <p>Active option recording: <strong id="active-option-recording">Checking</strong></p>
+          <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
-            <button type="button" id="policy-stop-recording" disabled>Stop option research recording</button>
+            <button type="button" id="policy-stop-recording" disabled>Stop optional recording</button>
             <button type="button" id="policy-lean" class="secondary" disabled>Apply Lean Mode</button>
             <button type="button" id="policy-restart" class="secondary" disabled>Restart to activate</button>
           </div>
-          <p class="muted">SYN, SYN+, live option processing, candles and recovery journals are preserved. Lean Mode also selects 7-day raw/log retention when cleanup is unlocked.</p>
+          <p class="muted">Preserves live SYN/SYN+, candles and recovery journals. Raw age scanning does not delete files.</p>
         </div>
         <div class="storage-task">
           <h3>2. Reclaim existing research storage</h3>
@@ -114,6 +114,7 @@ root.innerHTML = `
         <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
         <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
         <div class="status-grid">
+          <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
           <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
@@ -976,6 +977,8 @@ async function loadRawRetentionStatus(): Promise<void> {
     const response = await api.feedStatus();
     const activeRecording = document.getElementById('active-option-recording');
     if (activeRecording) activeRecording.textContent = response.ok && response.body?.option_recording ? response.body.option_recording.toUpperCase() : 'Not reported';
+    const raw = response.ok ? response.body?.raw_capture_configured : undefined;
+    document.getElementById("active-raw-capture")!.textContent = raw === undefined ? "Not reported" : raw ? "ON" : "OFF";
     const state = response.body?.raw_retention;
     if (!response.ok || !state) {
       target.textContent = 'Raw capture retention status is unavailable while Market Core is offline.';
@@ -995,6 +998,7 @@ async function loadRawRetentionStatus(): Promise<void> {
   } catch (error) {
     target.textContent = `Raw cleanup status unavailable: ${(error as Error).message}`;
     document.getElementById('active-option-recording')!.textContent = 'Not reported';
+    document.getElementById('active-raw-capture')!.textContent = 'Not reported';
   }
 }
 
@@ -1010,6 +1014,7 @@ async function loadStorageHealth(): Promise<void> {
 document.querySelector('#refresh-storage')!.addEventListener('click', () => void loadStorageHealth());
 
 const policyRaw = document.querySelector<HTMLSelectElement>('#policy-raw')!;
+const policyCapture = document.querySelector<HTMLSelectElement>('#policy-capture')!;
 const policySampling = document.querySelector<HTMLSelectElement>('#policy-sampling')!;
 const policyArchive = document.querySelector<HTMLInputElement>('#policy-archive')!;
 const policyArchiveDays = document.querySelector<HTMLSelectElement>('#policy-archive-days')!;
@@ -1037,8 +1042,9 @@ function updatePolicyButtons(): void {
   const unavailable = policyBusy || !savedPolicy;
   policySave.disabled = unavailable;
   policyLean.disabled = unavailable;
-  policyStop.disabled = unavailable || savedPolicy?.policy.option_sampling === 'off';
-  policyStop.textContent = savedPolicy?.policy.option_sampling === 'off' ? 'Recording OFF saved' : 'Stop option research recording';
+  const recordingOff = savedPolicy?.policy.option_sampling === 'off' && savedPolicy?.policy.raw_capture === 'off';
+  policyStop.disabled = unavailable || recordingOff;
+  policyStop.textContent = recordingOff ? 'Recording OFF saved' : 'Stop optional recording';
   policyRestart.disabled = unavailable;
   policyRefresh.disabled = policyBusy;
   policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
@@ -1050,6 +1056,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   savedPolicy = response;
   const p = response.policy;
   policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
+  policyCapture.value = p.raw_capture ?? 'inherit';
   policySampling.value = p.option_sampling;
   policyArchive.checked = p.archive_enabled;
   policyArchiveDays.value = String(p.archive_after_days);
@@ -1062,7 +1069,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyWarning.value = String(p.warning_percent);
   policyCritical.value = String(p.critical_percent);
   document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
-    + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
+    + '. Raw capture: ' + (p.raw_capture ?? 'inherit').toUpperCase() + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
     + '. Restart required after policy changes; saved configuration is not proof of active runtime settings.';
   const maintenance = response.maintenance;
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
@@ -1111,16 +1118,16 @@ async function savePolicy(p: SavedStoragePolicy['policy'], message: string): Pro
 }
 policyStop.addEventListener('click', () => {
   if (!savedPolicy || policyBusy) return;
-  if (!window.confirm('Stop future optional option research recording after restart? Existing files, live option processing and SYN+ recovery are preserved. Unsaved advanced settings are not applied.')) return;
-  void savePolicy({ ...savedPolicy.policy, option_sampling: 'off' }, 'Recording OFF saved. Use Restart to activate; existing files are unchanged.');
+  if (!window.confirm('Stop optional raw and option recording after restart? Existing files, live option processing and SYN+ recovery are preserved. Unsaved advanced settings are not applied.')) return;
+  void savePolicy({ ...savedPolicy.policy, option_sampling: 'off', raw_capture: 'off' }, 'Recording OFF saved. Use Restart to activate; existing files are unchanged.');
 });
 policyLean.addEventListener('click', () => {
   if (!savedPolicy || policyBusy) return;
   const enabled = savedPolicy.actions_enabled;
-  const description = enabled ? 'Stop optional recording and expire raw ticks and verified closed-log archives after 7 days. Back up any older data first.' : 'Cleanup is locked; only stop optional recording.';
+  const description = enabled ? 'Stop raw and option recording, and expire verified closed-log archives after 7 days. Raw files remain held for verification.' : 'Cleanup is locked; only stop optional raw and option recording.';
   if (!window.confirm(description + ' Preserve canonical candles, recovery journals and existing retirement policy. Unsaved advanced settings are not applied. Save this policy?')) return;
-  const p = { ...savedPolicy.policy, option_sampling: 'off' as const };
-  if (enabled) Object.assign(p, { raw_days: 7, log_keep_days: 7, log_rotation_enabled: true, log_expiry_enabled: true });
+  const p = { ...savedPolicy.policy, option_sampling: 'off' as const, raw_capture: 'off' as const };
+  if (enabled) Object.assign(p, { log_keep_days: 7, log_rotation_enabled: true, log_expiry_enabled: true });
   void savePolicy(p, 'Lean Mode saved. Restart to activate runtime changes. ' + (enabled ? 'Cleanup runs according to worker policy.' : 'Host cleanup remains locked.'));
 });
 policyReclaim.addEventListener('click', () => {
@@ -1157,7 +1164,7 @@ policySave.addEventListener('click', () => {
   }
   if (window.prompt('Review retention and recording settings. Verify required backups, archive-compatible readers and offline maintenance. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   void savePolicy({
-    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
+    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
     option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
     archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
     research_auto_retire: policyRetire.checked, log_rotation_enabled: policyLogs.checked,

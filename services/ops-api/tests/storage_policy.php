@@ -17,6 +17,10 @@ mkdir($root . '/config');
 try {
     $policy = new StoragePolicy($root);
     storagePolicyAssert($policy->read()['raw_days'] === null);
+    storagePolicyAssert($policy->read()['raw_capture'] === 'inherit');
+    rejected(fn() => $policy->save(['raw_capture' => true, 'confirm' => 'APPLY STORAGE POLICY'], false));
+    $policy->save(['raw_capture' => 'off', 'option_sampling' => 'off', 'confirm' => 'APPLY STORAGE POLICY'], false);
+    storagePolicyAssert($policy->read()['raw_capture'] === 'off');
     storagePolicyAssert($policy->status()['research_backup_ready'] === false);
     rejected(fn() => $policy->save(['raw_days' => 7, 'confirm' => 'APPLY STORAGE POLICY'], false));
     rejected(fn() => $policy->save(['archive_enabled' => true], true));

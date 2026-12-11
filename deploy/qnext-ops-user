@@ -265,9 +265,9 @@ research_status() {
 load_runtime_environment() {
   export QNEXT_HTTP_ADDR="127.0.0.1:18080"
   export QNEXT_STORAGE_ROOT="$PRIVATE_ROOT/storage"
-  export QNEXT_RAW_CAPTURE="1"
-  # Compact research persistence by default; explicit secrets/policy win.
-  export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="${QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS:-15s}"
+  # Chart-first defaults; optional diagnostic capture is explicit opt-in.
+  export QNEXT_RAW_CAPTURE="${QNEXT_RAW_CAPTURE:-0}"
+  export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="${QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS:-off}"
 
   if [[ -r "$SECRETS_FILE" ]]; then
     set -a
@@ -278,16 +278,20 @@ load_runtime_environment() {
 
   # Validated policy values are fixed tokens, not executable shell input.
   # Inherit preserves existing secrets/runtime settings; activation on restart.
-  local storage_policy_values raw_days option_sampling
+  local storage_policy_values raw_days option_sampling raw_capture
   if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
     if storage_policy_values="$(python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" runtime-env 2>/dev/null)"; then
-      read -r raw_days option_sampling <<< "$storage_policy_values"
+      read -r raw_days option_sampling raw_capture <<< "$storage_policy_values"
       case "$raw_days" in 0|7|15|30|90) export QNEXT_RAW_RETENTION_DAYS="$raw_days" ;; esac
       case "$option_sampling" in off|15s|1s+15s) export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="$option_sampling" ;; esac
+      case "$raw_capture" in
+        off) export QNEXT_RAW_CAPTURE=0 QNEXT_DATA_COLLECTOR_RAW_CAPTURE=0 ;;
+        on) export QNEXT_RAW_CAPTURE=1 ;;
+      esac
     elif [[ -e "$PRIVATE_ROOT/config/storage-policy.json" || -L "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
       # A corrupt policy cannot silently re-enable destructive raw retention.
-      export QNEXT_RAW_RETENTION_DAYS=0
-      echo "Invalid storage policy; raw cleanup disabled" >&2
+      export QNEXT_RAW_RETENTION_DAYS=0 QNEXT_RAW_CAPTURE=0 QNEXT_DATA_COLLECTOR_RAW_CAPTURE=0 QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS=off
+      echo "Invalid storage policy; optional recording and raw cleanup disabled" >&2
     fi
   fi
 

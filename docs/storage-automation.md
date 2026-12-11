@@ -1,6 +1,6 @@
 # Storage automation and recovery contract
 
-The supervisor runs metadata inventory and independent low-priority maintenance periodically. Existing explicitly configured storage policy values are preserved. Default option research persistence is 15s (the underlying live feed and synthetic recovery journal are unchanged); secrets and explicit policy overrides take precedence. The guarded historical reconstruction fallback and weekday 17:15 IST intraday provider reconciliation are enabled by default. Set QNEXT_DERIVED_HISTORY_READS=0 or QNEXT_DAILY_HISTORY_REPAIR=0 to roll back their respective behavior.
+The supervisor runs metadata inventory and independent low-priority maintenance periodically. Existing explicitly configured storage policy values are preserved. Packaged defaults disable optional raw frame capture and option research persistence (the underlying live feed and synthetic recovery journal are unchanged); secrets and explicit policy overrides take precedence. The guarded historical reconstruction fallback and weekday 17:15 IST intraday provider reconciliation are enabled by default. Set QNEXT_DERIVED_HISTORY_READS=0 or QNEXT_DAILY_HISTORY_REPAIR=0 to roll back their respective behavior.
 
 ## One-time policy configuration
 
@@ -21,11 +21,16 @@ The canonical candle read adapter only reconstructs a missing, closed target day
 The optional option recording setting now accepts `off`, `15s` and
 `1s+15s`. OFF skips optional collector state, encoding and writes; it
 does not disable the shared live option state, SYN/SYN+ calculations or
-the independent synthetic journal. The Admin preset prepares OFF and,
-only if retention actions are enabled, seven-day raw and log retention.
+the independent synthetic journal. The Admin preset explicitly disables optional option and raw capture and,
+only if retention actions are enabled, selects seven-day verified closed-log
+retention. Raw age scanning remains non-destructive.
 Review and save explicitly, back up older raw captures before shortening
-retention, and restart deliberately. Existing configurations are not
-silently migrated. Raw retention 0 means disabled cleanup, NOT zero days
+retention, and restart deliberately. Existing explicit configuration remains authoritative. The new raw_capture
+policy accepts inherit/off/on. OFF overrides both Market Core and legacy
+collector capture; ON enables Market Core capture for diagnostic work.
+Market Core feed status reports its loaded raw capture configuration.
+Raw capture OFF prevents future diagnostic frame replay and raw-based live
+integrity certification; deliberately opt in during a controlled audit. Raw retention 0 means disabled cleanup, NOT zero days
 of storage or recording OFF.
 
 Use the complete fresh private-root inventory to assess the 10 GB decimal
@@ -103,3 +108,21 @@ receipts without evidence. A missing or mismatched receipt retains the source
 and reports CANDLE_CERTIFICATION_REQUIRED. The final unlink guard rechecks
 the receipt. Automatic receipt generation and permanent 1s recording
 certification remain outstanding. No actual candle is removed by this worker.
+
+### Read-only historical cleanup preflight
+
+On a stopped runtime or consistent storage copy, use the existing packaged
+maintenance helper and installed Market Core binary, for example:
+
+    python3 "$PAYLOAD/deploy/qnext-storage-maintenance" "$ROOT" audit-research-day --day 2026-10-01 --interval 1s --market-core "$PAYLOAD/private/bin/qnext-market-core" --instrument QNEXT:NIFTY-SYN --instrument QNEXT:NIFTY-SYN+
+
+Supply every historically affected synthetic instrument, not today's enabled
+set. Repeat for each source day and interval. The report uses the shared Go
+history store and reports each 1s/5s/1m coverage and rollup comparison. Exit 3
+means blocked, exit 2 means invalid input or source. It never writes a receipt,
+repairs candles, or authorizes retirement. Independently verify exact source
+identity, calendars, original OHLC/volume authority, readers, recovery and backup
+before issuing the existing host certificate. Missing subminute candles must
+not be fabricated. Certified staged archives receive backup priority over held
+archives; uncertified days do not require a backup before being skipped by the
+retirement loop. Existing local staging and disk reserve limits remain.
