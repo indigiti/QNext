@@ -25,6 +25,7 @@ type Spec struct {
 	InstrumentID string `json:"instrument_id"`
 	ProviderKey  string `json:"provider_key"`
 	Enabled      bool   `json:"enabled"`
+	Record1s     bool   `json:"record_1s,omitempty"`
 }
 
 type Binding struct {
@@ -99,6 +100,7 @@ func Load(path string) ([]Spec, error) {
 		return nil, errors.New("direct feed configuration missing feeds or exceeds limit")
 	}
 	seen := make(map[string]bool)
+	seenProvider := make(map[string]bool)
 	for _, spec := range cfg.Feeds {
 		if err := spec.Validate(); err != nil {
 			return nil, err
@@ -107,6 +109,13 @@ func Load(path string) ([]Spec, error) {
 			return nil, fmt.Errorf("duplicate direct instrument %s", spec.InstrumentID)
 		}
 		seen[spec.InstrumentID] = true
+		if spec.Enabled && spec.ProviderKey != "" {
+			key := spec.Adapter + "\x00" + spec.ProviderKey
+			if seenProvider[key] {
+				return nil, errors.New("duplicate enabled direct provider key")
+			}
+			seenProvider[key] = true
+		}
 	}
 	return cfg.Feeds, nil
 }
