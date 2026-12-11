@@ -31,7 +31,7 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(scaffold).toContain('card.dataset.opsTone = plan.tone');
     expect(scaffold).toContain('if (nav.dataset.opsSignature === signature) continue');
     expect(scaffold).toContain('nav.replaceChildren()');
-    expect(scaffold).toContain('nav.hidden = summary.length <= 1;');
+    expect(scaffold).toContain("nav.hidden = summary.length <= 1 || plan.route === 'market';");
     expect(scaffold).toContain('card.querySelector<HTMLElement>');
     expect(scaffold).not.toContain('cloneNode(');
     expect(scaffold).not.toContain('replaceWith(');
