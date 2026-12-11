@@ -106,7 +106,7 @@ export interface FullStorageInventory {
 export interface StoragePolicy {
   schema: 'QNEXT.STORAGE.POLICY/1';
   raw_days: number | null;
-  option_sampling: 'inherit' | '1s+15s' | '15s';
+  option_sampling: 'inherit' | '1s+15s' | '15s' | 'off';
   archive_enabled: boolean;
   archive_after_days: number;
   research_auto_retire: boolean;
