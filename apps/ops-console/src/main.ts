@@ -925,6 +925,8 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     <p class="muted">${label}${full.stale ? ' · stale' : ''} · ${storageEscape(new Date(full.checked_at).toLocaleString())}. Metadata only; no deletion. Other mounts and symlinks excluded.</p>
     <div class="status-grid">
       <div><span>Private root allocated${full.complete ? '' : ' (partial)'}</span><strong>${formatStorageBytes(full.total.allocated_bytes)}</strong></div>
+      <div><span>10 GB local target</span><strong>${!full.complete || full.stale ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
+      <div><span>Optional option research (not deletion authorization)</span><strong>${full.research_datasets ? formatStorageBytes(full.research_datasets.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0)) : 'Unavailable'}</strong></div>
       <div><span>Expired raw preview (${full.expired_raw_preview.keep_days} days)</span><strong>${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</strong></div>
     </div>
     ${table(full.depth_two)}
