@@ -1,0 +1,65 @@
+package marketconfig
+
+import "errors"
+
+// Only existing configured underlying/SYN identities and the supported NIFTY
+// SYN+ identity can be excluded. Historical-only watchlist entries are not
+// eligible for second-level formation. No new subscription is implied.
+func (c Config) recordingIDs() map[string]bool {
+	ids := make(map[string]bool)
+	for _, market := range c.configuredMarkets() {
+		ids[market.Underlying.InstrumentID] = true
+		ids[market.Synthetic.InstrumentID] = true
+		if market.Symbol == "NIFTY" {
+			ids["QNEXT:NIFTY-SYN+"] = true
+		}
+	}
+	return ids
+}
+
+func (c Config) validateOneSecondDisabled() error {
+	ids := c.recordingIDs()
+	for _, id := range c.OneSecondDisabled {
+		if id == "" || !ids[id] {
+			return errors.New("one_second_disabled contains an unknown or duplicate live instrument")
+		}
+		delete(ids, id)
+	}
+	return nil
+}
+
+// OneSecondSelection applies to the ordinary shared Indian pipeline. A nil
+// result means legacy behavior (all instruments if the global lane is enabled).
+func (c Config) OneSecondSelection() map[string]bool {
+	if len(c.OneSecondDisabled) == 0 {
+		return nil
+	}
+	ids := make(map[string]bool)
+	for _, tf := range c.Timeframes {
+		if tf == "1s" {
+			ids = c.recordingIDs()
+			break
+		}
+	}
+	for _, id := range c.OneSecondDisabled {
+		delete(ids, id)
+	}
+	return ids
+}
+
+// RecordingTimeframes filters a single SYN+ formation or shadow path without
+// altering its chart/recovery policy, price calculation or canonical lanes.
+func (c Config) RecordingTimeframes(id string, frames []string) []string {
+	for _, disabled := range c.OneSecondDisabled {
+		if disabled == id {
+			out := make([]string, 0, len(frames))
+			for _, tf := range frames {
+				if tf != "1s" {
+					out = append(out, tf)
+				}
+			}
+			return out
+		}
+	}
+	return append([]string(nil), frames...)
+}

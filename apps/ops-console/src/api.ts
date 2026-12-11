@@ -341,6 +341,8 @@ export interface ActiveMarketsSaveResult {
 }
 
 export interface CandleTimeframes {
+  recording_ids?: string[];
+  one_second_disabled?: string[];
   available: string[];
   enabled: string[];
   protected: string[];
@@ -605,10 +607,10 @@ export class OpsAPI {
     return this.request<CandleTimeframes>('/candle-timeframes');
   }
 
-  saveCandleTimeframes(enabled: string[]): Promise<CandleTimeframesSaveResult> {
+  saveCandleTimeframes(enabled: string[], disabled?: string[]): Promise<CandleTimeframesSaveResult> {
     return this.request<CandleTimeframesSaveResult>('/candle-timeframes', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, one_second_disabled: disabled }),
     });
   }
 

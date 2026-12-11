@@ -311,6 +311,7 @@ root.innerHTML = `
           <button id="reload-candle-timeframes" class="secondary">Reload</button>
         </div>
         <div id="candle-timeframes-grid" class="market-toggle-grid"></div>
+        <details><summary>1s recording by Indian symbol</summary><p class="muted">Global 1s must be enabled. 5s / 1m remain protected. Historical data is retained.</p><div id="core-recording-symbols" class="market-toggle-grid"></div></details>
         <div class="actions">
           <button id="candle-defaults" class="secondary">Use defaults</button>
           <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
@@ -1496,10 +1497,22 @@ function renderCandleTimeframes(
 }
 
 async function loadCandleTimeframes() {
+  document.getElementById("core-recording-symbols")!.replaceChildren();
   document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = true;
   try {
     const state = await api.candleTimeframes();
     renderCandleTimeframes(state.available, state.enabled, state.protected, state.defaults);
+    const symbols = document.getElementById('core-recording-symbols')!;
+    const disabled = new Set(state.one_second_disabled ?? []);
+    for (const id of state.recording_ids ?? []) {
+      const label = document.createElement('label');
+      label.className = 'market-toggle';
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.name = 'core-recording-1s'; input.value = id;
+      input.checked = !disabled.has(id);
+      label.append(input, document.createTextNode(id));
+      symbols.append(label);
+    }
     document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = !coreRecordingSelection(state.available, state.enabled);
   } catch (error) {
     toast((error as Error).message, true);
@@ -2156,7 +2169,9 @@ document.querySelector('#candle-core-profile')!.addEventListener('click', () => 
 });
 document.querySelector('#save-candle-timeframes')!.addEventListener('click', async () => {
   try {
-    const saved = await api.saveCandleTimeframes(selectedCandleTimeframes());
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="core-recording-1s"]'));
+    const disabled = inputs.length ? inputs.filter(input => !input.checked).map(input => input.value) : undefined;
+    const saved = await api.saveCandleTimeframes(selectedCandleTimeframes(), disabled);
     const result = await api.service('restart');
     const queued = result.output.toLowerCase().includes('queued');
     toast(

@@ -142,6 +142,7 @@ func main() {
 func configuredMarket() (marketconfig.MarketConfig, []string, error) {
 	markets := marketconfig.DefaultMarkets()
 	timeframes := marketconfig.DefaultEnabledTimeframes()
+	var recording marketconfig.Config
 	if path := strings.TrimSpace(os.Getenv("QNEXT_MARKET_CONFIG")); path != "" {
 		config, err := marketconfig.Load(path)
 		if err != nil {
@@ -149,11 +150,13 @@ func configuredMarket() (marketconfig.MarketConfig, []string, error) {
 		}
 		markets = config.EffectiveMarkets()
 		timeframes = append([]string(nil), config.Timeframes...)
+		recording = config
 	}
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	for _, market := range markets {
 		if strings.ToUpper(strings.TrimSpace(market.Symbol)) == target {
-			return market, timeframes, nil
+			id := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
+			return market, recording.RecordingTimeframes(id, timeframes), nil
 		}
 	}
 	return marketconfig.MarketConfig{}, nil, errors.New("selected index is not configured for the SYN+ data collector")
