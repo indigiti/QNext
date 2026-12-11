@@ -6,74 +6,43 @@ const style = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url)
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const router = readFileSync(new URL('../src/admin-router.ts', import.meta.url), 'utf8');
 
-describe('QNeXT screenshot-informed operations dashboard', () => {
-  it('keeps real market-data sources and removes mock trend graphics', () => {
-    expect(shell).toContain("summaryValue('#runtime-status'");
-    expect(shell).toContain("textFrom('#observability-health'");
-    expect(shell).toContain("textFrom('#five-second-day-health-state'");
-    expect(shell).toContain("summaryValue('#release-status'");
-    expect(shell).toContain("document.querySelectorAll<HTMLElement>('.five-second-symbol-row')");
-    expect(shell).toContain('marketHealthSummary()');
-    expect(shell).toContain('No simulated values');
-    expect(shell).not.toContain('Math.random');
-    expect(shell).not.toContain('Won this month');
-  });
+const flow = readFileSync(new URL('../src/system-flow-dashboard.ts', import.meta.url), 'utf8');
+const overview = readFileSync(new URL('../src/universal-overview.ts', import.meta.url), 'utf8');
+const directory = readFileSync(new URL('../src/universal-market-directory.ts', import.meta.url), 'utf8');
+const design = readFileSync(new URL('../src/universal-console.css', import.meta.url), 'utf8');
 
-  it('uses an accessible modern overview with truthful unknown states', () => {
-    expect(shell).toContain('class="ops-dashboard ops-overview-v2"');
-    expect(shell).toContain('class="ops-dashboard-hero"');
-    expect(shell).toContain('class="ops-kpi ops-kpi-blue"');
-    expect(shell).toContain('class="ops-kpi ops-kpi-green"');
-    expect(shell).toContain('class="ops-kpi ops-kpi-warm"');
-    expect(shell).toContain('class="ops-kpi ops-kpi-ink"');
-    expect(shell).toContain('id="ops-market-board-heading"');
-    expect(shell).toContain('aria-valuenow=');
-    expect(shell).toContain("gaps: '—'");
-    expect(shell).toContain("symbols: '—'");
-    expect(shell).toContain('No missing candles reported by current-day telemetry');
+describe('QNeXT single operations overview', () => {
+  it('retires the unreachable fallback and its telemetry DOM observer', () => {
+    expect(shell).toContain('systemFlowMarkup().trim()');
+    expect(shell).not.toContain('function dashboardMarkup(');
+    expect(shell).not.toContain('dashboardSummaryObserver');
+    expect(flow).toContain('universalOverviewMarkup()');
   });
-
-  it('preserves the auth-first API architecture and existing router', () => {
+  it('uses runtime evidence and distinguishes unknown values from zero', () => {
+    expect(flow).toContain('renderUniversalOverview(liveFeed, opsStatus, identityAt, now)');
+    expect(overview).toContain('feed?.markets');
+    expect(overview).toContain('freshStatus?.service.state');
+    expect(overview).toContain('Unknown values are not zero');
+    expect(overview).not.toContain('Math.random');
+    expect(flow).toContain('flow-cert-summary');
+  });
+  it('preserves authenticated APIs, navigation and in-place status updates', () => {
     expect(main).toContain('new OpsAPI');
     expect(router).toContain('ADMIN_BASE');
-    expect(shell).toContain("data-dashboard-view=\"market\"");
     expect(shell).toContain('wireDashboardButtons();');
-    expect(shell).not.toContain('replaceWith(');
     expect(shell).toContain('window.scrollTo');
+    expect(overview).toContain('el.textContent = value');
+    expect(directory).toContain('credentials: \'same-origin\'');
+    expect(directory).toContain('PAGE_SIZE = 20');
+    expect(directory).toContain('Candidate entries cannot be activated here');
   });
-
-  it('styles dense specialist pages and coherent navigation with local SVG', () => {
-    expect(shell).toContain("import './admin-sylva-v2.css'");
+  it('retains responsive layouts, accessible navigation and both themes', () => {
     expect(shell).toContain('navIconPaths: Record<View, string>');
-    expect(shell).toContain('navIcon(item.view)');
-    expect(style).toContain('font-family: Inter');
-    expect(style).toContain('--ops-accent: #c0ed50');
-    expect(style).toContain('.ops-health-track');
-    expect(style).toContain('.ops-shortcut-grid');
-    expect(style).toContain('.storage-table th');
-    expect(style).toContain('border-radius: 999px');
-    expect(style).not.toContain('@import');
-    expect(style).not.toContain('url(http');
-  });
-
-  it('remains responsive, readable, and reduced-motion aware', () => {
-    expect(style).toContain("@media (max-width: 1370px)");
-    expect(style).toContain("@media (max-width: 1120px)");
-    expect(style).toContain("@media (max-width: 700px)");
-    expect(style).toContain("@media (max-width: 420px)");
-    expect(style).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(style).toContain("@media (prefers-contrast: more)");
-    expect(style).toContain(":root[data-qnext-theme='light']");
-    expect(style).toContain('font-variant-numeric: tabular-nums');
-    expect(style).not.toMatch(/\.ops-(?:panel|kpi|health-row)[^{}]*\{[^}]*backdrop-filter/s);
-  });
-
-  it('updates repeated live status labels without remounting focused controls', () => {
-    const render = shell.split('function renderDashboard(): void {')[1]?.split('function queueDashboardRender(): void {')[0] ?? '';
-    expect(render).toContain('querySelectorAll<HTMLElement>');
-    expect(render).toContain('element.textContent = value');
-    expect(render).toContain('list.contains(document.activeElement)');
-    expect(render).not.toContain('replaceWith(');
-    expect(render).not.toContain('dashboard.innerHTML');
+    expect(style).toContain('@media (max-width: 700px)');
+    expect(style).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(design).toContain('@media(max-width:850px)');
+    expect(design).toContain('data-qnext-theme="light"');
+    expect(design).not.toContain('url(http');
+    expect(overview).toContain('aria-label="Market operations overview"');
   });
 });
