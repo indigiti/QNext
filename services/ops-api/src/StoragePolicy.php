@@ -20,6 +20,8 @@ final class StoragePolicy
             'archive_enabled' => true,
             'archive_after_days' => 7,
             'research_auto_retire' => false,
+            'chart_cleanup' => 'off',
+            'chart_cleanup_run' => '',
             'log_rotation_enabled' => true,
             'log_expiry_enabled' => false,
             'log_keep_days' => 30,
@@ -43,6 +45,9 @@ final class StoragePolicy
             || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s', 'off'], true)
             || !is_bool($value['archive_enabled'])
             || !is_bool($value['research_auto_retire'])
+            || !in_array($value['chart_cleanup'], ['off', 'verify', 'local', 'external'], true)
+            || !is_string($value['chart_cleanup_run'])
+            || ($value['chart_cleanup'] !== 'off' && (!preg_match('/^[0-9]{13,16}$/D', $value['chart_cleanup_run']) || $value['research_auto_retire'] || $value['option_sampling'] !== 'off' || $value['raw_capture'] !== 'off'))
             || !in_array($value['archive_after_days'], [7, 15, 30, 90], true)
             || !is_bool($value['log_rotation_enabled'])
             || !is_bool($value['log_expiry_enabled'])
@@ -82,11 +87,25 @@ final class StoragePolicy
             throw new RuntimeException('explicit storage policy confirmation required');
         }
         if (($value['raw_days'] !== null || $value['log_expiry_enabled'] || $value['research_auto_retire']
+            || in_array($value['chart_cleanup'], ['local', 'external'], true)
             || $value['quant_quarantine_days'] !== null || $value['lab_quarantine_days'] !== null)
             && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
         }
         $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
+        if (in_array($value['chart_cleanup'], ['local', 'external'], true)) {
+            $report = $this->readStatus('chart-cleanup.json');
+            if (($report['state'] ?? '') !== 'COMPLETE' || ($report['mode'] ?? '') !== 'verify' || ($report['run'] ?? '') !== $value['chart_cleanup_run'] || ($report['verified'] ?? 0) < 1) {
+                // Saving unrelated settings while a confirmed job is active is allowed.
+                $previous = $this->read();
+                if ($previous['chart_cleanup'] !== $value['chart_cleanup'] || $previous['chart_cleanup_run'] !== $value['chart_cleanup_run']) {
+                    throw new RuntimeException('Finish candle verification before cleaning research.');
+                }
+            }
+            if ($value['chart_cleanup'] === 'external' && !$this->researchBackupReady()) {
+                throw new RuntimeException('Separate research backup unavailable.');
+            }
+        }
         AtomicFile::writeJson($this->root . '/config/storage-policy.json', $value);
         return $value;
     }
@@ -102,6 +121,7 @@ final class StoragePolicy
             && trim((string) @file_get_contents($marker, false, null, 0, 256)) === 'OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED';
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
         $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
+        $result['chart_cleanup'] = $this->readStatus('chart-cleanup.json');
         return $result;
     }
 
