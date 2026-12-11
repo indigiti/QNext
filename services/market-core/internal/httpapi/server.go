@@ -25,6 +25,7 @@ type LiveBarReader interface {
 
 type Options struct {
 	DerivedHistory              HistoryReader
+	DirectCatalog               func(context.Context) (any, error)
 	OrderFlow                   *orderflow.Recent
 	Version                     string
 	Commit                      string
@@ -122,6 +123,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/v1/history-parity", s.historyParity)
 	s.mux.HandleFunc("/api/v1/orderflow", s.orderFlow)
 	s.mux.HandleFunc("/api/v1/symbols", s.symbols)
+	if s.options.DirectCatalog != nil {
+		s.mux.HandleFunc("/api/v1/direct-catalog", s.directCatalog)
+	}
 	s.mux.HandleFunc("/api/v1/calendar", s.calendar)
 	s.mux.HandleFunc("/api/v1/timeframes", s.timeframes)
 	s.mux.HandleFunc("/api/v1/5s-health", s.fiveSecondHealth)
@@ -137,6 +141,20 @@ func (s *Server) routes() {
 	if s.options.StreamHandler != nil {
 		s.mux.Handle("/api/v1/stream", s.options.StreamHandler)
 	}
+}
+
+func (s *Server) directCatalog(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	catalog, err := s.options.DirectCatalog(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "direct_catalog_unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, catalog)
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

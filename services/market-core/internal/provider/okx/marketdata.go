@@ -143,8 +143,6 @@ func (c Client) DiscoverLinearSwap(ctx context.Context, providerKey string) (Con
 	if !linearSwapID.MatchString(providerKey) {
 		return Contract{}, errors.New("invalid OKX linear swap ID")
 	}
-	parts := strings.Split(providerKey, "-")
-	base, settle := parts[0], parts[1]
 	var response apiResponse[instrumentInfo]
 	q := url.Values{"instType": {"SWAP"}, "instId": {providerKey}}
 	if err := c.get(ctx, "/api/v5/public/instruments", q, &response); err != nil {
@@ -156,7 +154,15 @@ func (c Client) DiscoverLinearSwap(ctx context.Context, providerKey string) (Con
 	if len(response.Data) != 1 {
 		return Contract{}, fmt.Errorf("okx swap: expected exact instrument, got %d", len(response.Data))
 	}
-	item := response.Data[0]
+	return validatedLinearSwap(response.Data[0], providerKey)
+}
+
+func validatedLinearSwap(item instrumentInfo, providerKey string) (Contract, error) {
+	if !linearSwapID.MatchString(providerKey) {
+		return Contract{}, errors.New("invalid OKX linear swap ID")
+	}
+	parts := strings.Split(providerKey, "-")
+	base, settle := parts[0], parts[1]
 	if item.InstID != providerKey || item.InstType != "SWAP" || item.State != "live" {
 		return Contract{}, errors.New("okx swap not live or mismatched instrument identity")
 	}
