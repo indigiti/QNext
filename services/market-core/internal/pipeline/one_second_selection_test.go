@@ -1,0 +1,46 @@
+package pipeline
+
+import (
+	"testing"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/candle"
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/history"
+)
+
+func TestOneSecondSelectionKeepsSharedCanonicalLanes(t *testing.T) {
+	store := history.New(t.TempDir())
+	ids := map[string]bool{"OKX:A": true, "OKX:B": true}
+	selection := map[string]bool{"OKX:A": true}
+	p, err := NewWithOneSecondSelection(candle.NewWithUTCInstruments("fixture", ids), store, []string{"1s", "5s", "1m"}, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection["OKX:B"] = true
+	start := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	for i := 0; i <= 60; i++ {
+		for _, id := range []string{"OKX:A", "OKX:B"} {
+			at := start.Add(time.Duration(i) * time.Second)
+			tick := domain.Tick{InstrumentID: id, Provider: "fixture", EventTime: at, ReceivedTime: at, Price: 100 + float64(i), Quality: domain.QualityGood}
+			if _, err := p.ApplyTick(tick); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := p.AdvanceClock(start.Add(time.Duration(i)*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"OKX:A", "OKX:B"} {
+		for _, tf := range []string{"1s", "5s", "1m"} {
+			bars, err := store.LoadDay(id, tf, start)
+			want := map[string]int{"1s": 60, "5s": 12, "1m": 1}[tf]
+			if id == "OKX:B" && tf == "1s" {
+				want = 0
+			}
+			if err != nil || len(bars) != want {
+				t.Fatalf("%s %s: got %d want %d: %v", id, tf, len(bars), want, err)
+			}
+		}
+	}
+}

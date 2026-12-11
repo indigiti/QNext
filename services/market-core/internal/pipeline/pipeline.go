@@ -47,6 +47,7 @@ type Pipeline struct {
 	subminuteDerived []string
 	derived          []string
 	hasCanonical1s   bool
+	oneSecondIDs     map[string]bool
 	hasCanonical5s   bool
 	lastTicks        map[string]domain.Tick
 	stats            SubminuteSnapshot
@@ -120,6 +121,30 @@ func New(candles *candle.Engine, history HistoryWriter, timeframes []string) (*P
 	}, nil
 }
 
+// NewWithOneSecondSelection shares the same candle engine and clock while
+// limiting the optional 1s lane to an immutable set of instrument identities.
+// A nil selection in New preserves the existing all-instrument behavior.
+func NewWithOneSecondSelection(candles *candle.Engine, history HistoryWriter, timeframes []string, ids map[string]bool) (*Pipeline, error) {
+	p, err := New(candles, history, timeframes)
+	if err != nil {
+		return nil, err
+	}
+	p.oneSecondIDs = make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if id == "" || (enabled && !p.hasCanonical1s) {
+			return nil, errors.New("invalid 1s instrument selection")
+		}
+		if enabled {
+			p.oneSecondIDs[id] = true
+		}
+	}
+	return p, nil
+}
+
+func (p *Pipeline) oneSecondEnabled(id string) bool {
+	return p.oneSecondIDs == nil || p.oneSecondIDs[id]
+}
+
 func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -139,6 +164,9 @@ func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 	var fiveSecondUpdates []domain.Bar
 
 	for _, timeframe := range p.direct {
+		if timeframe == "1s" && !p.oneSecondEnabled(tick.InstrumentID) {
+			continue
+		}
 		bars, err := p.candles.Apply(tick, timeframe)
 		if err != nil {
 			if errors.Is(err, candle.ErrLateTick) {
@@ -181,6 +209,9 @@ func (p *Pipeline) ApplyVolume(tick domain.Tick) ([]domain.Bar, error) {
 	var fiveSecondUpdates []domain.Bar
 
 	for _, timeframe := range p.direct {
+		if timeframe == "1s" && !p.oneSecondEnabled(tick.InstrumentID) {
+			continue
+		}
 		bars, err := p.candles.ApplyVolume(tick, timeframe)
 		if err != nil {
 			if errors.Is(err, candle.ErrLateTick) {
@@ -231,7 +262,7 @@ func (p *Pipeline) AdvanceClock(at time.Time, healthy CarryHealth) ([]domain.Bar
 		if !p.candles.InInstrumentSession(instrumentID, at) {
 			carry = false
 		}
-		if p.hasCanonical1s {
+		if p.hasCanonical1s && p.oneSecondEnabled(instrumentID) {
 			bars, err := p.candles.Advance(instrumentID, "1s", at, carry)
 			if err != nil {
 				return nil, fmt.Errorf("advance 1s candle for %s: %w", instrumentID, err)

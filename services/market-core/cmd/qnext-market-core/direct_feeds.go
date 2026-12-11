@@ -70,9 +70,13 @@ func configuredDirectFeeds(path string, reserved ...string) ([]directfeed.Spec, 
 
 func runDirectFeeds(ctx context.Context, states []directFeedState, store *history.Store, broker *stream.Broker, observe func(domain.Tick)) error {
 	ids := make(map[string]bool)
+	oneSecondIDs := make(map[string]bool)
 	for _, state := range states {
 		if state.Active {
 			ids[state.Spec.InstrumentID] = true
+			if state.Spec.Record1s {
+				oneSecondIDs[state.Spec.InstrumentID] = true
+			}
 		}
 	}
 	if len(ids) == 0 {
@@ -80,8 +84,11 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 	}
 	// These direct adapters currently use the same certified UTC candle policy.
 	// One pipeline and finalization clock for all compatible direct instruments.
-	clock, err := pipeline.New(candle.NewWithUTCInstruments("okx-gold-trades-v1", ids), store,
-		[]string{"5s", "15s", "30s", "1m", "2m", "3m", "5m", "15m", "30m", "1h"})
+	timeframes := []string{"5s", "15s", "30s", "1m", "2m", "3m", "5m", "15m", "30m", "1h"}
+	if len(oneSecondIDs) > 0 {
+		timeframes = append([]string{"1s"}, timeframes...)
+	}
+	clock, err := pipeline.NewWithOneSecondSelection(candle.NewWithUTCInstruments("okx-gold-trades-v1", ids), store, timeframes, oneSecondIDs)
 	if err != nil {
 		return err
 	}
