@@ -38,6 +38,8 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_policy_defaults_and_invalid_values(self):
         self.assertIsNone(maintenance.policy(self.root)["raw_days"])
+        self.assertFalse(maintenance.policy(self.root)["archive_enabled"])
+        self.assertEqual(maintenance.research_pass(self.root, maintenance.policy(self.root), self.now, self.helpers)["state"], "DISABLED")
         path = self.root / "config/storage-policy.json"
         for data in ({"raw_days": True}, {"archive_after_days": 1}, {"option_sampling": "5s"},
                      {"warning_percent": 90, "critical_percent": 80}, {"unexpected": 1}):
