@@ -444,6 +444,13 @@ export interface APIOptions {
   fetcher?: typeof fetch;
 }
 
+export type DirectFeed = {
+  adapter: 'okx-linear-swap'; instrument_id: string; provider_key: string;
+  enabled: boolean; record_1s: boolean;
+};
+export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
+export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string }[] };
+
 export class OpsAPI {
   private readonly base: string;
   private readonly token?: string;
@@ -491,6 +498,18 @@ export class OpsAPI {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  }
+
+  directFeeds(): Promise<DirectFeedConfig> {
+    return this.request('/direct-feeds');
+  }
+
+  directCatalog(): Promise<DirectCatalog> {
+    return this.request('/direct-feed-catalog');
+  }
+
+  saveDirectFeeds(config: DirectFeedConfig): Promise<DirectFeedConfig> {
+    return this.request('/direct-feeds', { method: 'PUT', body: JSON.stringify({ expected_version: config.version, feeds: config.feeds }) });
   }
 
   getSessionPolicy(): Promise<SessionPolicyResponse> {

@@ -39,3 +39,8 @@ body.ops-shell-ready .universal-directory[hidden] { display:none!important; }
 .universal-pagination { justify-content:space-between; }
 @media(max-width:850px) { .universal-kpis,.universal-quick { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:450px) { body.ops-shell-ready .universal-overview,body.ops-shell-ready .universal-directory { padding:10px; } .universal-kpis strong {font-size:20px;} }
+
+.direct-feed-editor { border:1px solid var(--uc-line); border-radius:8px; padding:10px; }
+.direct-feed-editor[open] > * + * { margin-top:10px; }
+.direct-feed-editor summary { cursor:pointer; font-weight:600; }
+.direct-feed-editor input[type=checkbox] { width:auto; }
