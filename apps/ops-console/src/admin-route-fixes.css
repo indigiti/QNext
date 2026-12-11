@@ -115,10 +115,7 @@ body.ops-shell-ready .ops-sidebar-close { flex-shrink: 0; }
   background: var(--ops-panel-soft);
   border-color: var(--ops-border);
 }
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-row:hover,
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-quick-grid button:hover {
-  background: #e8effa;
-}
+
 :root[data-qnext-theme='light'] body.ops-shell-ready .ops-nav-item.active {
   background: var(--ops-accent-soft);
   border-color: var(--ops-border-strong);

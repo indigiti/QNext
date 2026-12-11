@@ -17,7 +17,7 @@ export function universalOverviewMarkup(): string {
       <button type="button" data-flow-route="market"><strong>Markets &amp; symbols</strong><small>Manage enabled market routes</small></button>
       <button type="button" data-flow-route="candles"><strong>Candle history</strong><small>1s / 5s / 1m and recovery</small></button>
       <button type="button" data-flow-route="storage"><strong>Storage &amp; retention</strong><small>Inspect verified inventory</small></button>
-      <button type="button" data-flow-route="settings"><strong>Providers &amp; settings</strong><small>Credentials and configuration</small></button>
+      <button type="button" data-flow-route="routing"><strong>Provider routing</strong><small>Credentials and configuration</small></button>
     </div>
     <p class="universal-note" id="universal-overview-evidence">Awaiting current telemetry. Unknown values are not zero.</p>
   </section>`;

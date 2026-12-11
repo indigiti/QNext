@@ -91,7 +91,7 @@ const views: Record<View, ViewMeta> = {
   },
   settings: {
     title: 'Settings',
-    description: 'Workspace defaults, broker credentials and market configuration.',
+    description: 'Workspace defaults and preferences.',
   },
   security: {
     title: 'Security',
@@ -129,7 +129,7 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
     { view: 'releases', label: 'Releases & rollback', icon: '⬆' },
   ] },
   { label: 'Settings', items: [
-    { view: 'settings', label: 'Workspace & brokers', icon: '⚙' },
+    { view: 'settings', label: 'Settings', icon: '⚙' },
     { view: 'security', label: 'Security', icon: '◆' },
   ] },
 ];
@@ -500,7 +500,7 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     if (wasMobileOpen) {
       const title = view === 'dashboard'
         ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2')
-        : ['directory','providers','symbols'].includes(view) ? document.querySelector<HTMLElement>('#universal-market-directory h2') : document.getElementById('ops-screen-' + view + '-title');
+        : ['directory','providers','symbols'].includes(view) ? document.querySelector<HTMLElement>('#universal-market-directory h2') : view === 'pipeline' ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2') : document.querySelector<HTMLElement>('#ops-evidence-' + view + ' h2') ?? document.getElementById('ops-screen-' + view + '-title');
       title?.focus({ preventScroll: true });
     }
   };

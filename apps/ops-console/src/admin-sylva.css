@@ -214,19 +214,6 @@ body.ops-shell-ready .ops-dashboard-hero {
 body.ops-shell-ready main.grid > .card { padding: clamp(1rem, 1.7vw, 1.55rem); }
 
 
-
-
-
-
-body.ops-shell-ready .ops-kpi > small,
-body.ops-shell-ready .ops-health-pct small { color: var(--ops-muted); }
-body.ops-shell-ready .ops-kpi:hover,
-body.ops-shell-ready .ops-health-row:hover,
-body.ops-shell-ready .ops-quick-grid button:hover {
-  border-color: var(--ops-border-strong);
-  background: #1a263a;
-  transform: none;
-}
 body.ops-shell-ready .ops-panel-head h3,
 body.ops-shell-ready .card-head h2 { color: var(--ops-text); letter-spacing: -.013em; }
 body.ops-shell-ready .ops-health-row,
@@ -240,7 +227,7 @@ body.ops-shell-ready .qnext-health-detail {
   border-radius: 13px;
   color: var(--ops-text);
 }
-body.ops-shell-ready .ops-health-row { min-height: 69px; }
+
 body.ops-shell-ready .ops-health-symbol small { color: var(--ops-muted); }
 body.ops-shell-ready :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--ops-accent);
@@ -338,12 +325,6 @@ body.ops-shell-ready :is(button, input, select, textarea, a):focus-visible {
   border-color: var(--ops-border);
 }
 
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-kpi:hover,
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-row:hover,
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-quick-grid button:hover {
-  background: #e9f0fb;
-  border-color: var(--ops-border-strong);
-}
 :root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item {
   color: var(--ops-muted);
 }

@@ -50,5 +50,5 @@ body.ops-shell-ready [hidden] {display:none!important}
 :root:not([data-qnext-theme="light"]) body.ops-shell-ready .shell.ops-shell {background:#080e1b}
 :root:not([data-qnext-theme="light"]) body.ops-shell-ready .ops-sidebar {background:#0d1524;border-color:#263247;box-shadow:none;border-radius:12px}
 :root:not([data-qnext-theme="light"]) body.ops-shell-ready .ops-nav-item.active {background:#33246d;color:#fff;border-color:#6550c5}
-body.ops-shell-ready .ops-screen-card {border-radius:12px;padding:14px}
+body.ops-shell-ready main.grid > .card.ops-screen-card {border-radius:12px;padding:14px}
 body.ops-shell-ready .universal-overview[hidden],body.ops-shell-ready .direct-feed-editor[hidden]{display:none!important}

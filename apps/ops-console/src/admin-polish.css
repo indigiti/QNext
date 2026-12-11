@@ -116,62 +116,22 @@ body.ops-shell-ready .card {
   gap: .75rem;
 }
 
-.ops-kpi {
-  min-height: 112px;
-  padding: 1rem;
-  text-align: left;
-}
 
-.ops-kpi span {
-  color: #7f8b9d;
-  font-size: .7rem;
-  font-weight: 700;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
 
-.ops-kpi strong {
-  margin-top: .45rem;
-  font-size: 1.16rem;
-}
 
-.ops-kpi small {
-  margin-top: auto;
-  color: #7f8b9d;
-}
 
 .ops-dashboard-grid {
   gap: .85rem;
 }
 
-.ops-panel {
-  padding: 1rem;
-}
 
-.ops-quick-grid button {
-  min-height: 92px;
-  border: 1px solid #222b37;
-  background: #0d1218;
-}
 
 .ops-health-list {
   display: grid;
   gap: .55rem;
 }
 
-.ops-health-row {
-  min-height: 68px;
-  border: 1px solid #222b37;
-  border-radius: 11px;
-  background: #0d1218;
-}
 
-.ops-health-row:hover,
-.ops-quick-grid button:hover,
-.ops-kpi:hover {
-  border-color: #38465b;
-  background: #121924;
-}
 
 .qnext-health-browser {
   display: grid;

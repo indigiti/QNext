@@ -328,18 +328,6 @@ body.ops-shell-ready .diagnostics-log-wrap {
 
 
 
-button.ops-kpi:hover,
-.ops-quick-grid button:hover,
-.ops-health-row:hover {
-  border-color: #3b4a61;
-  transform: translateY(-1px);
-}
-
-
-
-
-
-
 
 
 .ops-health-list {
@@ -347,21 +335,6 @@ button.ops-kpi:hover,
   gap: .35rem;
 }
 
-button.ops-health-row {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 155px minmax(100px, 1fr) 105px;
-  align-items: center;
-  gap: .9rem;
-  min-height: 54px;
-  padding: .65rem .75rem;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: #0d131b;
-  color: var(--ops-text);
-  text-align: left;
-  transition: 120ms ease;
-}
 
 .ops-health-symbol {
   display: grid;
@@ -395,15 +368,7 @@ button.ops-health-row {
   background: #161d27;
 }
 
-.ops-health-pct {
-  display: grid;
-  justify-items: end;
-  gap: .15rem;
-}
 
-.ops-health-pct strong {
-  font-size: .76rem;
-}
 
 
 
@@ -481,19 +446,11 @@ button.ops-health-row {
   }
 
 
-  button.ops-health-row {
-    grid-template-columns: 1fr 86px;
-  }
-
   .ops-health-timeline {
     grid-column: 1 / -1;
     grid-row: 2;
   }
 
-  .ops-health-pct {
-    grid-column: 2;
-    grid-row: 1;
-  }
 
 }
 
