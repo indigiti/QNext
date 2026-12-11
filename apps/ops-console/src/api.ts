@@ -80,6 +80,7 @@ export interface StorageDayRow {
   protected: boolean;
   state: 'active' | 'quarantined' | 'mixed';
   removal_eligible: boolean;
+  manual_remove_eligible?: boolean;
 }
 
 export interface StorageDayInventory {
@@ -88,6 +89,8 @@ export interface StorageDayInventory {
   days: StorageDayRow[];
   complete: boolean;
   minimum_age_days: number;
+  manual_remove_min_age_days?: number;
+  manual_remove?: { state: string; symbol: string; date: string; reclaimed_bytes?: number; error?: string } | null;
   actions_enabled: boolean;
   notice: string;
 }
@@ -554,6 +557,12 @@ export class OpsAPI {
   keepStorageDay(symbol: string, date: string, keep: boolean): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>('/storage-days/keep', {
       method: 'POST', body: JSON.stringify({ symbol, date, keep }),
+    });
+  }
+
+  removeStorageDay(symbol: string, date: string): Promise<{ state: string }> {
+    return this.request<{ state: string }>('/storage-days/remove', {
+      method: 'POST', body: JSON.stringify({ symbol, date, confirm: 'PERMANENTLY REMOVE' }),
     });
   }
 
