@@ -190,8 +190,8 @@ func (s *Store) indexedSecondWindow(id, tf string, day, from, to time.Time) ([]d
 		}
 		writeSecondIndex(indexPath, index)
 	}
-	start := sort.Search(len(index.Rows), func(i int) bool { return index.Rows[i].Time >= from.UnixMilli() })
-	end := sort.Search(len(index.Rows), func(i int) bool { return index.Rows[i].Time >= to.UnixMilli() })
+	start := sort.Search(len(index.Rows), func(i int) bool { return !time.UnixMilli(index.Rows[i].Time).Before(from) })
+	end := sort.Search(len(index.Rows), func(i int) bool { return !time.UnixMilli(index.Rows[i].Time).Before(to) })
 	bars := make([]domain.Bar, 0, end-start)
 	for _, row := range index.Rows[start:end] {
 		r, valid := secondIndexRecord(raw[row.Offset:row.Offset+row.Length], id, day)
