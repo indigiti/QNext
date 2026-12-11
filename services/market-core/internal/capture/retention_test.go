@@ -151,3 +151,26 @@ func TestRawRetentionBoundedPassContinuesOnNextRun(t *testing.T) {
 		t.Fatalf("successive bounded passes must catch up: first=%+v second=%+v", first, second)
 	}
 }
+
+func TestScheduledRawRetentionNeverDeletesUnverifiedFiles(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -60)
+	path := writeRawFixture(t, root, "upstox", old.Format("2006-01-02"), "raw", old)
+	service := NewRawRetention(root, 30)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Run(ctx, func(stats RawRetentionResult, err error) {
+		if err != nil || stats.EligibleFiles != 1 || stats.EligibleBytes != 3 || stats.DeletedFiles != 0 || stats.ReclaimedBytes != 0 {
+			t.Errorf("unsafe preview result: %+v %v", stats, err)
+		}
+		cancel()
+	})
+	state := service.Snapshot()
+	if state.Mode != "verification_required" || state.LastResult == nil {
+		t.Fatalf("verification state not reported: %+v", state)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("unverified file was not retained: %v", err)
+	}
+}

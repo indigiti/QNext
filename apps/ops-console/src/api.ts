@@ -179,6 +179,7 @@ export interface FeedInstrumentSnapshot {
 
 export interface RawRetentionStatus {
   enabled: boolean;
+  mode?: string;
   keep_days: number;
   last_run_at?: string;
   last_error?: string;
@@ -188,6 +189,8 @@ export interface RawRetentionStatus {
     deleted_files: number;
     reclaimed_bytes: number;
     skipped_recent: number;
+    eligible_files?: number;
+    eligible_bytes?: number;
     incomplete: boolean;
   };
 }
