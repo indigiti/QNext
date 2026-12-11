@@ -60,6 +60,28 @@ class CandleRetirementTests(unittest.TestCase):
                 self.assertFalse(reference.exists())
                 self.assertTrue(archive.exists())
 
+    def test_one_second_requires_separate_gate_and_age(self):
+        source = self.root / "storage/market/NSE_NIFTY50/1s/2026/10/2026-10-01.jsonl"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.raw.replace(b'"5m"', b'"1s"'))
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        self.assertNotIn(source, [row[1] for row in retirement.candidates(self.root, self.now, self.h)])
+        (self.root / "config/candle-1s-retirement-enabled").write_text(retirement.ONE_SECOND_CONFIRM)
+        self.assertIn(source, [row[1] for row in retirement.candidates(self.root, self.now, self.h)])
+        (self.root / "config/candle-1s-retention-days").write_text("90")
+        self.assertNotIn(source, [row[1] for row in retirement.candidates(self.root, self.now, self.h)])
+        (self.root / "config/candle-1s-retention-days").write_text("30")
+        self.source.unlink()
+        with patch.object(retirement, "certify", return_value=self.audit):
+            report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+        self.assertEqual(report["state"], "PARITY_CERTIFIED_AWAITING_BACKUP_GATE")
+        self.assertTrue(source.exists())
+        (self.root / "config/candle-retirement-enabled").write_text(retirement.CONFIRM)
+        with patch.object(retirement, "certify", return_value={**self.audit, "canonical_exact": True}):
+            report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+        self.assertEqual(report["state"], "1S_ARCHIVE_GATE_BLOCKED")
+        self.assertTrue(source.exists())
+
     def test_kept_day_and_running_runtime_are_protected(self):
         (self.root / "config/storage-kept-days.json").write_text(json.dumps({
             "schema": "QNEXT.STORAGE.KEEP/1", "kept": [{"symbol": "NSE_NIFTY50", "date": "2026-10-01"}]

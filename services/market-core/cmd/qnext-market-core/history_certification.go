@@ -25,7 +25,48 @@ type historyCertification struct {
 	CanonicalExact bool                      `json:"canonical_exact"`
 }
 
+// 1s is never reconstructible from 5s. Eligibility here is exclusively
+// for lossless archival with a verified backup/reference, not destruction.
+func certifyOneSecondArchive(store *history.Store, id string, day time.Time) (historyCertification, error) {
+	started := time.Now()
+	var result historyCertification
+	if !canonicalAuditID.MatchString(id) || strings.HasPrefix(id, "OKX:") {
+		return result, errors.New("unsupported 1s archive instrument")
+	}
+	audit, err := auditCanonicalDay(store, id, day)
+	if err != nil {
+		return result, err
+	}
+	result.FullSourceDay = len(audit.Lanes) == 3
+	for _, lane := range audit.Lanes {
+		if !lane.Complete || lane.Degraded != 0 {
+			result.FullSourceDay = false
+		}
+	}
+	result.RetireEligible = result.FullSourceDay && len(audit.Pairs) == 2
+	for _, pair := range audit.Pairs {
+		if !pair.Checked || pair.Compared == 0 || pair.Mismatched != 0 {
+			result.RetireEligible = false
+		}
+	}
+	if result.RetireEligible {
+		bars, err := store.LoadDay(id, "1s", day)
+		if err != nil {
+			return result, err
+		}
+		result.BarsSHA256, err = history.HistoryBarsDigest(bars)
+		if err != nil {
+			return result, err
+		}
+	}
+	result.ElapsedMS = time.Since(started).Milliseconds()
+	return result, nil
+}
+
 func certifyHistoryDay(store *history.Store, id, target string, day time.Time) (historyCertification, error) {
+	if target == "1s" {
+		return certifyOneSecondArchive(store, id, day)
+	}
 	started := time.Now()
 	var result historyCertification
 	sourceTF, supported := pipeline.HistoricalSourceTimeframe(target)
