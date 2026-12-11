@@ -167,6 +167,30 @@ final class StorageDays
         return $data;
     }
 
+    public function queueRecycle(): array
+    {
+        if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal is disabled by the host.');
+        return $this->locked(function (): array {
+            $previous = $this->manualReport();
+            if ($this->manualPending($previous)) throw new RuntimeException('A removal request is already pending.');
+            $cutoff = gmdate('Y-m-d', time() - 29 * 86400);
+            $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
+                'scope' => 'recycle', 'symbol' => 'all', 'date' => $cutoff, 'requested_at' => gmdate('c'),
+                'reclaimed_bytes' => 0, 'deleted_files' => 0];
+            $this->audit('recycle-30-day-request', 'all', $cutoff, 0);
+            AtomicFile::writeJson($this->privateRoot . '/run/storage-manual-remove.json', $request, 0640);
+            return $request + ['ok' => true];
+        });
+    }
+
+    private function manualPending(?array $previous): bool
+    {
+        if (!in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)) return false;
+        // A bulk request can wait for the next stopped maintenance window.
+        $ttl = ($previous['scope'] ?? '') === 'recycle' ? 86400 : 1800;
+        return time() - (int) strtotime((string) ($previous['requested_at'] ?? '')) <= $ttl;
+    }
+
     public function queueManualRemove(string $symbol, string $date, bool $coreStopped, string $scope = 'candles'): array
     {
         $this->validate($symbol, $date);
@@ -176,8 +200,7 @@ final class StorageDays
         if (!$this->manualOldEnough($date)) throw new RuntimeException('Manual removal requires history older than 10 UTC days.');
         return $this->locked(function () use ($symbol, $date, $scope): array {
             $previous = $this->manualReport();
-            if (in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)
-                && time() - (int) strtotime((string) ($previous['requested_at'] ?? '')) <= 1800) {
+            if ($this->manualPending($previous)) {
                 throw new RuntimeException('A removal request is already pending.');
             }
             $pins = $this->readPins();
