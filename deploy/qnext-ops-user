@@ -694,6 +694,11 @@ reconcile() {
     running)
       start_service
       process_calicells_research
+      if [[ -f "$PRIVATE_ROOT/config/research-post-close-certified" && -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
+        # Certified optional option files only, after session, with active OFF proof.
+        # Never stop continuous OKX or Indian feeds for storage cleanup.
+        nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-after-close >/dev/null 2>&1 || true
+      fi
       ;;
     stopped|"")
       stop_service
