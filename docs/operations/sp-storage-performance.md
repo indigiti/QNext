@@ -88,3 +88,19 @@ SP15: exact-head CI, merge, verified DigiOps artifact, staging acceptance.
 
 No destructive storage operation is performed on the live host by this PR. Do not report
 disk savings or successful expiry based on inventory, fixture tests or CI.
+
+## Manual date removal
+
+Admin > Storage > selected symbol: Remove is available for active intraday
+history older than 10 UTC days, including the legacy protected 1s/5s/1m
+lanes. Keep remains an explicit pin; Unkeep first. Manual removal requires
+host storage actions enabled, stopped Market Core and collector, and an
+explicit irreversible confirmation. It queues one exact symbol/day under
+the existing storage lock; the stopped supervisor processes it with the
+existing expiry engine and records actual removed allocated bytes. Requests
+expire after 30 minutes; interrupted requests must be inspected and resubmitted.
+The worker excludes calendar bars, external backups, raw/research and unknown
+lanes. Recent writes, links and foreign mounts block removal. Automatic expiry
+remains a separate 30-day policy. Manual removals within that window may be
+recreated by existing recovery/backfill until those paths are fully certified.
+No live host mutation or activation is implied by deployment.
