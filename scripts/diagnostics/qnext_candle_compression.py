@@ -15,6 +15,7 @@ import tempfile
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 20000
 CONFIRM = "CANDLE GZIP READERS AND ROLLBACK VERIFIED"
+ONE_SECOND_CONFIRM = "1S GZIP READERS INDEX AND ROLLBACK VERIFIED"
 
 
 def helpers():
@@ -32,6 +33,16 @@ def enabled(root, h):
         return handle.read(128).decode("utf-8").strip() == CONFIRM
 
 
+def one_second_enabled(root, h):
+    marker = root / "config/candle-1s-compression-enabled"
+    if marker.is_symlink() or marker.parent.is_symlink():
+        raise ValueError("unsafe 1s compression marker")
+    if not marker.exists():
+        return False
+    with h["regular_open"](marker) as handle:
+        return handle.read(128).decode("utf-8").strip() == ONE_SECOND_CONFIRM
+
+
 def eligible_days(root, now, h):
     market = root / "storage/market"
     if not market.is_dir() or market.is_symlink() or market.parent.is_symlink():
@@ -39,12 +50,13 @@ def eligible_days(root, now, h):
     device = root.stat().st_dev
     result = []
     entries = 0
+    frames = ("1s", "5s", "1m") if one_second_enabled(root, h) else ("5s", "1m")
     for symbol in market.iterdir():
         if symbol.is_symlink() or not symbol.is_dir() or symbol.stat().st_dev != device:
             continue
         if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", symbol.name):
             continue
-        for tf in ("5s", "1m"):
+        for tf in frames:
             lane = symbol / tf
             if lane.is_symlink() or not lane.is_dir() or lane.stat().st_dev != device:
                 continue
@@ -66,6 +78,10 @@ def eligible_days(root, now, h):
                                 continue
                             info = h["eligible"](source, date, now)
                         except (ValueError, OSError):
+                            continue
+                        # Retired reference/repair combinations are handled by the
+                        # retirement worker, not this standalone compression pass.
+                        if os.path.lexists(str(source) + ".ref"):
                             continue
                         if info.st_dev == device and 0 < info.st_size <= MAX_BYTES:
                             result.append((date, source))
