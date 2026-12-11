@@ -21,6 +21,7 @@ const (
 
 type derivedDayKey struct {
 	id, timeframe, day string
+	current bool
 }
 
 type derivedDay struct {
@@ -184,7 +185,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	if !ok {
 		return nil
 	}
-	key := derivedDayKey{id, target, day.Format("2006-01-02")}
+	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current}
 	now := time.Now()
 	if bars, ok := r.cached(key, info, now); ok {
 		if r.targetAbsent(id, target, day) {
@@ -250,7 +251,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil
 	}
 	for i, bar := range source {
-		if !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
+		if !bar.Final || !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
 			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") ||
