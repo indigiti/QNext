@@ -92,10 +92,12 @@ root.innerHTML = `
         <div id="storage-health-categories"></div>
         <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         <details class="storage-advanced"><summary>Automatic cleanup &amp; recording policy</summary>
+        <div class="actions"><button type="button" id="policy-lean" class="secondary" disabled>Prepare lean policy (10 GB target)</button></div>
+        <p class="muted">Lean: optional option snapshots OFF, raw replay 7 days, closed-log archives 7 days. Protected candles and SYN+ journal remain. Review, save and restart deliberately. Back up old raw data before shortening retention.</p>
         <p class="muted">Research compression stages one closed day, verifies it and retains the original until offline retirement. Raw retention and sampling apply on the next deliberate runtime restart; log rotation only runs when stopped. Capacity alerts are filesystem-wide.</p>
         <div class="status-grid">
           <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">Disabled</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option></select></label>
+          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
           <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label><input id="policy-retire" type="checkbox"/> Auto-retire verified, externally backed-up research while stopped</label>
@@ -987,6 +989,18 @@ const policyCritical = document.querySelector<HTMLInputElement>('#policy-critica
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
 const policyOutput = document.querySelector<HTMLPreElement>('#policy-output')!;
 let policyActionsEnabled = false;
+const policyLean = document.querySelector<HTMLButtonElement>('#policy-lean')!;
+policyLean.addEventListener('click', () => {
+  if (policySave.disabled) return;
+  policySampling.value = 'off';
+  if (policyActionsEnabled) {
+    policyRaw.value = '7';
+    policyLogDays.value = '7';
+    policyLogs.checked = true;
+    policyLogExpiry.checked = true;
+  }
+  policyOutput.textContent = 'Lean policy prepared only. ' + (policyActionsEnabled ? 'Review 7-day raw/log retention before saving; back up older raw data first.' : 'Cleanup is locked; only optional snapshot recording was changed.') + ' Existing research retirement and backup settings are unchanged.';
+});
 async function loadStoragePolicy(): Promise<void> {
   policySave.disabled = true;
   try {
@@ -1007,6 +1021,7 @@ async function loadStoragePolicy(): Promise<void> {
     policyCritical.value = String(p.critical_percent);
     policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
     policySave.disabled = false;
+    policyLean.disabled = false;
   } catch (error) {
     policyOutput.textContent = (error as Error).message;
   }
@@ -1024,7 +1039,7 @@ policySave.addEventListener('click', async () => {
   try {
     await api.saveStoragePolicy({
       schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
-      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
+      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
       archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
       research_auto_retire: policyRetire.checked,
       log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
