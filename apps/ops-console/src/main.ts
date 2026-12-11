@@ -106,7 +106,7 @@ root.innerHTML = `
             <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available.</p>
+          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available. Unverified candle days are retained.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -288,14 +288,6 @@ root.innerHTML = `
           <button id="refresh-symbol-universes" class="secondary" type="button">Refresh</button>
         </div>
         <div class="qnext-symbol-universes">
-          <section hidden class="qnext-symbol-universe" aria-labelledby="qnext-core-universe-title">
-            <div class="qnext-symbol-universe-heading">
-              <span class="qnext-symbol-universe-label">SECTION 01</span>
-              <h3 id="qnext-core-universe-title">Indices &amp; SYN / SYN+</h3>
-              <p>Requested catalog order. Visibility and feed activity depend on Market Core configuration; this list is not a feed-health claim.</p>
-            </div>
-            <ol id="qnext-core-universe-list" class="qnext-symbol-universe-list"></ol>
-          </section>
           <section class="qnext-symbol-universe" aria-labelledby="qnext-nse-minute-universe-title">
             <div class="qnext-symbol-universe-heading">
               
@@ -601,26 +593,6 @@ function feedState(atMS?: number) {
 function formatPrice(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-const requestedCoreSymbolOrder = [
-  'NIFTY', 'NIFTY-SYN', 'NIFTY-SYN+',
-  'BANKNIFTY', 'BANKNIFTY-SYN',
-  'MIDCPNIFTY', 'MIDCPNIFTY-SYN',
-  'FINNIFTY', 'FINNIFTY-SYN',
-  'SENSEX', 'SENSEX-SYN', 'BANKEX', 'BANKEX-SYN',
-] as const;
-
-function renderCoreSymbolUniverse(): void {
-  const list = document.querySelector<HTMLOListElement>('#qnext-core-universe-list');
-  if (!list || list.childElementCount > 0) return;
-  for (const ticker of requestedCoreSymbolOrder) {
-    const item = document.createElement('li');
-    const label = document.createElement('span');
-    label.textContent = ticker;
-    item.append(label);
-    list.append(item);
-  }
 }
 
 function renderNSEMinuteUniverse(feed?: FeedStatusResponse['body']): void {
@@ -2103,7 +2075,6 @@ document.querySelector('#save-okx-swap')!.addEventListener('click', async () => 
   }
 });
 
-renderCoreSymbolUniverse();
 document.querySelector('#probe-stream')!.addEventListener('click', () => void probeBrowserStream());
 document.querySelector('#verify-dhan')!.addEventListener('click', async () => {
   const resultEl = document.querySelector<HTMLSpanElement>('#dhan-standby-result')!;
