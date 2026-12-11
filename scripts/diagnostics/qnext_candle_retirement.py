@@ -373,6 +373,75 @@ def write_manual_report(path, report):
         Path(name).unlink(missing_ok=True)
 
 
+def remove_optional_day(root, scope, day, now, h):
+    """Explicitly discard one day's optional raw or option-snapshot files."""
+    if scope not in ("raw", "options"):
+        raise ValueError("unknown optional dataset")
+    h["check_offline"](root / "run")
+    if any(date == day for _, date in kept_days(root, h)):
+        raise ValueError("a symbol on this date is marked Keep")
+    parts = ("storage", "raw") if scope == "raw" else ("storage", "research", "options")
+    base = root
+    device = root.stat().st_dev
+    for part in parts:
+        base = base / part
+        if not os.path.lexists(base):
+            return {"state": "NO_EXPIRED_DATA", "reclaimed_bytes": 0}
+        info = base.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_dev != device:
+            raise ValueError("unsafe dataset directory")
+    rows = []
+    with os.fdopen(os.open(root / "run/research-archive.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for index, lane in enumerate(base.iterdir()):
+            if index >= 250:
+                raise ValueError("dataset lane limit exceeded")
+            if scope == "raw":
+                if not re.fullmatch(r"[a-z0-9_-]{1,80}", lane.name):
+                    continue
+            elif lane.name not in ("1s", "15s"):
+                continue
+            parent = lane
+            for part in ("", day[:4], day[5:7]):
+                if part:
+                    parent = parent / part
+                if not os.path.lexists(parent):
+                    break
+                info = parent.lstat()
+                if not stat.S_ISDIR(info.st_mode) or info.st_dev != device:
+                    raise ValueError("unsafe dataset partition")
+            else:
+                for suffix in (".jsonl", ".jsonl.gz"):
+                    path = parent / (day + suffix)
+                    if not os.path.lexists(path):
+                        continue
+                    info = h["eligible"](path, dt.date.fromisoformat(day), now)
+                    if info.st_dev != device or path.resolve(strict=True) != path:
+                        raise ValueError("unsafe dataset file")
+                    rows.append((path, h["identity"](info), info.st_blocks * 512))
+        fs = os.statvfs(root)
+        report = {"state": "NO_EXPIRED_DATA", "deleted_files": 0, "reclaimed_bytes": 0,
+                  "before_free_bytes": fs.f_bavail * fs.f_frsize}
+        try:
+            h["check_offline"](root / "run")
+            if any(h["identity"](p.lstat()) != identity or p.resolve(strict=True) != p for p, identity, _ in rows):
+                raise ValueError("dataset changed during preflight")
+            for path, identity, blocks in rows:
+                if h["identity"](path.lstat()) != identity:
+                    raise ValueError("dataset changed during removal")
+                path.unlink()
+                report["deleted_files"] += 1
+                report["reclaimed_bytes"] += blocks
+                h["sync_directory"](path.parent)
+            if rows:
+                report["state"] = "EXPIRED"
+        except (OSError, ValueError) as exc:
+            report.update(state="EXPIRY_FAILED", error=str(exc)[:500])
+        fs = os.statvfs(root)
+        report["after_free_bytes"] = fs.f_bavail * fs.f_frsize
+        return report
+
+
 def manual_remove_pass(root, now, h):
     # Supervisor already holds lifecycle lock. Reuse storage-days lock and
     # the same bounded expiry engine, restricted to exactly one selected day.
@@ -387,6 +456,7 @@ def manual_remove_pass(root, now, h):
         if request.get("state") != "QUEUED":
             return False
         symbol, day = request.get("symbol"), request.get("date")
+        scope = request.get("scope", "candles")
         try:
             if not isinstance(symbol, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", symbol) or symbol in (".", ".."):
                 raise ValueError("invalid symbol")
@@ -396,13 +466,16 @@ def manual_remove_pass(root, now, h):
             stamp = dt.datetime.fromisoformat(request["requested_at"])
             if not 0 <= (now - stamp).total_seconds() <= 1800:
                 raise ValueError("manual request expired; submit again")
+            if scope not in ("candles", "raw", "options"):
+                raise ValueError("unknown removal scope")
             if (symbol, day) in kept_days(root, h):
                 raise ValueError("day is marked Keep")
             h["check_offline"](root / "run")
             # Mark running before unlink; an interrupted operation is never
             # silently replayed. User must inspect and submit again.
             write_manual_report(path, {**request, "state": "RUNNING"})
-            result = expiry_sweep(root, now, h, (symbol, day))
+            result = (expiry_sweep(root, now, h, (symbol, day)) if scope == "candles"
+                      else remove_optional_day(root, scope, day, now, h))
         except (OSError, ValueError, TypeError, KeyError) as exc:
             result = {"state": "FAILED", "error": str(exc)[:500], "reclaimed_bytes": 0}
         write_manual_report(path, {**request, **result, "checked_at": now.isoformat()})
