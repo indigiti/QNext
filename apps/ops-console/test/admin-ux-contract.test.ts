@@ -61,6 +61,20 @@ describe('QNeXT admin UX contract', () => {
     expect(nav).toContain("view: 'candles', label: 'Repair & History'");
   });
 
+  it('places recording and cleanup controls before advanced settings and does not confuse quarantine with reclaim', () => {
+    const storage = indicatorPage.split('id="storage-health-card"')[1]?.split('id="diagnostics-card"')[0] ?? '';
+    for (const control of ['policy-stop-recording', 'policy-lean', 'policy-reclaim', 'policy-restart']) {
+      expect(storage.indexOf('id="' + control + '"')).toBeGreaterThan(0);
+      expect(storage.indexOf('id="' + control + '"')).toBeLessThan(storage.indexOf('id="storage-policy-details"'));
+    }
+    expect(storage).toContain('does not immediately delete files');
+    expect(storage).toContain('Quarantine hides candles from charts but frees no disk space');
+    expect(indicatorPage).toContain('maintenance.research_backup_ready !== true');
+    expect(indicatorPage).toContain("option_sampling: 'off'");
+    expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, confirm:');
+    expect(indicatorPage).toContain("api.service('restart')");
+  });
+
   it('supports search visibility, keyboard focus and both themes', () => {
     expect(routeStyles).toContain('.ops-nav-item[hidden]');
     expect(routeStyles).toContain('button:focus-visible');
