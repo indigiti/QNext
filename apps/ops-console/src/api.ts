@@ -392,8 +392,8 @@ export interface CustomIndicator {
   id: string;
   name: string;
   category: 'QNext';
-  kind: 'adaptive-ema-qalg' | 'pine-v6';
-  language?: 'qnext' | 'pine';
+  kind: 'adaptive-ema-qalg' | 'pine-v6' | 'indie-v5';
+  language?: 'qnext' | 'pine' | 'indie';
   enabled: boolean;
   description?: string;
   defaults?: CustomIndicatorDefaults;
