@@ -90,6 +90,7 @@ export interface StorageDayInventory {
   complete: boolean;
   minimum_age_days: number;
   manual_remove_min_age_days?: number;
+  manual_pending?: boolean;
   manual_actions_enabled?: boolean;
   manual_remove?: { state: string; symbol: string; date: string; scope?: string; reclaimed_bytes?: number; deleted_files?: number; error?: string } | null;
   actions_enabled: boolean;
