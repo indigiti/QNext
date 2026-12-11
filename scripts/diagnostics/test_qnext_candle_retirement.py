@@ -143,6 +143,48 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual(retirement.expiry_sweep(self.root, self.now, self.h)["state"], "EXPIRY_HELD")
 
 
+    def test_manual_remove_protected_core_without_automatic_expiry(self):
+        day = (self.now.date() - dt.timedelta(days=11)).isoformat()
+        symbol = "NSE_NIFTY50"
+        def put(key, tf, date):
+            path = self.root / "storage/market" / key / tf / date[:4] / date[5:7] / (date + ".jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            os.utime(path, (self.now.timestamp()-172800,)*2)
+            return path
+        targets = [put(symbol, tf, day) for tf in ("1s", "5s", "1m", "15s")]
+        preserved = [put(symbol, "1D", day), put("BSE_SENSEX", "1s", day), self.source]
+        path = self.root / "run/storage-manual-remove.json"
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "QUEUED",
+                   "symbol": symbol, "date": day, "requested_at": self.now.isoformat()}
+        path.write_text(json.dumps(request))
+        (self.root / "config/storage-kept-days.json").write_text(json.dumps({
+            "schema": "QNEXT.STORAGE.KEEP/1", "kept": [{"symbol": symbol, "date": day}]
+        }))
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        self.assertEqual(json.loads(path.read_text())["state"], "FAILED")
+        self.assertTrue(all(p.exists() for p in targets))
+        (self.root / "config/storage-kept-days.json").unlink()
+        path.write_text(json.dumps(request))
+        expected = sum(p.stat().st_blocks * 512 for p in targets)
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "EXPIRED")
+        self.assertEqual(report["deleted_files"], 4)
+        self.assertEqual(report["reclaimed_bytes"], expected)
+        self.assertTrue(all(not p.exists() for p in targets))
+        self.assertTrue(all(p.exists() for p in preserved))
+        self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h))
+
+    def test_manual_remove_rejects_recent_date(self):
+        path = self.root / "run/storage-manual-remove.json"
+        path.write_text(json.dumps({"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "QUEUED",
+            "symbol": "NSE_NIFTY50", "date": (self.now.date() - dt.timedelta(days=10)).isoformat(),
+            "requested_at": self.now.isoformat()}))
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        self.assertEqual(json.loads(path.read_text())["state"], "FAILED")
+        self.assertTrue(self.source.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
