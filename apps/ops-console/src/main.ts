@@ -10,6 +10,7 @@ import {
   type ServiceAction,
   type CustomIndicator,
 } from './api';
+import { coreRecordingSelection } from './core-recording-profile';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -305,15 +306,16 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Candles</p>
             <h2>Enabled timeframes</h2>
-            <p class="muted">15s and 30s are tick-built. 1m is the protected canonical source. Higher intraday/day intervals are rolled up from 1m; disabled intervals are not continuously built or stored.</p>
+            <p class="muted">Core live formation. 15s/30s derive from 5s; 1m is protected for recovery and rollups.</p>
           </div>
           <button id="reload-candle-timeframes" class="secondary">Reload</button>
         </div>
         <div id="candle-timeframes-grid" class="market-toggle-grid"></div>
         <div class="actions">
           <button id="candle-defaults" class="secondary">Use defaults</button>
+          <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
           <button id="save-candle-timeframes">Save & restart</button>
-          <span class="muted">1m is locked ON for automatic Upstox recovery and local rollups.</span>
+          <span class="muted">Preset adds 1s/5s/1m without changing markets, retention or chart visibility.</span>
         </div>
       </section>
 
@@ -322,7 +324,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Chart Display</p>
             <h2>Enabled timeframes</h2>
-            <p class="muted">Controls only the chart timeframe menu. A chart timeframe can be shown only when its Candle Formation timeframe is enabled.</p>
+            <p class="muted">Display only. Visible intervals must be enabled in Candle Formation.</p>
           </div>
           <button id="reload-chart-timeframes" class="secondary">Reload</button>
         </div>
@@ -330,7 +332,7 @@ root.innerHTML = `
         <div class="actions">
           <button id="chart-defaults" class="secondary">Use defaults</button>
           <button id="save-chart-timeframes">Save & restart</button>
-          <span class="muted">Hidden chart intervals remain available for later display if Candle Formation is enabled.</span>
+          <span class="muted">Hiding an interval does not stop recording.</span>
         </div>
       </section>
 
@@ -1493,9 +1495,11 @@ function renderCandleTimeframes(
 }
 
 async function loadCandleTimeframes() {
+  document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = true;
   try {
     const state = await api.candleTimeframes();
     renderCandleTimeframes(state.available, state.enabled, state.protected, state.defaults);
+    document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = !coreRecordingSelection(state.available, state.enabled);
   } catch (error) {
     toast((error as Error).message, true);
   }
@@ -2132,6 +2136,22 @@ document.querySelector('#candle-defaults')!.addEventListener('click', () => {
           : 'DISABLED';
     }
   });
+});
+document.querySelector('#candle-core-profile')!.addEventListener('click', () => {
+  const grid = document.querySelector<HTMLDivElement>('#candle-timeframes-grid')!;
+  const inputs = Array.from(grid.querySelectorAll<HTMLInputElement>('input[name="candle-timeframe"]'));
+  const selection = coreRecordingSelection(inputs.map(input => input.value), inputs.filter(input => input.checked || input.dataset.protected === 'true').map(input => input.value));
+  if (!selection) {
+    toast('Core intervals unavailable.', true);
+    return;
+  }
+  for (const input of inputs) {
+    if (!input.checked && selection.includes(input.value)) {
+      input.checked = true;
+      input.dispatchEvent(new Event('change'));
+    }
+  }
+  toast('Preset selected. Review and Save & restart.');
 });
 document.querySelector('#save-candle-timeframes')!.addEventListener('click', async () => {
   try {
