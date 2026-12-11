@@ -92,7 +92,10 @@ func NewOptionsCollectorWithStore(store *JSONLStore) (*OptionsCollector, error) 
 // OptionSnapshotIntervals controls only option research persistence. The
 // live option state and the independent SYN+ journal are never throttled.
 func OptionSnapshotIntervals() []time.Duration {
-	if strings.TrimSpace(os.Getenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS")) == "15s" {
+	switch strings.TrimSpace(os.Getenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS")) {
+	case "off":
+		return nil
+	case "15s":
 		return []time.Duration{15 * time.Second}
 	}
 	// Preserve full capture for unset or unknown configurations.
@@ -123,6 +126,12 @@ func (c *OptionsCollector) ObserveState(update ResearchStateUpdate) error {
 	defer c.mu.Unlock()
 	if c.closed {
 		return errors.New("research collector is closed")
+	}
+
+	// OFF avoids both snapshot encoding and maintaining a duplicate option state.
+	// The shared hub and independent SYN+ consumer still receive every update.
+	if len(c.intervals) == 0 {
+		return nil
 	}
 
 	if err := c.rollBuckets(update.SourceTime); err != nil {

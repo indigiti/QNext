@@ -31,6 +31,8 @@ class MaintenanceTests(unittest.TestCase):
                 maintenance.policy(self.root)
         path.write_text(json.dumps({"raw_days": 7, "option_sampling": "15s"}))
         self.assertEqual(maintenance.policy(self.root)["raw_days"], 7)
+        path.write_text(json.dumps({"raw_days": 7, "option_sampling": "off"}))
+        self.assertEqual(maintenance.policy(self.root)["option_sampling"], "off")
 
     def test_one_staged_archive_and_protected_synthetic(self):
         lane = self.root / "storage/research/options/1s/2026/10"

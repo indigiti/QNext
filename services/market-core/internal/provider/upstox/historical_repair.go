@@ -154,36 +154,11 @@ func (r *HistoricalRepairer) Repair(
 	}
 	r.setRunning(result)
 
+	var failures []error
 	for _, market := range selected {
 		if err := ctx.Err(); err != nil {
-			r.finish(result, err)
-			return result, err
-		}
-
-		providerCandles, err := r.Client.FetchRange(
-			ctx,
-			r.AccessToken,
-			market.Underlying.ProviderKey,
-			from,
-			to,
-		)
-		if err != nil {
-			wrapped := fmt.Errorf("repair %s 1m source: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
-		}
-
-		oneMinute := make([]domain.Bar, 0, len(providerCandles))
-		for _, candle := range providerCandles {
-			if candle.OpenTime.Add(time.Minute).After(to) {
-				continue
-			}
-			oneMinute = append(oneMinute, providerBar(
-				market.Underlying.InstrumentID,
-				"1m",
-				candle,
-				time.Minute,
-			))
+			failures = append(failures, err)
+			break
 		}
 
 		marketResult := HistoricalRepairMarketResult{
@@ -193,204 +168,222 @@ func (r *HistoricalRepairer) Repair(
 			Timeframes:   make(map[string]HistoricalRepairCounts, 3),
 		}
 
-		counts, changed, err := r.repairIndexSourceBars(from, to, oneMinute)
-		if err != nil {
-			wrapped := fmt.Errorf("repair %s 1m: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
-		}
-		marketResult.Timeframes["1m"] = counts
-		if changed && r.Resync != nil {
-			r.Resync.PublishResync(market.Underlying.InstrumentID, "1m", "historical_repair")
-		}
-		// Reconstruct minute futures volume from the independent journal
-		// before any higher timeframe rollups consume canonical 1m bars.
-		if r.Ledger != nil {
-			if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
-				market.Underlying.InstrumentID, []string{"1m"}, from, to); reconcileErr != nil {
-				r.finish(result, reconcileErr)
-				return result, reconcileErr
-			}
-		}
-
-		canonical1m, err := r.History.LoadRange(
-			market.Underlying.InstrumentID,
-			"1m",
-			from,
-			to,
-		)
-		if err != nil {
-			wrapped := fmt.Errorf("load repaired %s 1m: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
-		}
-
-		definition, ok := r.Calendars.Definition(market.CalendarID)
-		if !ok {
-			wrapped := fmt.Errorf("calendar %s is not registered", market.CalendarID)
-			r.finish(result, wrapped)
-			return result, wrapped
-		}
-
-		for _, target := range []struct {
-			minutes   int
-			timeframe string
-		}{
-			{2, "2m"}, {3, "3m"}, {5, "5m"}, {10, "10m"},
-			{15, "15m"}, {30, "30m"}, {45, "45m"},
-			{60, "1h"}, {120, "2h"}, {180, "3h"}, {240, "4h"},
-		} {
-			if !r.timeframeEnabled(target.timeframe) {
-				continue
-			}
-			rollups, err := aggregateMinuteBars(
-				canonical1m,
-				target.minutes,
-				target.timeframe,
-				definition,
-				to,
-			)
-			if err != nil {
-				wrapped := fmt.Errorf("aggregate %s %s: %w", market.Symbol, target.timeframe, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			counts, changed, err := r.repairBars(from, to, rollups)
-			if err != nil {
-				wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, target.timeframe, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			marketResult.Timeframes[target.timeframe] = counts
-			if changed && r.Resync != nil {
-				r.Resync.PublishResync(
-					market.Underlying.InstrumentID,
-					target.timeframe,
-					"historical_repair",
-				)
-			}
-		}
-
-		if r.timeframeEnabled("1D") {
-			daily := aggregateDailyBars(canonical1m, definition, to)
-			counts, changed, err = r.repairBars(from, to, daily)
-			if err != nil {
-				wrapped := fmt.Errorf("repair %s 1D: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			marketResult.Timeframes["1D"] = counts
-			if changed && r.Resync != nil {
-				r.Resync.PublishResync(market.Underlying.InstrumentID, "1D", "historical_repair")
-			}
-		}
-
-		if !request.IntradayOnly && r.timeframeEnabled("1W") {
-			weeklySource, err := r.Client.FetchWeeklyRange(
+		err := func() error {
+			providerCandles, err := r.Client.FetchRange(
 				ctx,
 				r.AccessToken,
 				market.Underlying.ProviderKey,
-				from.AddDate(0, 0, -7),
+				from,
 				to,
 			)
 			if err != nil {
-				wrapped := fmt.Errorf("repair %s weekly source: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			weekly := providerCalendarBars(
-				market.Underlying.InstrumentID,
-				"1W",
-				weeklySource,
-				to,
-			)
-			counts, changed, err = r.repairIndexSourceBars(from, to, weekly)
-			if err != nil {
-				wrapped := fmt.Errorf("repair %s 1W: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			marketResult.Timeframes["1W"] = counts
-			if changed && r.Resync != nil {
-				r.Resync.PublishResync(market.Underlying.InstrumentID, "1W", "historical_repair")
-			}
-		}
-
-		if !request.IntradayOnly && r.anyTimeframeEnabled("1M", "3M", "6M", "12M") {
-			monthlySource, err := r.Client.FetchMonthlyRange(
-				ctx,
-				r.AccessToken,
-				market.Underlying.ProviderKey,
-				from.AddDate(-1, 0, 0),
-				to,
-			)
-			if err != nil {
-				wrapped := fmt.Errorf("repair %s monthly source: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			monthly := providerMonthlyBars(market.Underlying.InstrumentID, monthlySource, to)
-			counts, changed, err = r.repairIndexSourceBars(from, to, monthly)
-			if err != nil {
-				wrapped := fmt.Errorf("repair %s 1M: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			if r.timeframeEnabled("1M") {
-				marketResult.Timeframes["1M"] = counts
-				if changed && r.Resync != nil {
-					r.Resync.PublishResync(market.Underlying.InstrumentID, "1M", "historical_repair")
-				}
+				wrapped := fmt.Errorf("repair %s 1m source: %w", market.Symbol, err)
+				return wrapped
 			}
 
-			canonicalMonthly, err := r.History.LoadRange(
-				market.Underlying.InstrumentID,
-				"1M",
-				from.AddDate(-1, 0, 0),
-				to,
-			)
-			if err != nil {
-				wrapped := fmt.Errorf("load repaired %s 1M: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
-			}
-			for _, timeframe := range []string{"3M", "6M", "12M"} {
-				if !r.timeframeEnabled(timeframe) {
+			oneMinute := make([]domain.Bar, 0, len(providerCandles))
+			for _, candle := range providerCandles {
+				if candle.OpenTime.Add(time.Minute).After(to) {
 					continue
 				}
-				rollups := aggregateCalendarBars(canonicalMonthly, timeframe, to)
+				oneMinute = append(oneMinute, providerBar(
+					market.Underlying.InstrumentID,
+					"1m",
+					candle,
+					time.Minute,
+				))
+			}
+
+			counts, changed, err := r.repairIndexSourceBars(from, to, oneMinute)
+			if err != nil {
+				wrapped := fmt.Errorf("repair %s 1m: %w", market.Symbol, err)
+				return wrapped
+			}
+			marketResult.Timeframes["1m"] = counts
+			if changed && r.Resync != nil {
+				r.Resync.PublishResync(market.Underlying.InstrumentID, "1m", "historical_repair")
+			}
+			// Reconstruct minute futures volume from the independent journal
+			// before any higher timeframe rollups consume canonical 1m bars.
+			if r.Ledger != nil {
+				if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
+					market.Underlying.InstrumentID, []string{"1m"}, from, to); reconcileErr != nil {
+					return reconcileErr
+				}
+			}
+
+			canonical1m, err := r.History.LoadRange(
+				market.Underlying.InstrumentID,
+				"1m",
+				from,
+				to,
+			)
+			if err != nil {
+				wrapped := fmt.Errorf("load repaired %s 1m: %w", market.Symbol, err)
+				return wrapped
+			}
+
+			definition, ok := r.Calendars.Definition(market.CalendarID)
+			if !ok {
+				wrapped := fmt.Errorf("calendar %s is not registered", market.CalendarID)
+				return wrapped
+			}
+
+			for _, target := range []struct {
+				minutes   int
+				timeframe string
+			}{
+				{2, "2m"}, {3, "3m"}, {5, "5m"}, {10, "10m"},
+				{15, "15m"}, {30, "30m"}, {45, "45m"},
+				{60, "1h"}, {120, "2h"}, {180, "3h"}, {240, "4h"},
+			} {
+				if !r.timeframeEnabled(target.timeframe) {
+					continue
+				}
+				rollups, err := aggregateMinuteBars(
+					canonical1m,
+					target.minutes,
+					target.timeframe,
+					definition,
+					to,
+				)
+				if err != nil {
+					wrapped := fmt.Errorf("aggregate %s %s: %w", market.Symbol, target.timeframe, err)
+					return wrapped
+				}
 				counts, changed, err := r.repairBars(from, to, rollups)
 				if err != nil {
-					wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, timeframe, err)
-					r.finish(result, wrapped)
-					return result, wrapped
+					wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, target.timeframe, err)
+					return wrapped
 				}
-				marketResult.Timeframes[timeframe] = counts
+				marketResult.Timeframes[target.timeframe] = counts
 				if changed && r.Resync != nil {
 					r.Resync.PublishResync(
 						market.Underlying.InstrumentID,
-						timeframe,
+						target.timeframe,
 						"historical_repair",
 					)
 				}
 			}
-		}
 
-		// Reconcile existing canonical subminute price buckets only.
-		// 1m provider history cannot be split into invented 15s volume.
-		if r.Ledger != nil {
-			if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
-				market.Underlying.InstrumentID, []string{"5s", "15s", "30s"}, from, to); reconcileErr != nil {
-				r.finish(result, reconcileErr)
-				return result, reconcileErr
+			if r.timeframeEnabled("1D") {
+				daily := aggregateDailyBars(canonical1m, definition, to)
+				counts, changed, err = r.repairBars(from, to, daily)
+				if err != nil {
+					wrapped := fmt.Errorf("repair %s 1D: %w", market.Symbol, err)
+					return wrapped
+				}
+				marketResult.Timeframes["1D"] = counts
+				if changed && r.Resync != nil {
+					r.Resync.PublishResync(market.Underlying.InstrumentID, "1D", "historical_repair")
+				}
 			}
-		}
+
+			if !request.IntradayOnly && r.timeframeEnabled("1W") {
+				weeklySource, err := r.Client.FetchWeeklyRange(
+					ctx,
+					r.AccessToken,
+					market.Underlying.ProviderKey,
+					from.AddDate(0, 0, -7),
+					to,
+				)
+				if err != nil {
+					wrapped := fmt.Errorf("repair %s weekly source: %w", market.Symbol, err)
+					return wrapped
+				}
+				weekly := providerCalendarBars(
+					market.Underlying.InstrumentID,
+					"1W",
+					weeklySource,
+					to,
+				)
+				counts, changed, err = r.repairIndexSourceBars(from, to, weekly)
+				if err != nil {
+					wrapped := fmt.Errorf("repair %s 1W: %w", market.Symbol, err)
+					return wrapped
+				}
+				marketResult.Timeframes["1W"] = counts
+				if changed && r.Resync != nil {
+					r.Resync.PublishResync(market.Underlying.InstrumentID, "1W", "historical_repair")
+				}
+			}
+
+			if !request.IntradayOnly && r.anyTimeframeEnabled("1M", "3M", "6M", "12M") {
+				monthlySource, err := r.Client.FetchMonthlyRange(
+					ctx,
+					r.AccessToken,
+					market.Underlying.ProviderKey,
+					from.AddDate(-1, 0, 0),
+					to,
+				)
+				if err != nil {
+					wrapped := fmt.Errorf("repair %s monthly source: %w", market.Symbol, err)
+					return wrapped
+				}
+				monthly := providerMonthlyBars(market.Underlying.InstrumentID, monthlySource, to)
+				counts, changed, err = r.repairIndexSourceBars(from, to, monthly)
+				if err != nil {
+					wrapped := fmt.Errorf("repair %s 1M: %w", market.Symbol, err)
+					return wrapped
+				}
+				if r.timeframeEnabled("1M") {
+					marketResult.Timeframes["1M"] = counts
+					if changed && r.Resync != nil {
+						r.Resync.PublishResync(market.Underlying.InstrumentID, "1M", "historical_repair")
+					}
+				}
+
+				canonicalMonthly, err := r.History.LoadRange(
+					market.Underlying.InstrumentID,
+					"1M",
+					from.AddDate(-1, 0, 0),
+					to,
+				)
+				if err != nil {
+					wrapped := fmt.Errorf("load repaired %s 1M: %w", market.Symbol, err)
+					return wrapped
+				}
+				for _, timeframe := range []string{"3M", "6M", "12M"} {
+					if !r.timeframeEnabled(timeframe) {
+						continue
+					}
+					rollups := aggregateCalendarBars(canonicalMonthly, timeframe, to)
+					counts, changed, err := r.repairBars(from, to, rollups)
+					if err != nil {
+						wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, timeframe, err)
+						return wrapped
+					}
+					marketResult.Timeframes[timeframe] = counts
+					if changed && r.Resync != nil {
+						r.Resync.PublishResync(
+							market.Underlying.InstrumentID,
+							timeframe,
+							"historical_repair",
+						)
+					}
+				}
+			}
+
+			// Reconcile existing canonical subminute price buckets only.
+			// 1m provider history cannot be split into invented 15s volume.
+			if r.Ledger != nil {
+				if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
+					market.Underlying.InstrumentID, []string{"5s", "15s", "30s"}, from, to); reconcileErr != nil {
+					return reconcileErr
+				}
+			}
+			return nil
+		}()
 		result.Markets = append(result.Markets, marketResult)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", market.Symbol, err))
+		}
 	}
 
 	result.CompletedAtMS = now().UTC().UnixMilli()
-	r.finish(result, nil)
-	return result, nil
+	err = errors.Join(failures...)
+	r.finish(result, err)
+	return result, err
 }
 
 func (r *HistoricalRepairer) timeframeEnabled(timeframe string) bool {

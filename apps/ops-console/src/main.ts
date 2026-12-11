@@ -82,8 +82,8 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">File-backed persistence</p>
-            <h2>Data storage &amp; health</h2>
-            <p class="muted">Read-only filesystem metrics. This is not a candle or volume integrity check.</p>
+            <h2>Storage &amp; cleanup</h2>
+            <p class="muted">Review disk usage, reclaim eligible data and protect chart history.</p>
           </div>
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button>
         </div>
@@ -91,11 +91,13 @@ root.innerHTML = `
         <div id="storage-health-notes" class="muted"></div>
         <div id="storage-health-categories"></div>
         <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
-        <h3>Storage policy &amp; automation</h3>
+        <details class="storage-advanced"><summary>Automatic cleanup &amp; recording policy</summary>
+        <div class="actions"><button type="button" id="policy-lean" class="secondary" disabled>Prepare lean policy (10 GB target)</button></div>
+        <p class="muted">Lean: optional option snapshots OFF, raw replay 7 days, closed-log archives 7 days. Protected candles and SYN+ journal remain. Review, save and restart deliberately. Back up old raw data before shortening retention.</p>
         <p class="muted">Research compression stages one closed day, verifies it and retains the original until offline retirement. Raw retention and sampling apply on the next deliberate runtime restart; log rotation only runs when stopped. Capacity alerts are filesystem-wide.</p>
         <div class="status-grid">
           <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">Disabled</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option></select></label>
+          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
           <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label><input id="policy-retire" type="checkbox"/> Auto-retire verified, externally backed-up research while stopped</label>
@@ -109,11 +111,12 @@ root.innerHTML = `
         </div>
         <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button><button id="policy-refresh" type="button" class="secondary">Refresh maintenance status</button></div>
         <pre id="policy-output" aria-live="polite">Loading storage policy…</pre>
-        <h3>Intelligence storage management</h3>
+        </details>
+        <details class="storage-advanced"><summary>Unused research experiments &amp; backed-up data</summary>
         <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
         <div class="status-grid">
           <label>Module <select id="intelligence-cleanup-scope"><option value="quant">Quant Intelligence</option><option value="lab">Intelligence Lab</option></select></label>
-          <label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" placeholder="Select from Lab or paste ID"/></label>
+          <label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" list="cleanup-experiment-options" placeholder="Choose an experiment"/><datalist id="cleanup-experiment-options"></datalist></label>
           <label>Quarantine batch ID <input id="intelligence-cleanup-batch" type="text" maxlength="32"/></label>
         </div>
         <div class="actions">
@@ -121,14 +124,15 @@ root.innerHTML = `
           <button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
           <button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
           <button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
-          <button type="button" class="secondary" id="intelligence-cleanup-purge">Purge backed-up batch</button>
+          <button type="button" class="secondary" id="intelligence-cleanup-purge">Delete backed-up batch permanently</button>
         </div>
         <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
+        </details>
         <div class="card-head storage-days-heading">
           <div>
             <p class="eyebrow">Canonical market candles only</p>
             <h2>Symbol / day retention</h2>
-            <p class="muted">Keep prevents removal. Remove moves old candle files into recoverable quarantine; it does not free disk space.</p>
+            <p class="muted">Keep protects chart history. Quarantine hides candles from charts but frees no disk space. Use automatic cleanup and backed-up data deletion to reclaim space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
@@ -320,13 +324,15 @@ root.innerHTML = `
           <button id="refresh-history-repair" class="secondary">Refresh status</button>
         </div>
         <div id="historical-repair-status" class="status-grid"></div>
+        <label>Cash index <select id="repair-market"><option value="">All active cash indices</option></select></label>
+        <label><input id="repair-intraday" type="checkbox" checked/> Intraday only (faster; excludes weekly/monthly provider requests)</label>
         <div class="actions history-repair-actions">
           <button data-history-days="3" class="secondary">Repair 3 days</button>
           <button data-history-days="7" class="secondary">Repair 7 days</button>
           <button data-history-days="15" class="secondary">Repair 15 days</button>
           <button data-history-days="30">Repair 30 days</button>
         </div>
-        <p class="muted">Startup automatically reconciles 3 days. Manual repair scope is the currently active markets. Missing bars are inserted; differing bars are appended as higher revisions.</p>
+        <p class="muted">Repair uses enabled cash-index sources; it does not reconstruct missing synthetic prices or second candles from minute bars. Startup reconciles 3 days. Missing bars are inserted and corrections are revision-aware.</p>
         <div id="historical-repair-result" class="history-repair-result muted">No manual repair run in this session.</div>
       </section>
 
@@ -919,6 +925,8 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     <p class="muted">${label}${full.stale ? ' · stale' : ''} · ${storageEscape(new Date(full.checked_at).toLocaleString())}. Metadata only; no deletion. Other mounts and symlinks excluded.</p>
     <div class="status-grid">
       <div><span>Private root allocated${full.complete ? '' : ' (partial)'}</span><strong>${formatStorageBytes(full.total.allocated_bytes)}</strong></div>
+      <div><span>10 GB local target</span><strong>${!full.complete || full.stale ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
+      <div><span>Optional option research (not deletion authorization)</span><strong>${full.research_datasets ? formatStorageBytes(full.research_datasets.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0)) : 'Unavailable'}</strong></div>
       <div><span>Expired raw preview (${full.expired_raw_preview.keep_days} days)</span><strong>${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</strong></div>
     </div>
     ${table(full.depth_two)}
@@ -983,6 +991,18 @@ const policyCritical = document.querySelector<HTMLInputElement>('#policy-critica
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
 const policyOutput = document.querySelector<HTMLPreElement>('#policy-output')!;
 let policyActionsEnabled = false;
+const policyLean = document.querySelector<HTMLButtonElement>('#policy-lean')!;
+policyLean.addEventListener('click', () => {
+  if (policySave.disabled) return;
+  policySampling.value = 'off';
+  if (policyActionsEnabled) {
+    policyRaw.value = '7';
+    policyLogDays.value = '7';
+    policyLogs.checked = true;
+    policyLogExpiry.checked = true;
+  }
+  policyOutput.textContent = 'Lean policy prepared only. ' + (policyActionsEnabled ? 'Review 7-day raw/log retention before saving; back up older raw data first.' : 'Cleanup is locked; only optional snapshot recording was changed.') + ' Existing research retirement and backup settings are unchanged.';
+});
 async function loadStoragePolicy(): Promise<void> {
   policySave.disabled = true;
   try {
@@ -1003,6 +1023,7 @@ async function loadStoragePolicy(): Promise<void> {
     policyCritical.value = String(p.critical_percent);
     policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
     policySave.disabled = false;
+    policyLean.disabled = false;
   } catch (error) {
     policyOutput.textContent = (error as Error).message;
   }
@@ -1020,7 +1041,7 @@ policySave.addEventListener('click', async () => {
   try {
     await api.saveStoragePolicy({
       schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
-      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s',
+      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
       archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
       research_auto_retire: policyRetire.checked,
       log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
@@ -1044,13 +1065,40 @@ const cleanupReset = document.querySelector<HTMLButtonElement>('#intelligence-cl
 let cleanupPreview: { scope: 'quant' | 'lab'; experimentId: string; token: string } | null = null;
 let cleanupRequest: { scope: 'quant' | 'lab'; id: string; operation: string; experimentId: string } | null = null;
 const selectedCleanupScope = (): 'quant' | 'lab' => cleanupScope.value === 'lab' ? 'lab' : 'quant';
+let cleanupPolling = false;
+let cleanupSubmitting = false;
+let cleanupReadGeneration = 0;
+function cleanupVisible(): boolean {
+  return document.visibilityState === 'visible' && document.body.dataset.opsView === 'storage';
+}
+function cleanupSelectionChanged(): void {
+  cleanupReadGeneration++;
+  clearCleanupPreview();
+}
+async function loadCleanupExperiments(): Promise<void> {
+  if (selectedCleanupScope() !== 'lab') return;
+  try {
+    const status = await api.intelligenceCleanupStatus('lab');
+    if (selectedCleanupScope() !== 'lab') return;
+    const options = document.querySelector<HTMLDataListElement>('#cleanup-experiment-options')!;
+    options.replaceChildren(...(status.experiments ?? []).map(experiment => {
+      const option = document.createElement('option');
+      option.value = experiment.experiment_id;
+      option.label = experiment.lifecycle_state;
+      return option;
+    }));
+  } catch (error) {
+    cleanupOutput.textContent = 'Experiment list unavailable: ' + (error as Error).message;
+  }
+}
 function clearCleanupPreview(): void {
   cleanupPreview = null;
   cleanupReset.disabled = true;
 }
-cleanupScope.addEventListener('change', clearCleanupPreview);
-cleanupExperiment.addEventListener('input', clearCleanupPreview);
+cleanupScope.addEventListener('change', () => { cleanupSelectionChanged(); void loadCleanupExperiments(); });
+cleanupExperiment.addEventListener('input', cleanupSelectionChanged);
 async function queueIntelligenceCleanup(operation: string): Promise<void> {
+  if (cleanupSubmitting || cleanupPolling) return;
   const scope = selectedCleanupScope();
   const experimentId = scope === 'lab' ? cleanupExperiment.value.trim() : '';
   const payload: Record<string, unknown> = { operation, experimentId };
@@ -1066,24 +1114,44 @@ async function queueIntelligenceCleanup(operation: string): Promise<void> {
   }
   if (operation === 'purge') {
     const batchId = cleanupBatch.value.trim();
-    if (!/^[0-9a-f]{32}$/.test(batchId)) return;
+    if (!/^[0-9a-f]{32}$/.test(batchId)) { cleanupOutput.textContent = 'Choose a valid quarantine batch before permanent deletion.'; return; }
     if (window.prompt('Permanently delete quarantine batch ' + batchId + '? Verify an external backup and stop all writers first. Type PURGE BACKED UP INTELLIGENCE DATA.') !== 'PURGE BACKED UP INTELLIGENCE DATA') return;
     payload.batchId = batchId;
     payload.confirm = 'PURGE BACKED UP INTELLIGENCE DATA';
   }
   clearCleanupPreview();
+  cleanupSubmitting = true;
   try {
     const queued = await api.intelligenceCleanup(scope, payload);
     cleanupRequest = { scope, id: queued.requestId, operation, experimentId };
-    cleanupOutput.textContent = 'Queued: ' + queued.requestId + '. Use Check result after supervisor processing.';
+    cleanupOutput.textContent = 'Queued: ' + queued.requestId + '. Checking automatically while Data Manager is open.';
+    void pollCleanupRequest(queued.requestId);
   } catch (error) {
     cleanupOutput.textContent = (error as Error).message;
+  } finally {
+    cleanupSubmitting = false;
   }
 }
-async function checkIntelligenceCleanup(): Promise<void> {
+async function pollCleanupRequest(id: string): Promise<void> {
+  cleanupPolling = true;
+  try {
+    // Bound browser polling and never infer successful deletion from a queued request.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise<void>(resolve => window.setTimeout(resolve, 2000));
+      if (!cleanupVisible() || cleanupRequest?.id !== id || cleanupRequest.scope !== selectedCleanupScope()) return;
+      if (await checkIntelligenceCleanup()) return;
+    }
+    cleanupOutput.textContent += '\nStill pending or result unavailable. Use Check result; do not submit the operation again blindly.';
+  } finally {
+    cleanupPolling = false;
+  }
+}
+async function checkIntelligenceCleanup(): Promise<boolean> {
   const scope = selectedCleanupScope();
+  const generation = ++cleanupReadGeneration;
   try {
     const status = await api.intelligenceCleanupStatus(scope);
+    if (generation !== cleanupReadGeneration || scope !== selectedCleanupScope()) return false;
     const op = status.operation;
     const result = op?.result;
     const experiments = status.experiments?.map(e => e.experiment_id + ' — ' + e.lifecycle_state).join('\n') ?? '';
@@ -1093,10 +1161,18 @@ async function checkIntelligenceCleanup(): Promise<void> {
       cleanupPreview = { scope, experimentId: cleanupRequest.experimentId, token: result.preview_token };
       cleanupReset.disabled = false;
     }
-    if (op?.action === 'cleanup' && op.state === 'SUCCESS' && typeof result?.batch_id === 'string') cleanupBatch.value = result.batch_id;
+    const matched = op?.action === 'cleanup' && cleanupRequest?.scope === scope && cleanupRequest.id === op.request_id;
+    if (matched && op?.state === 'SUCCESS' && typeof result?.batch_id === 'string') cleanupBatch.value = result.batch_id;
+    if (matched && op?.state === 'SUCCESS' && cleanupRequest?.operation === 'purge') {
+      void loadStorageHealth();
+    }
+    return Boolean(matched && (op?.state === 'SUCCESS' || op?.state === 'FAILED' || op?.state === 'ERROR'));
   } catch (error) {
-    cleanupOutput.textContent = (error as Error).message;
-    clearCleanupPreview();
+    if (generation === cleanupReadGeneration) {
+      cleanupOutput.textContent = (error as Error).message;
+      clearCleanupPreview();
+    }
+    return false;
   }
 }
 document.querySelector('#intelligence-cleanup-preview')!.addEventListener('click', () => void queueIntelligenceCleanup('preview'));
@@ -1106,6 +1182,8 @@ document.querySelector('#intelligence-cleanup-restore')!.addEventListener('click
 document.querySelector('#intelligence-cleanup-purge')!.addEventListener('click', () => void queueIntelligenceCleanup('purge'));
 
 let latestStorageInventory: StorageDayInventory | null = null;
+let storageReadGeneration = 0;
+let storageMutationPending = false;
 
 function renderStorageDays(data: StorageDayInventory): void {
   latestStorageInventory = data;
@@ -1124,7 +1202,7 @@ function renderStorageDays(data: StorageDayInventory): void {
       : '';
     const move = day.state === 'quarantined' && data.actions_enabled
       ? `<button type="button" class="secondary compact" data-storage-action="restore" data-day="${day.date}">Restore</button>`
-      : day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Remove</button>` : '';
+      : day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Quarantine</button>` : '';
     return `<tr>
       <td>${storageEscape(day.date)}</td><td>${storageEscape(day.timeframes.join(', '))}</td>
       <td>${day.files.toLocaleString()}</td><td>${formatStorageBytes(day.bytes)}</td>
@@ -1136,9 +1214,14 @@ function renderStorageDays(data: StorageDayInventory): void {
 }
 
 async function loadStorageDays(symbol?: string): Promise<void> {
+  const generation = ++storageReadGeneration;
+  latestStorageInventory = null;
+  document.querySelector<HTMLDivElement>('#storage-days-list')!.textContent = 'Loading selected symbol…';
   try {
-    renderStorageDays(await api.storageDays(symbol));
+    const data = await api.storageDays(symbol);
+    if (generation === storageReadGeneration) renderStorageDays(data);
   } catch (error) {
+    if (generation !== storageReadGeneration) return;
     document.querySelector<HTMLDivElement>('#storage-days-notes')!.textContent =
       `Day inventory unavailable: ${(error as Error).message}`;
   }
@@ -1153,7 +1236,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   const symbol = latestStorageInventory?.symbol;
   const date = button?.dataset.day;
   const action = button?.dataset.storageAction;
-  if (!button || !symbol || !date || !action) return;
+  if (!button || !symbol || !date || !action || storageMutationPending) return;
   const record = latestStorageInventory?.days.find((day) => day.date === date);
   if (!record) return;
   let confirmed = false;
@@ -1170,6 +1253,9 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   }
   if (!confirmed) return;
   button.disabled = true;
+  storageMutationPending = true;
+  const picker = document.querySelector<HTMLSelectElement>('#storage-symbol-select')!;
+  picker.disabled = true;
   try {
     if (action === 'keep') {
       await api.keepStorageDay(symbol, date, button.dataset.keep === 'true');
@@ -1181,6 +1267,9 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   } catch (error) {
     button.disabled = false;
     toast((error as Error).message, true);
+  } finally {
+    storageMutationPending = false;
+    picker.disabled = false;
   }
 });
 
@@ -1210,6 +1299,10 @@ const marketLabels: Record<string, string> = {
 function renderActiveMarkets(available: string[], active: string[]) {
   const grid = document.querySelector<HTMLDivElement>('#active-markets-grid')!;
   const activeSet = new Set(active);
+  const repairPicker = document.querySelector<HTMLSelectElement>('#repair-market')!;
+  const previousMarket = repairPicker.value;
+  repairPicker.replaceChildren(new Option('All active cash indices', ''), ...active.map(symbol => new Option(symbol, symbol)));
+  repairPicker.value = activeSet.has(previousMarket) ? previousMarket : '';
   grid.innerHTML = available.map((symbol) => `
     <label class="market-toggle">
       <input type="checkbox" name="active-market" value="${symbol}" ${activeSet.has(symbol) ? 'checked' : ''} />
@@ -1372,7 +1465,7 @@ function renderHistoricalRepairStatus(response: HistoricalRepairStatusResponse) 
   if (!response.ok || !response.body) {
     status.innerHTML = `
       <div><span>Status</span>${badge(false, 'UNAVAILABLE')}</div>
-      <div><span>Reason</span><strong>${response.error ?? 'History repair status unavailable'}</strong></div>
+      <div><span>Reason</span><strong>${storageEscape(response.error ?? 'History repair status unavailable')}</strong></div>
     `;
     return;
   }
@@ -1390,18 +1483,18 @@ function renderHistoricalRepairStatus(response: HistoricalRepairStatusResponse) 
   }
 
   status.innerHTML = `
-    <div><span>State</span>${badge(!body.last_error, body.running ? 'RUNNING' : 'READY')}</div>
+    <div><span>State</span>${badge(!body.last_error, body.running ? 'RUNNING' : body.last_error ? 'FAILED / PARTIAL' : last ? 'FINISHED' : 'NOT RUN')}</div>
     <div><span>Last window</span><strong>${last?.days ? `${last.days} days` : '—'}</strong></div>
     <div><span>Markets</span><strong>${last?.markets?.length ?? 0}</strong></div>
     <div><span>Scanned</span><strong>${totals.scanned}</strong></div>
     <div><span>Inserted</span><strong>${totals.missing}</strong></div>
     <div><span>Corrected</span><strong>${totals.corrected}</strong></div>
     <div><span>Unchanged</span><strong>${totals.unchanged}</strong></div>
-    <div><span>Last error</span><strong>${body.last_error || 'none'}</strong></div>
+    <div><span>Last error</span><strong>${storageEscape(body.last_error || 'none')}</strong></div>
   `;
 }
 
-function renderHistoricalRepairResult(result: HistoricalRepairResult) {
+function renderHistoricalRepairResult(result: HistoricalRepairResult, partial = false) {
   const target = document.querySelector<HTMLDivElement>('#historical-repair-result')!;
   const order = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '1D', '1W', '1M', '3M', '6M', '12M'];
   const rows = result.markets.map((market) => {
@@ -1412,16 +1505,22 @@ function renderHistoricalRepairResult(result: HistoricalRepairResult) {
         return `${timeframe}: +${counts.missing}, corrected ${counts.corrected}`;
       })
       .join(' · ');
-    return `<div><strong>${market.symbol}</strong> — ${summary || 'no completed bars in window'}</div>`;
+    return `<div><strong>${storageEscape(market.symbol)}</strong> — ${summary || 'no completed bars in window'}</div>`;
   }).join('');
-  target.innerHTML = `<div><strong>${result.days}-day repair complete</strong></div>${rows}`;
+  target.innerHTML = `<div><strong>${result.days}-day repair ${partial ? 'partial / failed' : 'finished — source coverage not certified'}</strong></div>${rows}`;
 }
 
 async function loadHistoricalRepairStatus() {
   try {
-    renderHistoricalRepairStatus(await api.historicalRepairStatus());
+    const response = await api.historicalRepairStatus();
+    renderHistoricalRepairStatus(response);
+    if (response.ok && response.body?.last_result && !response.body.running) {
+      renderHistoricalRepairResult(response.body.last_result, Boolean(response.body.last_error));
+    }
+    return Boolean(response.ok && response.body?.running);
   } catch (error) {
     renderHistoricalRepairStatus({ ok: false, error: (error as Error).message });
+    return false;
   }
 }
 
@@ -1984,11 +2083,14 @@ document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((but
     });
     try {
       toast(`Running ${days}-day historical repair...`);
-      const result = await api.runHistoricalRepair(days);
+      const market = document.querySelector<HTMLSelectElement>('#repair-market')!.value;
+      const intraday = document.querySelector<HTMLInputElement>('#repair-intraday')!.checked;
+      const result = await api.runHistoricalRepair(days, market ? [market] : [], intraday);
       renderHistoricalRepairResult(result);
       await loadHistoricalRepairStatus();
       toast(`${days}-day historical repair completed.`);
     } catch (error) {
+      document.querySelector<HTMLDivElement>('#historical-repair-result')!.textContent = 'Repair request failed or disconnected: ' + (error as Error).message + '. Check the server status before retrying.';
       toast((error as Error).message, true);
       await loadHistoricalRepairStatus();
     } finally {
@@ -2135,10 +2237,23 @@ secretForm.addEventListener('submit', async (event) => {
   }
 });
 
+// Load expensive storage inventory only on entering its route. The shell
+// mounts after main, so observe just the route attribute (not the DOM subtree).
+let lastStorageView = '';
+function refreshStorageOnEntry(): void {
+  const view = document.body.dataset.opsView ?? '';
+  if (view === lastStorageView) return;
+  lastStorageView = view;
+  if (view === 'storage') {
+    void loadStorageHealth();
+    void loadStorageDays();
+  }
+}
+new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
+refreshStorageOnEntry();
+
 async function bootstrapAuthenticatedAdmin() {
   await refresh();
-  await loadStorageHealth();
-  await loadStorageDays();
   await loadConfig();
   await loadSessionPolicy();
   await loadActiveMarkets();

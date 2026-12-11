@@ -163,6 +163,10 @@ final class OpsController
             }
         }
 
+        $intradayOnly = $payload['intraday_only'] ?? false;
+        if (!is_bool($intradayOnly)) {
+            throw new RuntimeException('historical repair intraday_only must be boolean');
+        }
         $probe = $this->requestCore(
             '/api/v1/history-repair',
             'POST',
@@ -170,6 +174,7 @@ final class OpsController
                 'days' => $days,
                 'markets' => array_values($markets),
                 'reason' => 'admin_manual',
+                'intraday_only' => $intradayOnly,
             ],
             120.0,
         );

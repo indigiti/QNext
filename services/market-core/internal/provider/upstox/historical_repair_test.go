@@ -2,6 +2,7 @@ package upstox
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -114,5 +115,50 @@ func TestHistoricalRepairBuildsExpandedIntervalsAndIsIdempotent(t *testing.T) {
 		if counts.Missing != 0 || counts.Corrected != 0 || counts.Unchanged == 0 {
 			t.Fatalf("%s should be idempotent on second run: %+v", timeframe, counts)
 		}
+	}
+}
+
+type isolatedFailureFetcher struct {
+	fakeHistoricalRangeFetcher
+	failingKey string
+}
+
+func (f isolatedFailureFetcher) FetchRange(_ context.Context, _ string, key string, _, _ time.Time) ([]ProviderCandle, error) {
+	if key == f.failingKey {
+		return nil, errors.New("source unavailable")
+	}
+	return append([]ProviderCandle(nil), f.minutes...), nil
+}
+
+func TestHistoricalRepairContinuesAfterMarketSourceFailure(t *testing.T) {
+	markets := marketconfig.DefaultMarkets()
+	if len(markets) < 2 {
+		t.Fatal("expected at least two default markets")
+	}
+	ist := time.FixedZone("IST", 19800)
+	at := time.Date(2026, 9, 24, 9, 15, 0, 0, ist).UTC()
+	repairer := &HistoricalRepairer{
+		Client: isolatedFailureFetcher{
+			fakeHistoricalRangeFetcher: fakeHistoricalRangeFetcher{minutes: []ProviderCandle{
+				{OpenTime: at, Open: 100, High: 102, Low: 99, Close: 101},
+			}},
+			failingKey: markets[0].Underlying.ProviderKey,
+		},
+		History:    history.New(t.TempDir()),
+		Calendars:  marketcalendar.DefaultRegistry(),
+		Markets:    markets[:2],
+		Timeframes: []string{"1m"},
+		Now:        func() time.Time { return at.Add(24 * time.Hour) },
+	}
+	result, err := repairer.Repair(context.Background(), HistoricalRepairRequest{Days: 3, IntradayOnly: true})
+	if err == nil || len(result.Markets) != 2 {
+		t.Fatalf("expected partial results and error, got %+v / %v", result, err)
+	}
+	if result.Markets[1].Timeframes["1m"].Missing != 1 {
+		t.Fatalf("healthy market was not repaired: %+v", result.Markets[1])
+	}
+	status := repairer.Status()
+	if status.Running || status.LastError == "" || status.LastResult == nil || len(status.LastResult.Markets) != 2 {
+		t.Fatalf("partial failure status lost: %+v", status)
 	}
 }

@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -256,5 +258,24 @@ func TestBarsEndpointIncludesCurrentFormingBar(t *testing.T) {
 	got := payload.Bars[1]
 	if got.Time != at.UnixMilli() || got.Close != 23122.7 || got.Final {
 		t.Fatalf("unexpected forming bar: %+v", got)
+	}
+}
+
+func TestHistoricalRepairForwardsIntradayScope(t *testing.T) {
+	called := false
+	handler := New(fakeHistory{}, Options{
+		HistoricalRepairWithOptions: func(_ context.Context, days int, markets []string, reason string, intraday bool) (any, error) {
+			called = true
+			if days != 7 || len(markets) != 1 || markets[0] != "NIFTY" || reason != "admin_manual" || !intraday {
+				t.Fatalf("repair scope lost: %d %v %s %t", days, markets, reason, intraday)
+			}
+			return map[string]any{"days": days}, nil
+		},
+	})
+	body := strings.NewReader(`{"days":7,"markets":["NIFTY"],"reason":"admin_manual","intraday_only":true}`)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/history-repair", body))
+	if response.Code != http.StatusOK || !called {
+		t.Fatalf("repair status=%d called=%t body=%s", response.Code, called, response.Body.String())
 	}
 }

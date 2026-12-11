@@ -38,7 +38,7 @@ final class StoragePolicy
         $value = array_replace($defaults, $data);
         if ($value['schema'] !== $defaults['schema']
             || !in_array($value['raw_days'], [null, 0, 7, 15, 30, 90], true)
-            || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s'], true)
+            || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s', 'off'], true)
             || !is_bool($value['archive_enabled'])
             || !is_bool($value['research_auto_retire'])
             || !in_array($value['archive_after_days'], [7, 15, 30, 90], true)

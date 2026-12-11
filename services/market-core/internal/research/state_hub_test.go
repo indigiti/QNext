@@ -92,3 +92,69 @@ func TestJSONLStoreReusesOpenFileAndPersists(t *testing.T) {
 		t.Fatal("append after close succeeded")
 	}
 }
+
+func TestOptionRecordingOffPreservesSynPlusJournal(t *testing.T) {
+	var baseline []byte
+	for _, mode := range []string{"1s+15s", "15s", "off"} {
+		for _, parallel := range []bool{false, true} {
+			t.Setenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS", mode)
+			root := t.TempDir()
+			store, err := NewJSONLStore(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options, err := NewOptionsCollectorWithStore(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plus, err := NewSynPlusCollectorWithStore(store, SynPlusConfig{
+				InstrumentID:           "QNEXT:NIFTY-SYN+",
+				Version:                "nifty-syn-plus-v1",
+				MinimumValidCandidates: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub := NewResearchStateHub(options, plus)
+			if parallel {
+				hub = NewParallelResearchStateHub(options, plus)
+			}
+			plan := testPlan()
+			plan.NextExpiry = ""
+			addContractPair(&plan, "p", 25000, plan.CurrentExpiry)
+			at := time.Date(2026, 9, 28, 4, 0, 0, 200_000_000, time.UTC)
+			for i := 0; i < 17; i++ {
+				if err := hub.Observe(testEnvelope(at.Add(time.Duration(i)*time.Second), 25010, 110, 100), plan); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := options.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := plus.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			journal := filepath.Join(root, "research", "synthetic", "1s", "2026", "09", "2026-09-28.jsonl")
+			data, err := os.ReadFile(journal)
+			if err != nil || len(data) == 0 {
+				t.Fatalf("mode=%s parallel=%t SYN+ journal missing: %v", mode, parallel, err)
+			}
+			if baseline == nil {
+				baseline = data
+			} else if string(data) != string(baseline) {
+				t.Fatalf("mode=%s parallel=%t changed SYN+ journal", mode, parallel)
+			}
+			if mode == "off" {
+				if len(options.state) != 0 || len(options.buckets) != 0 {
+					t.Fatal("disabled recorder retained duplicate state")
+				}
+				if _, err := os.Stat(filepath.Join(root, "research", "options")); !os.IsNotExist(err) {
+					t.Fatalf("disabled recorder wrote option files: %v", err)
+				}
+			}
+		}
+	}
+}

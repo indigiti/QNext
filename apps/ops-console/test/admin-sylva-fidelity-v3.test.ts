@@ -9,11 +9,14 @@ const theme = readFileSync(new URL('../../shared/theme.ts', import.meta.url), 'u
 const prior = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url), 'utf8');
 
 describe('QNext sidebar and dashboard screenshot fidelity without copied CRM code', () => {
-  it('renders three real QNext areas, preserving the thirteen original pages', () => {
+  it('renders five primary workspaces with contextual specialist routes', () => {
     expect(shell).toContain('function areaMarkup(): string');
     expect(shell).toContain("view: 'market', label: 'Market Data'");
     expect(shell).toContain("view: 'indicators', label: 'Research'");
     expect(shell).toContain("view: 'runtime', label: 'Operations'");
+    expect(shell).toContain("view: 'dashboard', label: 'Control Centre'");
+    expect(shell).toContain("view: 'settings', label: 'Settings'");
+    expect(shell).toContain('function syncWorkspaceNavigation()');
     expect(shell).toContain('data-ops-area=');
     expect(shell).toContain('data-ops-nav=');
     expect(shell).toContain('aria-pressed="false"');

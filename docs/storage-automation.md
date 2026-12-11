@@ -15,3 +15,36 @@ The independent worker stages one eligible archive and verifies it, copies it to
 ## Not yet authorized for automatic deletion
 
 The canonical candle read adapter only reconstructs a missing, closed target day when the entire source session is present. It deliberately leaves longer requests, partial stored days, current-day history and calendar intervals untouched. Canonical gzip read compatibility, calendar parity, full-range reconstruction and safe write suppression must be certified before any automatic candle compression migration or redundant-file deletion. No automatic 5s recovery from 1m data is supported. No production model or active intelligence dataset is purged automatically.
+
+## Lean mode (10 GB local private-root target)
+
+The optional option recording setting now accepts `off`, `15s` and
+`1s+15s`. OFF skips optional collector state, encoding and writes; it
+does not disable the shared live option state, SYN/SYN+ calculations or
+the independent synthetic journal. The Admin preset prepares OFF and,
+only if retention actions are enabled, seven-day raw and log retention.
+Review and save explicitly, back up older raw captures before shortening
+retention, and restart deliberately. Existing configurations are not
+silently migrated. Raw retention 0 means disabled cleanup, NOT zero days
+of storage or recording OFF.
+
+Use the complete fresh private-root inventory to assess the 10 GB decimal
+target; stale/partial results do not certify it. The inventory shows
+optional research lanes separately, but bytes shown are not permission to
+delete. Inspect existing readers and strategy/ML dependencies before
+archiving. Use the existing separate-device backup, verification,
+retirement and restore procedure above for eligible closed option days.
+Local compressed archives may still consume substantial space; no
+automatic local archive purge is introduced. The target does not include
+external backup storage. Never purge the synthetic recovery journal,
+futures-volume ledger, authoritative candles, active models or unknown
+files to meet a quota.
+
+The earlier measured 177.4 GB private-root footprint included 161.5 GB
+research and 14.4 GB raw captures. If the latter represented 30 days at a
+constant rate, seven days would average about 3.36 GB; this is an estimate,
+not a current measurement. The remaining protected and other local data
+must fit the balance, including any newly enabled 1s candles. Permanent
+1s/5s/1m-only storage and demand-driven derived candles require separate
+consumer, full-range parity and live-write certification. Protected data
+grows over time, so 10 GB is a target, not an unconditional hard cap.
