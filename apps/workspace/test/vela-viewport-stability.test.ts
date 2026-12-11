@@ -10,7 +10,9 @@ afterEach(() => {
 function workspaceHarness() {
   const listeners = new Map<string, (value: unknown) => void>();
   const chart = {
-    market: { bars: 1500 },
+    market: { bars: 1500, symbol: 'NIFTY-SYN+', timeframe: '5s' },
+    replay: { bounds: null as { first: number; last: number } | null, state: { active: false } },
+    getVisibleRange: vi.fn(() => null as { from: number; to: number } | null),
     setMarket: vi.fn(async (_change: { bars: number }) => undefined),
     on: vi.fn((event: string, handler: (value: unknown) => void) => {
       listeners.set(event, handler);
@@ -62,4 +64,68 @@ describe('Vela viewport stability integration', () => {
     expect(chart.setMarket).toHaveBeenCalledWith({ bars: 3000 });
     dispose();
   });
+  it('recovers the loaded edge when the initial completion event was missed', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    chart.replay.bounds = { first: 1000, last: 3000 };
+    chart.getVisibleRange.mockReturnValue({ from: 1700, to: 2700 });
+    const dispose = installVelaPanHistory(workspace);
+    listeners.get('viewport:changed')?.({ from: 1100, to: 2100 });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).toHaveBeenCalledWith({ bars: 3000 });
+    dispose();
+  });
+
+  it('retries a failed extension after cooldown without a market switch', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    const dispose = installVelaPanHistory(workspace);
+    const emit = (event: string, value: unknown) => listeners.get(event)?.(value);
+    emit('history:complete', { oldestTime: 1000, barsLoaded: 1500, reason: 'depth' });
+    emit('viewport:changed', { from: 1700, to: 2700 });
+    emit('viewport:changed', { from: 1100, to: 2100 });
+    vi.advanceTimersByTime(150);
+    emit('history:complete', { oldestTime: 1000, barsLoaded: 1500, reason: 'aborted' });
+    emit('viewport:changed', { from: 1000, to: 2000 });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5000);
+    emit('viewport:changed', { from: 900, to: 1900 });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).toHaveBeenCalledTimes(2);
+    expect(chart.setMarket).toHaveBeenLastCalledWith({ bars: 4500 });
+    dispose();
+  });
+
+  it('coalesces continuous panning instead of postponing the request', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    const dispose = installVelaPanHistory(workspace);
+    listeners.get('history:complete')?.({ oldestTime: 1000, barsLoaded: 1500, reason: 'depth' });
+    listeners.get('viewport:changed')?.({ from: 1700, to: 2700 });
+    listeners.get('viewport:changed')?.({ from: 1300, to: 2300 });
+    vi.advanceTimersByTime(100);
+    listeners.get('viewport:changed')?.({ from: 1100, to: 2100 });
+    vi.advanceTimersByTime(50);
+    expect(chart.setMarket).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it('does not extend during replay or after a chart is detached', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    const dispose = installVelaPanHistory(workspace);
+    listeners.get('history:complete')?.({ oldestTime: 1000, barsLoaded: 1500, reason: 'depth' });
+    listeners.get('viewport:changed')?.({ from: 1700, to: 2700 });
+    chart.replay.state.active = true;
+    listeners.get('viewport:changed')?.({ from: 1100, to: 2100 });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).not.toHaveBeenCalled();
+    chart.replay.state.active = false;
+    listeners.get('viewport:changed')?.({ from: 1000, to: 2000 });
+    dispose();
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).not.toHaveBeenCalled();
+  });
+
 });
