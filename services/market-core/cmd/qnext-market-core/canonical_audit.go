@@ -19,33 +19,33 @@ import (
 var canonicalAuditID = regexp.MustCompile(`^(NSE|BSE|QNEXT|OKX):[A-Za-z0-9_.+\-]{1,100}$`)
 
 type canonicalLaneAudit struct {
-	Timeframe string `json:"timeframe"`
-	Expected int `json:"expected_regular_buckets"`
-	Present int `json:"present"`
-	Missing int `json:"missing"`
-	Invalid int `json:"invalid"`
-	Degraded int `json:"degraded_quality"`
-	CarryForward int `json:"carry_forward"`
-	Complete bool `json:"complete_regular_window"`
+	Timeframe    string `json:"timeframe"`
+	Expected     int    `json:"expected_regular_buckets"`
+	Present      int    `json:"present"`
+	Missing      int    `json:"missing"`
+	Invalid      int    `json:"invalid"`
+	Degraded     int    `json:"degraded_quality"`
+	CarryForward int    `json:"carry_forward"`
+	Complete     bool   `json:"complete_regular_window"`
 }
 
 type canonicalPairAudit struct {
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Checked bool `json:"checked"`
-	Compared int `json:"compared"`
-	Mismatched int `json:"mismatched"`
-	Reason string `json:"reason,omitempty"`
+	Source     string `json:"source"`
+	Target     string `json:"target"`
+	Checked    bool   `json:"checked"`
+	Compared   int    `json:"compared"`
+	Mismatched int    `json:"mismatched"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 type canonicalDayAudit struct {
-	InstrumentID string `json:"instrument_id"`
-	Day string `json:"utc_day"`
-	WindowStart time.Time `json:"window_start"`
-	WindowEnd time.Time `json:"window_end"`
-	Lanes []canonicalLaneAudit `json:"lanes"`
-	Pairs []canonicalPairAudit `json:"pairs"`
-	Scope string `json:"scope"`
+	InstrumentID string               `json:"instrument_id"`
+	Day          string               `json:"utc_day"`
+	WindowStart  time.Time            `json:"window_start"`
+	WindowEnd    time.Time            `json:"window_end"`
+	Lanes        []canonicalLaneAudit `json:"lanes"`
+	Pairs        []canonicalPairAudit `json:"pairs"`
+	Scope        string               `json:"scope"`
 }
 
 func canonicalAuditValid(bar domain.Bar) bool {
@@ -126,7 +126,7 @@ func auditCanonicalPair(source, target []domain.Bar, src, dst canonicalLaneAudit
 			hi = math.Max(hi, child.High)
 			lo = math.Min(lo, child.Low)
 			vol += child.Volume
-			if !child.OpenTime.Equal(b.OpenTime.Add(time.Duration(j)*step)) ||
+			if !child.OpenTime.Equal(b.OpenTime.Add(time.Duration(j) * step)) ||
 				child.AuthorityProvider != b.AuthorityProvider ||
 				child.SyntheticVersion != b.SyntheticVersion ||
 				child.SourceExpiry != b.SourceExpiry ||
@@ -163,7 +163,7 @@ func auditCanonicalDay(store *history.Store, id string, day time.Time) (canonica
 			policy.ObserveSourceExpiry(domain.Tick{InstrumentID: id, EventTime: b.OpenTime, SourceExpiry: b.SourceExpiry})
 		}
 	}
-	r.WindowStart, r.WindowEnd = policy.InstrumentSessionBounds(id, day.Add(12*time.Hour))
+	r.WindowStart, r.WindowEnd = policy.InstrumentSessionBounds(id, day.Add(12 * time.Hour))
 	for i, tf := range timeframes {
 		r.Lanes = append(r.Lanes, auditCanonicalLane(id, tf, lanes[i], r.WindowStart, r.WindowEnd, policy))
 	}
@@ -187,7 +187,7 @@ func canonicalAuditCLI(args []string, out io.Writer) error {
 		return errors.New("storage root unavailable")
 	}
 	day, err := time.Parse("2006-01-02", args[2])
-	if err != nil || !day.Before(time.Now().UTC().Truncate(24*time.Hour)) {
+	if err != nil || !day.Before(time.Now().UTC().Truncate(24 * time.Hour)) {
 		return errors.New("closed UTC day required")
 	}
 	r, err := auditCanonicalDay(history.New(root), args[1], day)
