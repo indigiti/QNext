@@ -11,6 +11,7 @@ import {
   type CustomIndicator,
 } from './api';
 import { coreRecordingSelection } from './core-recording-profile';
+import { filterStorageDates } from './storage-date-filter';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -1369,16 +1370,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
   from.disabled = to.disabled = period !== 'custom';
-  const cutoff = new Date();
-  cutoff.setUTCDate(cutoff.getUTCDate() - 29);
-  const cutoffDay = cutoff.toISOString().slice(0, 10);
-  const invalidRange = period === 'custom' && !!from.value && !!to.value && from.value > to.value;
-  const visibleDays = invalidRange ? [] : data.days.filter(day => {
-    if (period === 'recent') return day.date >= cutoffDay;
-    if (period === 'older') return day.date < cutoffDay;
-    if (period === 'custom') return (!from.value || day.date >= from.value) && (!to.value || day.date <= to.value);
-    return true;
-  });
+  const { rows: visibleDays, invalidRange } = filterStorageDates(data.days, period, from.value, to.value);
   const selection = document.querySelector<HTMLElement>('#storage-days-selection')!;
   selection.textContent = invalidRange ? 'From date must not be later than To date.' :
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
