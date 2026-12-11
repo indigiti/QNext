@@ -557,10 +557,10 @@ export class OpsAPI {
     return this.request<HistoricalRepairStatusResponse>('/history-repair');
   }
 
-  runHistoricalRepair(days: 3 | 7 | 15 | 30): Promise<HistoricalRepairResult> {
+  runHistoricalRepair(days: 3 | 7 | 15 | 30, markets: string[] = [], intradayOnly = false): Promise<HistoricalRepairResult> {
     return this.request<HistoricalRepairResult>('/history-repair', {
       method: 'POST',
-      body: JSON.stringify({ days }),
+      body: JSON.stringify({ days, markets, intraday_only: intradayOnly }),
     });
   }
 
