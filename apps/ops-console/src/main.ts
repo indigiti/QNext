@@ -306,7 +306,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Candles</p>
             <h2>Enabled timeframes</h2>
-            <p class="muted">15s and 30s are tick-built. 1m is the protected canonical source. Higher intraday/day intervals are rolled up from 1m; disabled intervals are not continuously built or stored.</p>
+            <p class="muted">Core live formation. 15s/30s derive from 5s; 1m is protected for recovery and rollups.</p>
           </div>
           <button id="reload-candle-timeframes" class="secondary">Reload</button>
         </div>
@@ -315,7 +315,7 @@ root.innerHTML = `
           <button id="candle-defaults" class="secondary">Use defaults</button>
           <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
           <button id="save-candle-timeframes">Save & restart</button>
-          <span class="muted">1m is locked ON for recovery. The core recording preset adds 1s and 5s to the currently enabled intervals; it does not enable new markets, change retention, or change the separate chart display menu.</span>
+          <span class="muted">Preset adds 1s/5s/1m without changing markets, retention or chart visibility.</span>
         </div>
       </section>
 
@@ -324,7 +324,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Chart Display</p>
             <h2>Enabled timeframes</h2>
-            <p class="muted">Controls only the chart timeframe menu. A chart timeframe can be shown only when its Candle Formation timeframe is enabled.</p>
+            <p class="muted">Display only. Visible intervals must be enabled in Candle Formation.</p>
           </div>
           <button id="reload-chart-timeframes" class="secondary">Reload</button>
         </div>
@@ -332,7 +332,7 @@ root.innerHTML = `
         <div class="actions">
           <button id="chart-defaults" class="secondary">Use defaults</button>
           <button id="save-chart-timeframes">Save & restart</button>
-          <span class="muted">Hidden chart intervals remain available for later display if Candle Formation is enabled.</span>
+          <span class="muted">Hiding an interval does not stop recording.</span>
         </div>
       </section>
 
@@ -2142,18 +2142,16 @@ document.querySelector('#candle-core-profile')!.addEventListener('click', () => 
   const inputs = Array.from(grid.querySelectorAll<HTMLInputElement>('input[name="candle-timeframe"]'));
   const selection = coreRecordingSelection(inputs.map(input => input.value), inputs.filter(input => input.checked || input.dataset.protected === 'true').map(input => input.value));
   if (!selection) {
-    toast('The deployed candle configuration does not expose all three core intervals.', true);
+    toast('Core intervals unavailable.', true);
     return;
   }
-  const enabled = new Set(selection);
   for (const input of inputs) {
-    if (!input.checked && enabled.has(input.value)) {
+    if (!input.checked && selection.includes(input.value)) {
       input.checked = true;
-      const label = input.closest<HTMLLabelElement>('.market-toggle')?.querySelector('small');
-      if (label) label.textContent = 'ENABLED / PENDING SAVE';
+      input.dispatchEvent(new Event('change'));
     }
   }
-  toast('Core recording profile selected. Review the selection and use Save & restart to apply. Chart display is configured separately.');
+  toast('Preset selected. Review and Save & restart.');
 });
 document.querySelector('#save-candle-timeframes')!.addEventListener('click', async () => {
   try {
