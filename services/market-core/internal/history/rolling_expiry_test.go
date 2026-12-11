@@ -18,7 +18,7 @@ func TestRollingExpiryBoundaryAndWriteGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	cutoff := now.Truncate(24 * time.Hour).AddDate(0, 0, -29)
+	cutoff := now.Truncate(24*time.Hour).AddDate(0, 0, -29)
 	old := domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "1s",
 		OpenTime: cutoff.Add(-time.Second), CloseTime: cutoff,
 		Open: 100, High: 100, Low: 100, Close: 100, Final: true}
