@@ -26,6 +26,8 @@ try {
     $policy->save(['archive_enabled' => true, 'option_sampling' => '15s', 'confirm' => 'APPLY STORAGE POLICY'], false);
     storagePolicyAssert($policy->read()['archive_enabled'] === true);
     storagePolicyAssert($policy->read()['option_sampling'] === '15s');
+    $policy->save(['option_sampling' => 'off', 'confirm' => 'APPLY STORAGE POLICY'], false);
+    storagePolicyAssert($policy->read()['option_sampling'] === 'off');
     $policy->save(['raw_days' => 15, 'log_rotation_enabled' => true, 'confirm' => 'APPLY STORAGE POLICY'], true);
     storagePolicyAssert($policy->read()['raw_days'] === 15);
     storagePolicyAssert($policy->status()['state'] === 'NOT_RUN');
