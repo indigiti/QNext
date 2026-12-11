@@ -1418,9 +1418,9 @@ function renderStorageDays(data: StorageDayInventory): void {
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
-  recycle.disabled = !manual || storageMutationPending || report?.state === 'QUEUED' || report?.state === 'RUNNING';
+  recycle.disabled = !manual || storageMutationPending || (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING'));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
-  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${report.state === 'QUEUED' ? ' Processes in stopped maintenance batches; does not stop feeds.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Runs in stopped maintenance; no automatic service stop.';
+  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${report.state === 'QUEUED' ? (data.manual_pending === false ? ' Request expired; submit again.' : ' Processes in stopped maintenance batches; does not stop feeds.') : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Runs in stopped maintenance; no automatic service stop.';
   if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
