@@ -30,7 +30,7 @@ type ViewMeta = {
 
 const views: Record<View, ViewMeta> = {
   dashboard: {
-    title: 'Dashboard',
+    title: 'Control Centre',
     description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
   },
   market: {
@@ -38,7 +38,7 @@ const views: Record<View, ViewMeta> = {
     description: 'Live feed, browser transport, active markets and current-day canonical 5s health.',
   },
   candles: {
-    title: 'Candles & History',
+    title: 'Repair & History',
     description: 'Candle formation, chart-visible intervals and historical recovery controls.',
   },
   synthetic: {
@@ -83,46 +83,37 @@ const views: Record<View, ViewMeta> = {
   },
 };
 
+// Keep the specialist route identities for deep links, module ownership and
+// route-scoped polling. Expose only five primary workspaces.
 const navGroups: Array<{ label: string; items: Array<{ view: View; label: string; icon: string }> }> = [
-  {
-    label: 'Overview',
-    items: [
-      { view: 'dashboard', label: 'Dashboard', icon: '▦' },
-    ],
-  },
-  {
-    label: 'Market data & quality',
-    items: [
-      { view: 'market', label: 'Live Market & 5s', icon: '◉' },
-      { view: 'candles', label: 'Candles & History', icon: '▥' },
-      { view: 'synthetic', label: 'Synthetic Research', icon: '◇' },
-    ],
-  },
-  {
-    label: 'Strategies & research',
-    items: [
-      { view: 'indicators', label: 'Indicators & Pine', icon: '⌁' },
-      { view: 'lab', label: 'Intelligence Lab', icon: '◈' },
-      { view: 'intelligence', label: 'Quant Intelligence', icon: '◫' },
-    ],
-  },
-  {
-    label: 'System operations',
-    items: [
-      { view: 'runtime', label: 'Runtime & services', icon: '⚡' },
-      { view: 'storage', label: 'Data Storage', icon: '▤' },
-      { view: 'diagnostics', label: 'Logs & diagnostics', icon: '▤' },
-      { view: 'releases', label: 'Releases & rollback', icon: '⬆' },
-    ],
-  },
-  {
-    label: 'Administration',
-    items: [
-      { view: 'settings', label: 'Workspace & brokers', icon: '⚙' },
-      { view: 'security', label: 'Security', icon: '◆' },
-    ],
-  },
+  { label: 'Control Centre', items: [
+    { view: 'dashboard', label: 'Dashboard', icon: '▦' },
+  ] },
+  { label: 'Market & Data Manager', items: [
+    { view: 'market', label: 'Live Market & 5s', icon: '◉' },
+    { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
+    { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
+  ] },
+  { label: 'Research', items: [
+    { view: 'indicators', label: 'Indicators & Pine', icon: '⌁' },
+    { view: 'lab', label: 'Intelligence Lab', icon: '◈' },
+    { view: 'intelligence', label: 'Quant Intelligence', icon: '◫' },
+  ] },
+  { label: 'System Operations', items: [
+    { view: 'runtime', label: 'Runtime & services', icon: '⚡' },
+    { view: 'diagnostics', label: 'Logs & diagnostics', icon: '▤' },
+    { view: 'releases', label: 'Releases & rollback', icon: '⬆' },
+  ] },
+  { label: 'Settings', items: [
+    { view: 'settings', label: 'Workspace & brokers', icon: '⚙' },
+    { view: 'security', label: 'Security', icon: '◆' },
+  ] },
 ];
+
+function workspaceFor(view: View): View {
+  return navGroups.find(group => group.items.some(item => item.view === view))?.items[0].view ?? 'dashboard';
+}
 
 function html(value: unknown): string {
   return String(value ?? '')
@@ -216,9 +207,11 @@ function navIcon(view: View): string {
 }
 
 const opsAreas: Array<{ view: View; label: string; detail: string; glyph: string; tone: string }> = [
-  { view: 'market', label: 'Market Data', detail: 'Live feeds & candles', glyph: '◉', tone: 'sky' },
+  { view: 'dashboard', label: 'Control Centre', detail: 'Live system health', glyph: '▦', tone: 'sky' },
+  { view: 'market', label: 'Market Data', detail: 'Data manager, repair & cleanup', glyph: '◉', tone: 'sky' },
   { view: 'indicators', label: 'Research', detail: 'Pine & intelligence', glyph: '⌁', tone: 'lime' },
-  { view: 'runtime', label: 'Operations', detail: 'Services & releases', glyph: '↗', tone: 'coral' },
+  { view: 'runtime', label: 'Operations', detail: 'Services, logs & releases', glyph: '↗', tone: 'coral' },
+  { view: 'settings', label: 'Settings', detail: 'Configuration & security', glyph: '⚙', tone: 'sky' },
 ];
 
 // These are navigation shortcuts, not separate accounts/workspaces.
@@ -227,7 +220,7 @@ function areaMarkup(): string {
   return opsAreas.map((area) => `
     <button type="button" class="ops-area-item" data-ops-area="${area.view}"
       aria-label="Open ${html(area.label)}" title="${html(area.detail)}" aria-pressed="false">
-      <span class="ops-area-icon ops-area-${area.tone}" aria-hidden="true">${html(area.glyph)}</span>
+      <span class="ops-area-icon ops-area-${area.tone}" aria-hidden="true">${navIcon(area.view)}</span>
       <span class="ops-area-copy"><strong>${html(area.label)}</strong><small>${html(area.detail)}</small></span>
     </button>
   `).join('');
@@ -235,7 +228,7 @@ function areaMarkup(): string {
 
 function navMarkup(): string {
   return navGroups.map((group) => `
-    <div class="ops-nav-group">
+    <div class="ops-nav-group" data-ops-group="${group.items[0].view}">
       <div class="ops-nav-label">${html(group.label)}</div>
       ${group.items.map((item) => `
         <button type="button" class="ops-nav-item" data-ops-nav="${item.view}" data-search="${html(`${group.label} ${item.label}`.toLowerCase())}" title="${html(item.label)}" aria-label="${html(item.label)}">
@@ -276,7 +269,7 @@ function installShell(): void {
       <button type="button" id="ops-sidebar-close" class="ops-sidebar-close" aria-label="Close navigation">×</button>
     </div>
     <div class="ops-area-switcher" aria-label="QNeXT areas">
-      <p class="ops-area-label">AREAS</p>
+      <p class="ops-area-label">WORKSPACES</p>
       ${areaMarkup()}
     </div>
     <label class="ops-search" for="ops-nav-search">
@@ -628,14 +621,14 @@ function applyView(view: View, updateHash: boolean): void {
   });
 
   // The area switcher represents navigation groups, not tenant selection.
-  const currentArea: View = ['market', 'candles', 'synthetic'].includes(view) ? 'market'
-    : ['indicators', 'intelligence', 'lab'].includes(view) ? 'indicators' : 'runtime';
+  const currentArea = workspaceFor(view);
   document.querySelectorAll<HTMLButtonElement>('[data-ops-area]').forEach((button) => {
     const selected = button.dataset.opsArea === currentArea;
     button.classList.toggle('active', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
 
+  syncWorkspaceNavigation();
   const heading = document.querySelector<HTMLElement>('.ops-page-heading');
   if (heading) {
     const eyebrow = heading.querySelector<HTMLElement>('.eyebrow');
@@ -702,6 +695,29 @@ function setDockCollapsed(collapsed: boolean, remember = true): void {
   }
 }
 
+function syncWorkspaceNavigation(): void {
+  const sidebar = document.getElementById('ops-sidebar');
+  if (!sidebar) return;
+  const query = (sidebar.querySelector<HTMLInputElement>('#ops-nav-search')?.value ?? '').trim().toLowerCase();
+  const active = workspaceFor((document.body.dataset.opsView as View) || 'dashboard');
+  let visible = 0;
+  sidebar.querySelectorAll<HTMLElement>('.ops-nav-group').forEach(group => {
+    const contextual = active !== 'dashboard' && group.dataset.opsGroup === active;
+    let matching = 0;
+    group.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach(button => {
+      button.hidden = Boolean(query) && !(button.dataset.search ?? '').includes(query);
+      if (!button.hidden) matching++;
+    });
+    group.hidden = query ? matching === 0 : !contextual;
+    if (!group.hidden) visible += matching;
+  });
+  const feedback = sidebar.querySelector<HTMLElement>('#ops-nav-search-feedback');
+  if (feedback) {
+    feedback.hidden = !query || visible !== 0;
+    feedback.textContent = query && visible === 0 ? 'No matching admin sections' : '';
+  }
+}
+
 function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTMLElement): void {
   const activateFromSidebar = (view: View): void => {
     const wasMobileOpen = sidebar.classList.contains('open');
@@ -716,12 +732,18 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
   sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-area]').forEach((button) => {
     button.addEventListener('click', () => {
       const view = button.dataset.opsArea as View;
-      if (views[view]) activateFromSidebar(view);
+      if (views[view]) {
+        const filter = sidebar.querySelector<HTMLInputElement>('#ops-nav-search');
+        if (filter) filter.value = '';
+        activateFromSidebar(view);
+      }
     });
   });
   sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach((button) => {
     button.addEventListener('click', () => {
       const view = button.dataset.opsNav as View;
+      const filter = sidebar.querySelector<HTMLInputElement>('#ops-nav-search');
+      if (filter) filter.value = '';
       activateFromSidebar(view);
     });
   });
@@ -744,26 +766,10 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     search?.select();
   };
   commandButton?.addEventListener('click', focusSearch);
-  search?.addEventListener('input', () => {
-    const query = search.value.trim().toLowerCase();
-    let visible = 0;
-    sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach((button) => {
-      button.hidden = Boolean(query) && !(button.dataset.search ?? '').includes(query);
-      if (!button.hidden) visible++;
-    });
-    sidebar.querySelectorAll<HTMLElement>('.ops-nav-group').forEach((group) => {
-      const anyVisible = Array.from(group.querySelectorAll<HTMLButtonElement>('[data-ops-nav]')).some((item) => !item.hidden);
-      group.hidden = !anyVisible;
-    });
-    const feedback = sidebar.querySelector<HTMLElement>('#ops-nav-search-feedback');
-    if (feedback) {
-      feedback.hidden = !query || visible !== 0;
-      feedback.textContent = query && visible === 0 ? 'No matching admin sections' : '';
-    }
-  });
+  search?.addEventListener('input', syncWorkspaceNavigation);
   search?.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
-    const first = Array.from(sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-nav]')).find((button) => !button.hidden);
+    const first = Array.from(sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-nav]')).find((button) => !button.hidden && !button.closest('[hidden]'));
     first?.click();
   });
 
