@@ -216,10 +216,17 @@ def post_close_retirement_ready(root, p, now, helpers):
             if len(raw) > 4 * 1024 * 1024:
                 return False
             feed = json.loads(raw)
-            return isinstance(feed, dict) and feed.get("option_recording") == "off"
+            if not isinstance(feed, dict) or feed.get("option_recording") != "off":
+                return False
+            session = feed.get("telemetry", {}).get("system_flow", {}).get("market_session", {})
+            local_day = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()
+            return (session.get("date_ist") == local_day
+                    and session.get("cash_phase") in ("CLOSED", "OUTSIDE_SESSION")
+                    and isinstance(session.get("certified_until"), str)
+                    and local_day < session["certified_until"])
         finally:
             conn.close()
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
         return False
 
 
@@ -249,7 +256,11 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
                     return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
             else:
                 helpers["check_offline"](root / "run")
-            result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now)
+            def guard():
+                if post_close and not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
+                    raise ValueError("post-close retirement prerequisites changed before unlink")
+            result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now,
+                                          before_retire=guard if post_close else None)
             return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
                     "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512, **result}
     return {"state": "NO_STAGED_ARCHIVE"}
