@@ -21,6 +21,21 @@ class MaintenanceTests(unittest.TestCase):
         self.now = dt.datetime(2026, 12, 8, 16, tzinfo=dt.timezone.utc)
         self.helpers = maintenance.archive_helpers()
 
+    def certify_candles(self, source, interval="1s"):
+        import hashlib
+        directory = self.root / "config/research-candle-certificates"
+        directory.mkdir(exist_ok=True)
+        payload = source.read_bytes()
+        receipt = {"schema": "QNEXT.RESEARCH.CANDLE_CERTIFICATE/1", "day": source.stem,
+                   "interval": interval, "source_sha256": hashlib.sha256(payload).hexdigest(),
+                   "source_bytes": len(payload), "historical_scope_verified": True,
+                   "volume_authority_verified": True, "recovery_dependencies_verified": True,
+                   "instruments": {"QNEXT:NIFTY-SYN": {"1s": "VERIFIED", "5s": "VERIFIED", "1m": "VERIFIED"},
+                                   "QNEXT:NIFTY-SYN+": {"1s": "VERIFIED", "5s": "VERIFIED", "1m": "VERIFIED"}}}
+        path = directory / (source.stem + "-" + interval + ".json")
+        path.write_text(json.dumps(receipt))
+        return path
+
     def test_policy_defaults_and_invalid_values(self):
         self.assertIsNone(maintenance.policy(self.root)["raw_days"])
         path = self.root / "config/storage-policy.json"
@@ -79,6 +94,16 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(report["state"], "BACKED_UP_AWAITING_OFFLINE")
             self.assertTrue(source.exists())
             report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+            self.assertEqual(report["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.assertTrue(source.exists())
+            receipt = self.certify_candles(source)
+            data = json.loads(receipt.read_text())
+            data["instruments"]["QNEXT:NIFTY-SYN"]["1s"] = "MISSING"
+            receipt.write_text(json.dumps(data))
+            self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.assertTrue(source.exists())
+            self.certify_candles(source)
+            report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
             self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
         self.assertFalse(source.exists())
         self.assertTrue(backup.exists())
@@ -115,6 +140,9 @@ class MaintenanceTests(unittest.TestCase):
         backup = self.root / "backup.gz"
         with patch.object(maintenance, "research_backup_path", return_value=backup):
             maintenance.research_pass(self.root, p, self.now, self.helpers)
+            with patch.object(maintenance, "post_close_retirement_ready", return_value=True):
+                self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.certify_candles(source)
             with patch.object(maintenance, "post_close_retirement_ready", side_effect=[True, True, False]):
                 with self.assertRaises(ValueError):
                     maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)
