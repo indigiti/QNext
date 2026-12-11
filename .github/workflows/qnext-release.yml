@@ -290,6 +290,20 @@ jobs:
           mkdir -p release/private/ops-api
           cp -a services/ops-api/bootstrap.php services/ops-api/public services/ops-api/src release/private/ops-api/
 
+          # Package PHP tokens without development whitespace/comments. Keep
+          # the repository source readable and certify the exact shipped code.
+          while IFS= read -r -d '' php_file; do
+            php -w "$php_file" > "${php_file}.packed"
+            test -s "${php_file}.packed"
+            php -l "${php_file}.packed" >/dev/null
+            mv "${php_file}.packed" "$php_file"
+          done < <(find release/private/ops-api -type f -name '*.php' -print0)
+          packed_ops_test="$(mktemp -d)"
+          cp -a release/private/ops-api/. "$packed_ops_test/"
+          cp -a services/ops-api/tests "$packed_ops_test/"
+          php "$packed_ops_test/tests/smoke.php"
+          rm -rf "$packed_ops_test"
+
           cp config/q1-market.example.json release/private/config/q1-market.example.json
           cp config/qnext-direct-feeds.example.json release/private/config/qnext-direct-feeds.example.json
           cp config/q3-resilience.example.json release/private/config/q3-resilience.example.json
