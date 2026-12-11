@@ -1062,6 +1062,7 @@ function updatePolicyButtons(): void {
   const verified = mode === 'verify' && job?.mode === 'verify' && job?.run === savedPolicy?.policy.chart_cleanup_run && job?.state === 'COMPLETE' && Number(job?.verified) > 0;
   policyVerify.disabled = unavailable || mode !== 'off';
   policyCancel.disabled = unavailable || mode === 'off';
+  policyCancel.textContent = job?.state === 'COMPLETE' && mode !== 'verify' ? 'Finish cleanup' : 'Cancel cleanup';
   policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || !verified;
   policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : 'Clean unnecessary research';
   policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable || mode !== 'off'; });
@@ -1092,9 +1093,9 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const job = maintenance.chart_cleanup as Record<string, unknown> | undefined;
   const mode = p.chart_cleanup ?? 'off';
   const current = job?.run === p.chart_cleanup_run && job?.mode === mode;
-  const report = current ? job : undefined;
-  document.getElementById('policy-verification')!.textContent = mode === 'off' ? 'Click Stop & verify candles to check historical coverage.' : !report ? 'Queued. Wait for the stopped maintenance worker; refresh status.' : `${report.state}: ${report.scanned ?? 0} checked, ${report.verified ?? 0} verified, ${report.held ?? 0} held. ${report.last ?? ''}`;
-  document.getElementById('policy-cleanup-result')!.textContent = report && mode !== 'verify' ? `Net archive conversion savings: ${formatStorageBytes(Number(report.reclaimed_bytes ?? 0))}. Filesystem free: ${formatStorageBytes(Number(report.before_free_bytes))} → ${formatStorageBytes(Number(report.after_free_bytes ?? report.before_free_bytes))}. ${report.state}` : 'No cleanup completed for this run.';
+  const report = current || mode === 'off' ? job : undefined;
+  document.getElementById('policy-verification')!.textContent = mode === 'off' ? 'Click Stop & verify candles to check historical coverage.' : !report ? 'Queued. Wait for the stopped maintenance worker; refresh status.' : `${report.state}: ${report.scanned ?? 0} checked, ${report.verified ?? 0} verified, ${report.held ?? 0} held. Verified source: ${formatStorageBytes(Number(report.verified_bytes ?? 0))}. ${report.last ?? ''}`;
+  document.getElementById('policy-cleanup-result')!.textContent = report && (report.mode === 'local' || report.mode === 'external') ? `Net archive conversion savings: ${formatStorageBytes(Number(report.reclaimed_bytes ?? 0))}. Filesystem free: ${formatStorageBytes(Number(report.before_free_bytes))} → ${formatStorageBytes(Number(report.after_free_bytes ?? report.before_free_bytes))}. ${report.state}` : 'No cleanup completed for this run.';
   const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
     : p.research_auto_retire ? maintenance.research_post_close_certified === true && p.option_sampling === 'off' ? 'Cleanup enabled: after 17:00 IST, subject to active recording OFF and verified backups.' : 'Cleanup enabled: requires stopped window until after-close certification and recording OFF.'
@@ -1168,7 +1169,7 @@ policyReclaim.addEventListener('click', () => {
 });
 policyCancel.addEventListener('click', () => {
   if (!savedPolicy || policyBusy) return;
-  void savePolicy({ ...savedPolicy.policy, chart_cleanup: 'off', chart_cleanup_run: '' }, 'Cleanup cancelled. Previously verified archives remain.');
+  void savePolicy({ ...savedPolicy.policy, chart_cleanup: 'off', chart_cleanup_run: '' }, 'Cleanup closed. Previously verified archives remain; use Restart to resume feeds.');
 });
 policyRestart.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;

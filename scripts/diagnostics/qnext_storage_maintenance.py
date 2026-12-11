@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit",
@@ -728,7 +729,16 @@ def main():
         p = policy(root)
         now = dt.datetime.now(dt.timezone.utc)
         if args.action == "chart-cleanup":
-            chart_cleanup(root, p, now, args.market_core, archive_helpers())
+            if p["chart_cleanup"] == "off":
+                return 0
+            started = time.monotonic()
+            helpers = archive_helpers()
+            for _ in range(8):
+                chart_cleanup(root, p, now, args.market_core, helpers)
+                with helpers["regular_open"](root / "run/chart-cleanup.json") as handle:
+                    progress = json.loads(handle.read(65536))
+                if progress.get("state") == "COMPLETE" or time.monotonic() - started > 25 or policy(root) != p:
+                    break
             return 0
         if args.action == "audit-research-day":
             report = audit_research_day(root, args.interval, args.day, args.instrument,
