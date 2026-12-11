@@ -721,7 +721,7 @@ body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-m
 /* Compact operations navigation. Preserve old route-specific card styles. */
 body.ops-shell-ready .ops-nav-group[hidden],
 body.ops-shell-ready .ops-nav-item[hidden] { display: none !important; }
-body.ops-shell-ready .ops-compact-title { font-size: .95rem; margin: 0; padding: .25rem .65rem; }
+body.ops-shell-ready .ops-compact-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 body.ops-shell-ready .ops-screen-frame { min-height: 0; }
 body.ops-shell-ready .storage-advanced { margin: .65rem 0; padding: .65rem; border: 1px solid currentColor; border-radius: 8px; }
 body.ops-shell-ready .storage-advanced > summary { cursor: pointer; font-weight: 600; }
