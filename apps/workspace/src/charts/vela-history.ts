@@ -50,6 +50,8 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
       let inFlight = false;
       let retryAt = 0;
       let generation = 0;
+      let requestSerial = 0;
+      let continuationBudget = 0;
       let disposed = false;
       let pendingRange: { from: number; to: number } | undefined;
       const marketKey = () => JSON.stringify([chart.market.symbol, chart.market.timeframe]);
@@ -64,21 +66,76 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
         inFlight = false;
       };
 
+      const nearEdge = (range: { from: number; to: number } | undefined, edge: number | null): boolean => {
+        if (!range || edge === null || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return false;
+        const width = range.to - range.from;
+        return width > 0 && range.from <= edge + width * 0.65;
+      };
+      const refreshEdge = (): number | null => {
+        const edge = loadedEdge();
+        if (edge !== null) oldest = oldest === null ? edge : Math.min(oldest, edge);
+        return oldest;
+      };
+      const scheduleExtension = () => {
+        if (disposed || identity !== marketKey() || inFlight || Date.now() < retryAt ||
+            chart.replay?.state?.active || timers.has(chart)) return;
+        const requestedGeneration = generation;
+        timers.set(chart, setTimeout(() => {
+          timers.delete(chart);
+          if (disposed || requestedGeneration !== generation || identity !== marketKey() ||
+              inFlight || Date.now() < retryAt || chart.replay?.state?.active) return;
+          if (!nearEdge(pendingRange, refreshEdge())) return;
+          const requested = Math.max(depth, chart.market.bars ?? VELA_INITIAL_HISTORY);
+          // Keep the native Vela depth and memory cap. A same-depth request is a no-op.
+          const target = nextVelaHistoryDepth(requested);
+          if (target <= requested || target > VELA_MAX_HISTORY) return;
+          const serial = ++requestSerial;
+          beforeLoad = lastLoaded;
+          depth = target;
+          inFlight = true;
+          void chart.setMarket({ bars: target }).then(async () => {
+            await chart.historyComplete?.();
+            if (disposed || requestedGeneration !== generation || serial !== requestSerial ||
+                identity !== marketKey()) return;
+            if (inFlight) deferRetry(5_000);
+          }).catch((error) => {
+            if (disposed || requestedGeneration !== generation || serial !== requestSerial ||
+                identity !== marketKey()) return;
+            continuationBudget = 0;
+            deferRetry(5_000);
+            console.warn('QNext Vela historical pan load failed', error);
+          });
+        }, 140));
+      };
+
       const disposers = [
         chart.on('history:complete', (event) => {
           if (identity !== marketKey()) return;
           const previousOldest = oldest;
+          const wasInFlight = inFlight;
           oldest = Number.isFinite(event.oldestTime) && event.oldestTime > 0
             ? event.oldestTime : loadedEdge();
-          const progressed = event.barsLoaded > beforeLoad ||
-            (oldest !== null && previousOldest !== null && oldest < previousOldest);
-          if (event.reason === 'aborted') deferRetry(5_000);
-          else if (event.reason === 'genesis' || (inFlight && !progressed)) deferRetry(30_000);
-          else { retryAt = 0; inFlight = false; }
+          const older = oldest !== null && previousOldest !== null && oldest < previousOldest;
+          const progressed = event.barsLoaded > beforeLoad || older;
+          if (event.reason === 'aborted') { continuationBudget = 0; deferRetry(5_000); }
+          else if (event.reason === 'genesis' || (inFlight && !progressed)) {
+            continuationBudget = 0;
+            deferRetry(30_000);
+          } else { retryAt = 0; inFlight = false; }
           lastLoaded = event.barsLoaded;
+          // One bounded follow-up after genuine older-data progress. This
+          // fills a still-visible left margin without requiring another drag,
+          // but never loops through sparse/empty sessions.
+          if (wasInFlight && older && continuationBudget > 0 && Date.now() >= retryAt &&
+              nearEdge(pendingRange, oldest)) {
+            continuationBudget--;
+            scheduleExtension();
+          }
         }),
         chart.on('market:changed', () => {
           generation++;
+          requestSerial++;
+          continuationBudget = 0;
           identity = marketKey();
           oldest = loadedEdge();
           lastFrom = chart.getVisibleRange?.()?.from;
@@ -93,42 +150,13 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
         chart.on('viewport:changed', (range) => {
           const previous = lastFrom;
           lastFrom = range.from;
-          oldest = loadedEdge() ?? oldest;
+          refreshEdge();
           pendingRange = range;
           if (disposed || identity !== marketKey() || inFlight || Date.now() < retryAt ||
-              chart.replay?.state?.active || !shouldFetchOlderVela(range, previous, oldest)) return;
-          // Coalesce rather than restarting the timer on every pointer movement.
-          // A continuous drag must not starve the history request.
-          if (timers.has(chart)) return;
-          const requestedGeneration = generation;
-          timers.set(chart, setTimeout(() => {
-            timers.delete(chart);
-            if (disposed || requestedGeneration !== generation || identity !== marketKey() ||
-                inFlight || Date.now() < retryAt || chart.replay?.state?.active) return;
-            const current = pendingRange;
-            const edge = loadedEdge() ?? oldest;
-            if (!current || edge === null || current.from > edge + (current.to - current.from) * 0.65) return;
-            const requested = Math.max(depth, chart.market.bars ?? VELA_INITIAL_HISTORY);
-            // A same-depth setMarket is a no-op in Vela. Each attempt must
-            // request a distinct depth, even after a recoverable error.
-            const target = nextVelaHistoryDepth(requested);
-            if (target <= requested || target > VELA_MAX_HISTORY) return;
-            beforeLoad = lastLoaded;
-            depth = target;
-            inFlight = true;
-            // The native extension preserves the viewport and deduplicates
-            // the previous boundary; never pass a sampled visibleRange.
-            void chart.setMarket({ bars: target }).then(async () => {
-              // setMarket resolves at first paint; completion is per-load.
-              await chart.historyComplete?.();
-              if (disposed || requestedGeneration !== generation || identity !== marketKey()) return;
-              if (inFlight) deferRetry(5_000);
-            }).catch((error) => {
-              if (disposed || requestedGeneration !== generation || identity !== marketKey()) return;
-              deferRetry(5_000);
-              console.warn('QNext Vela historical pan load failed', error);
-            });
-          }, 140));
+              chart.replay?.state?.active || !shouldFetchOlderVela(range, previous, oldest) ||
+              timers.has(chart)) return;
+          continuationBudget = 1;
+          scheduleExtension();
         }),
       ];
       attachments.set(chart, [...disposers, () => { disposed = true; generation++; cancelTimer(); }]);
