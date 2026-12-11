@@ -8,78 +8,23 @@ export type ScreenRoute =
 
 export type ScreenPlan = {
   route: ScreenRoute;
-  number: string;
-  group: string;
   title: string;
-  summary: string;
-  scope: string;
   tone: 'sky' | 'lime' | 'coral' | 'violet';
-  related: readonly { route: ScreenRoute; label: string }[];
 };
 
-// Route content names genuine QNext functions. No simulated KPIs or
-// provider-health claims appear on these static scaffolds.
 export const screenPlans: readonly ScreenPlan[] = [
-  { route: 'market', number: '01', group: 'Market data / Live',
-    title: 'Market data, without guesswork.',
-    summary: 'Monitor provider streams, futures-volume authority, browser transport and the indexes currently enabled for live calculations.',
-    scope: 'Live feeds & subscriptions', tone: 'sky',
-    related: [{ route: 'candles', label: 'Candle formation' }, { route: 'synthetic', label: 'SYN+ quality' }] },
-  { route: 'candles', number: '02', group: 'Market data / History',
-    title: 'Candles & history.',
-    summary: 'Configure canonical formation, chart-visible intervals and source-aware historical recovery from one consistent workspace.',
-    scope: 'Formation, display & repair', tone: 'sky',
-    related: [{ route: 'market', label: 'Live feed' }, { route: 'storage', label: 'Storage' }] },
-  { route: 'synthetic', number: '03', group: 'Market data / Synthetic',
-    title: 'Synthetic intelligence.',
-    summary: 'Inspect SYN+ snapshots, volume attribution and isolated paper evaluation without confusing synthetic price with traded volume.',
-    scope: 'SYN+ research and paper', tone: 'lime',
-    related: [{ route: 'market', label: 'Feed authority' }, { route: 'lab', label: 'Research lab' }] },
-  { route: 'indicators', number: '04', group: 'Research / Indicators',
-    title: 'Build better signals.',
-    summary: 'Search your indicator library, edit Pine v6 source and manage native scripts while leaving live chart execution isolated.',
-    scope: 'Library & Pine editor', tone: 'lime',
-    related: [{ route: 'lab', label: 'Intelligence Lab' }, { route: 'candles', label: 'Timeframes' }] },
-  { route: 'lab', number: '05', group: 'Research / Experimentation',
-    title: 'Experiment with discipline.',
-    summary: 'Run isolated research, inspect challenger results and respect certification boundaries before anything reaches trading charts.',
-    scope: 'Research & certification', tone: 'violet',
-    related: [{ route: 'intelligence', label: 'Quant lifecycle' }, { route: 'indicators', label: 'Indicators' }] },
-  { route: 'intelligence', number: '06', group: 'Research / Quant',
-    title: 'Models under control.',
-    summary: 'Review data, candidates, evaluation gates and production promotion or rollback with explicit model provenance.',
-    scope: 'Candidates & promotion gates', tone: 'violet',
-    related: [{ route: 'lab', label: 'Intelligence Lab' }, { route: 'diagnostics', label: 'Diagnostics' }] },
-  { route: 'runtime', number: '07', group: 'Operations / Services',
-    title: 'Keep Market Core in control.',
-    summary: 'Inspect service state and run lifecycle or smoke-test actions. Service changes operate through the existing protected API.',
-    scope: 'Privileged service controls', tone: 'coral',
-    related: [{ route: 'market', label: 'Feed health' }, { route: 'diagnostics', label: 'Logs' }] },
-  { route: 'storage', number: '08', group: 'Operations / Storage',
-    title: 'Know where your data lives.',
-    summary: 'Review disk usage, raw retention and canonical symbol-day inventory. File health does not prove candle or volume integrity.',
-    scope: 'Capacity & retention', tone: 'sky',
-    related: [{ route: 'candles', label: 'Candle history' }, { route: 'diagnostics', label: 'Diagnostics' }] },
-  { route: 'diagnostics', number: '09', group: 'Operations / Diagnostics',
-    title: 'Find the failure path.',
-    summary: 'Inspect runtime telemetry and recent logs before deciding whether an issue belongs to a provider, Market Core or the browser.',
-    scope: 'Runtime telemetry & logs', tone: 'coral',
-    related: [{ route: 'runtime', label: 'Market Core' }, { route: 'market', label: 'Live streams' }] },
-  { route: 'releases', number: '10', group: 'Operations / Deployments',
-    title: 'Deploy with a way back.',
-    summary: 'Inspect the installed release, activate a reviewed package or roll back through existing deployment controls.',
-    scope: 'Privileged deployment actions', tone: 'coral',
-    related: [{ route: 'runtime', label: 'Runtime' }, { route: 'diagnostics', label: 'Release diagnostics' }] },
-  { route: 'settings', number: '11', group: 'Administration / Configuration',
-    title: 'Your workspace, configured.',
-    summary: 'Control workspace preferences, protected broker credentials and Market Core configuration with distinct, clearly labelled actions.',
-    scope: 'Workspace & broker configuration', tone: 'lime',
-    related: [{ route: 'security', label: 'Security' }, { route: 'market', label: 'Enabled markets' }] },
-  { route: 'security', number: '12', group: 'Administration / Security',
-    title: 'Access stays protected.',
-    summary: 'Review administrator access and recovery controls. Protected actions remain behind the existing authenticated API.',
-    scope: 'Identity & access controls', tone: 'violet',
-    related: [{ route: 'settings', label: 'Settings' }, { route: 'diagnostics', label: 'Audit diagnostics' }] },
+  { route: 'market', title: 'Live market & subscriptions', tone: 'sky' },
+  { route: 'candles', title: 'Repair & candle settings', tone: 'sky' },
+  { route: 'synthetic', title: 'SYN+ health & evaluation', tone: 'lime' },
+  { route: 'indicators', title: 'Indicators & Pine', tone: 'lime' },
+  { route: 'lab', title: 'Intelligence Lab', tone: 'violet' },
+  { route: 'intelligence', title: 'Quant models', tone: 'violet' },
+  { route: 'runtime', title: 'Services & runtime', tone: 'coral' },
+  { route: 'storage', title: 'Storage & cleanup', tone: 'sky' },
+  { route: 'diagnostics', title: 'Diagnostics & logs', tone: 'coral' },
+  { route: 'releases', title: 'Deployment & rollback', tone: 'coral' },
+  { route: 'settings', title: 'Workspace & broker settings', tone: 'lime' },
+  { route: 'security', title: 'Security & access', tone: 'violet' },
 ];
 
 const textSafe = (value: string): string => value.replace(/&/g, '&amp;')
@@ -115,7 +60,7 @@ function createFrame(plan: ScreenPlan): HTMLElement {
   section.setAttribute('aria-labelledby', section.id + '-title');
 
   section.innerHTML = `
-    <h2 class="ops-compact-title" id="${section.id}-title" tabindex="-1">${textSafe(plan.scope)}</h2>
+    <h2 class="ops-compact-title" id="${section.id}-title" tabindex="-1">${textSafe(plan.title)}</h2>
     <div class="ops-screen-toolbar">
       <nav class="ops-screen-sections" aria-label="${textSafe(plan.route)} page sections" hidden></nav>
     </div>
@@ -171,20 +116,17 @@ export function syncScreenPageSections(grid: HTMLElement): void {
     if (nav.dataset.opsSignature === signature) continue;
     nav.dataset.opsSignature = signature;
     nav.replaceChildren();
-    for (const [i, entry] of summary.entries()) {
+    for (const entry of summary) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'ops-section-link';
       button.dataset.opsJump = entry.id;
       button.title = 'Jump to ' + entry.title;
-      const count = document.createElement('span');
-      count.className = 'ops-section-number';
-      count.textContent = String(i + 1).padStart(2, '0');
       const label = document.createElement('span');
       label.textContent = entry.title;
-      button.append(count, label);
+      button.append(label);
       nav.append(button);
     }
-    nav.hidden = summary.length === 0;
+    nav.hidden = summary.length <= 1;
   }
 }

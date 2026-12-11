@@ -87,16 +87,32 @@ root.innerHTML = `
           </div>
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button>
         </div>
-        <div id="storage-health-summary" class="status-grid">Loading storage information…</div>
-        <div id="storage-health-notes" class="muted"></div>
-        <div id="storage-health-categories"></div>
-        <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
-        <details class="storage-advanced"><summary>Automatic cleanup &amp; recording policy</summary>
-        <div class="actions"><button type="button" id="policy-lean" class="secondary" disabled>Prepare lean policy (10 GB target)</button></div>
-        <p class="muted">Lean: optional option snapshots OFF, raw replay 7 days, closed-log archives 7 days. Protected candles and SYN+ journal remain. Review, save and restart deliberately. Back up old raw data before shortening retention.</p>
-        <p class="muted">Research compression stages one closed day, verifies it and retains the original until offline retirement. Raw retention and sampling apply on the next deliberate runtime restart; log rotation only runs when stopped. Capacity alerts are filesystem-wide.</p>
+        <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
+        <div class="storage-task">
+          <h3>1. Stop unnecessary recording</h3>
+          <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
+          <div class="actions">
+            <button type="button" id="policy-stop-recording" disabled>Stop option research recording</button>
+            <button type="button" id="policy-lean" class="secondary" disabled>Apply Lean Mode</button>
+            <button type="button" id="policy-restart" class="secondary" disabled>Restart to activate</button>
+          </div>
+          <p class="muted">SYN, SYN+, live option processing, candles and recovery journals are preserved. Lean Mode also selects 7-day raw/log retention when cleanup is unlocked.</p>
+        </div>
+        <div class="storage-task">
+          <h3>2. Reclaim existing research storage</h3>
+          <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
+          <div class="actions">
+            <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
+            <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
+          </div>
+          <p class="muted">Requires a verified separate backup and an existing stopped maintenance window. This enables the bounded retirement worker; it does not immediately delete files or stop services. Unneeded local archives may still occupy space.</p>
+          <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
+        </div>
+        <p id="policy-message" role="status" aria-live="polite"></p>
+        <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
+        <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
         <div class="status-grid">
-          <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">Disabled</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+          <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
           <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
           <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
@@ -109,8 +125,12 @@ root.innerHTML = `
           <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
           <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
         </div>
-        <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button><button id="policy-refresh" type="button" class="secondary">Refresh maintenance status</button></div>
-        <pre id="policy-output" aria-live="polite">Loading storage policy…</pre>
+        <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
+        <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
+        </details>
+        <details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
+          <div id="storage-health-notes" class="muted"></div>
+          <div id="storage-health-categories"></div>
         </details>
         <details class="storage-advanced"><summary>Unused research experiments &amp; backed-up data</summary>
         <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
@@ -128,6 +148,7 @@ root.innerHTML = `
         </div>
         <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
         </details>
+        <details class="storage-advanced" id="storage-candle-details"><summary>Protected chart history (keep / quarantine)</summary>
         <div class="card-head storage-days-heading">
           <div>
             <p class="eyebrow">Canonical market candles only</p>
@@ -140,6 +161,7 @@ root.innerHTML = `
         </div>
         <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
         <div id="storage-days-list" class="storage-table-wrap"></div>
+        </details>
       </section>
 
       <section class="card span-3" id="diagnostics-card">
@@ -893,17 +915,17 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   const used = data.disk_total_bytes !== null && data.disk_free_bytes !== null
     ? data.disk_total_bytes - data.disk_free_bytes : null;
   const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
+  const full = data.full_inventory;
+  const measured = Boolean(full?.complete && !full.stale);
+  const optional = full?.research_datasets?.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0);
   summary.innerHTML = `
-    <div><span>Storage probe</span><strong>${storageEscape(state)}</strong></div>
-    <div><span>Disk used / total</span><strong>${formatStorageBytes(used)} / ${formatStorageBytes(data.disk_total_bytes)}</strong></div>
-    <div><span>Disk free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong></div>
-    <div><span>Disk utilization</span><strong>${data.disk_used_percent === null ? 'Unavailable' : data.disk_used_percent.toFixed(1) + '%'}</strong></div>
-    <div><span>Scanned files</span><strong>${data.scanned_files.toLocaleString()}</strong></div>
-    <div><span>Scanned storage</span><strong>${formatStorageBytes(data.scanned_bytes)}${data.scan_complete ? '' : ' (partial)'}</strong></div>
-    <div><span>Last modified file</span><strong>${data.last_modified_at ? storageEscape(new Date(data.last_modified_at).toLocaleString()) : 'None observed'}</strong></div>
-    <div><span>PHP filesystem access</span><strong>${data.php_can_read ? 'Read' : 'No read'} / ${data.php_can_write ? 'Write' : 'No write'}</strong></div>`;
+    <div><span>QNeXT local storage</span><strong>${full ? formatStorageBytes(full.total.allocated_bytes) : 'Awaiting inventory'}</strong><small>${measured ? 'Fresh complete inventory' : 'Not certified (partial, stale or missing)'}</small></div>
+    <div><span>10 GB target</span><strong>${!measured || !full ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
+    <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
+    <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
   notes.textContent = [
     ...data.warnings,
+    `Probe: ${state}; disk used ${formatStorageBytes(used)} / ${formatStorageBytes(data.disk_total_bytes)}; files scanned ${data.scanned_files}; scanned bytes ${formatStorageBytes(data.scanned_bytes)}; PHP ${data.php_can_read ? 'read' : 'no read'} / ${data.php_can_write ? 'write' : 'no write'}.`,
     'Capacity is filesystem-wide; scanned bytes are only the inspected QNeXT storage files.',
     'PHP permissions do not prove that Market Core can write.',
     data.scan_complete ? 'Directory scan complete.' : 'Directory scan incomplete: file totals are lower bounds.',
@@ -911,7 +933,6 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   const rows = data.categories.map((c) => `<tr><td>${storageEscape(c.name)}</td><td>${c.scanned_files.toLocaleString()}</td><td>${formatStorageBytes(c.scanned_bytes)}</td><td>${c.last_modified_at ? storageEscape(new Date(c.last_modified_at).toLocaleString()) : '—'}</td></tr>`).join('');
   categories.innerHTML = `<div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Category</th><th>Files scanned</th><th>Bytes scanned</th><th>Latest change</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No files observed.</td></tr>'}</tbody></table></div>`;
 
-  const full = data.full_inventory;
   if (!full) {
     categories.insertAdjacentHTML('beforeend', '<p class="muted">Complete private-root inventory is not available yet. The supervisor runs a separate scan every 15 minutes.</p>');
     return;
@@ -923,12 +944,7 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   categories.insertAdjacentHTML('beforeend', `
     <h3>Full QNeXT private-root inventory</h3>
     <p class="muted">${label}${full.stale ? ' · stale' : ''} · ${storageEscape(new Date(full.checked_at).toLocaleString())}. Metadata only; no deletion. Other mounts and symlinks excluded.</p>
-    <div class="status-grid">
-      <div><span>Private root allocated${full.complete ? '' : ' (partial)'}</span><strong>${formatStorageBytes(full.total.allocated_bytes)}</strong></div>
-      <div><span>10 GB local target</span><strong>${!full.complete || full.stale ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
-      <div><span>Optional option research (not deletion authorization)</span><strong>${full.research_datasets ? formatStorageBytes(full.research_datasets.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0)) : 'Unavailable'}</strong></div>
-      <div><span>Expired raw preview (${full.expired_raw_preview.keep_days} days)</span><strong>${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</strong></div>
-    </div>
+    <p class="muted">Expired raw preview (${full.expired_raw_preview.keep_days} days): ${formatStorageBytes(full.expired_raw_preview.allocated_bytes)}</p>
     ${table(full.depth_two)}
     <h3>Research storage by dataset</h3>
     <p class="muted">SYN+ recovery journal is protected. Option snapshots are separate from live price formation.</p>
@@ -968,7 +984,6 @@ async function loadStorageHealth(): Promise<void> {
   try {
     renderStorageHealth(await api.storageHealth());
     void loadRawRetentionStatus();
-    void loadStoragePolicy();
   } catch (error) {
     document.querySelector<HTMLDivElement>('#storage-health-summary')!.textContent = `Storage monitoring unavailable: ${(error as Error).message}`;
   }
@@ -990,72 +1005,152 @@ const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning'
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
 const policyOutput = document.querySelector<HTMLPreElement>('#policy-output')!;
-let policyActionsEnabled = false;
+type SavedStoragePolicy = Awaited<ReturnType<typeof api.storagePolicy>>;
+let savedPolicy: SavedStoragePolicy | null = null;
+let policyBusy = false;
 const policyLean = document.querySelector<HTMLButtonElement>('#policy-lean')!;
-policyLean.addEventListener('click', () => {
-  if (policySave.disabled) return;
-  policySampling.value = 'off';
-  if (policyActionsEnabled) {
-    policyRaw.value = '7';
-    policyLogDays.value = '7';
-    policyLogs.checked = true;
-    policyLogExpiry.checked = true;
-  }
-  policyOutput.textContent = 'Lean policy prepared only. ' + (policyActionsEnabled ? 'Review 7-day raw/log retention before saving; back up older raw data first.' : 'Cleanup is locked; only optional snapshot recording was changed.') + ' Existing research retirement and backup settings are unchanged.';
-});
+const policyStop = document.querySelector<HTMLButtonElement>('#policy-stop-recording')!;
+const policyRestart = document.querySelector<HTMLButtonElement>('#policy-restart')!;
+const policyReclaim = document.querySelector<HTMLButtonElement>('#policy-reclaim')!;
+const policyMessage = document.querySelector<HTMLElement>('#policy-message')!;
+const policyRefresh = document.querySelector<HTMLButtonElement>('#policy-refresh')!;
+const policyDetails = document.querySelector<HTMLDetailsElement>('#storage-policy-details')!;
+function updatePolicyButtons(): void {
+  const unavailable = policyBusy || !savedPolicy;
+  policySave.disabled = unavailable;
+  policyLean.disabled = unavailable;
+  policyStop.disabled = unavailable || savedPolicy?.policy.option_sampling === 'off';
+  policyRestart.disabled = unavailable;
+  policyRefresh.disabled = policyBusy;
+  policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
+    || savedPolicy?.maintenance.research_backup_ready !== true;
+  policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
+}
+function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
+  savedPolicy = response;
+  const p = response.policy;
+  policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
+  policySampling.value = p.option_sampling;
+  policyArchive.checked = p.archive_enabled;
+  policyArchiveDays.value = String(p.archive_after_days);
+  policyRetire.checked = p.research_auto_retire;
+  policyLogs.checked = p.log_rotation_enabled;
+  policyLogExpiry.checked = p.log_expiry_enabled;
+  policyLogDays.value = String(p.log_keep_days);
+  policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
+  policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
+  policyWarning.value = String(p.warning_percent);
+  policyCritical.value = String(p.critical_percent);
+  document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
+    + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
+    + '. Restart required after policy changes; saved configuration is not proof of active runtime settings.';
+  const maintenance = response.maintenance;
+  const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
+  const research = maintenance.research as Record<string, unknown> | undefined;
+  const reason = !response.actions_enabled ? 'Locked: hosting administrator must enable certified storage actions (QNEXT_STORAGE_ACTIONS_ENABLED).'
+    : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
+    : p.research_auto_retire ? 'Cleanup enabled: requires an off-session, stopped maintenance window.'
+    : 'Backup mount detected. Verify backup/restore and research readers before enabling cleanup.';
+  const stateText = [research, retirement].filter(Boolean).map(report => {
+    const state = String(report?.state ?? 'NOT_RUN').replaceAll('_', ' ');
+    const detail = report?.error ? ': ' + String(report.error) : '';
+    return state + detail;
+  }).join(' · ');
+  document.getElementById('policy-cleanup-state')!.textContent = reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '');
+  policyOutput.textContent = JSON.stringify(maintenance, null, 2);
+  updatePolicyButtons();
+}
 async function loadStoragePolicy(): Promise<void> {
-  policySave.disabled = true;
+  if (policyBusy) return;
+  policyBusy = true;
+  updatePolicyButtons();
   try {
-    const response = await api.storagePolicy();
-    const p = response.policy;
-    policyActionsEnabled = response.actions_enabled;
-    policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
-    policySampling.value = p.option_sampling;
-    policyArchive.checked = p.archive_enabled;
-    policyArchiveDays.value = String(p.archive_after_days);
-    policyRetire.checked = p.research_auto_retire;
-    policyLogs.checked = p.log_rotation_enabled;
-    policyLogExpiry.checked = p.log_expiry_enabled;
-    policyLogDays.value = String(p.log_keep_days);
-    policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
-    policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
-    policyWarning.value = String(p.warning_percent);
-    policyCritical.value = String(p.critical_percent);
-    policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
-    policySave.disabled = false;
-    policyLean.disabled = false;
+    applyStoragePolicyResponse(await api.storagePolicy());
   } catch (error) {
-    policyOutput.textContent = (error as Error).message;
+    savedPolicy = null;
+    policyMessage.textContent = 'Cannot load policy: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
   }
 }
-policySave.addEventListener('click', async () => {
+async function savePolicy(p: SavedStoragePolicy['policy'], message: string): Promise<void> {
+  if (policyBusy || !savedPolicy) return;
+  policyBusy = true;
+  updatePolicyButtons();
+  try {
+    const response = await api.saveStoragePolicy({ ...p, confirm: 'APPLY STORAGE POLICY' });
+    applyStoragePolicyResponse(response);
+    policyMessage.textContent = message;
+  } catch (error) {
+    policyMessage.textContent = 'Policy not confirmed saved: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
+  }
+}
+policyStop.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
+  if (!window.confirm('Stop future optional option research recording after restart? Existing files, live option processing and SYN+ recovery are preserved. Unsaved advanced settings are not applied.')) return;
+  void savePolicy({ ...savedPolicy.policy, option_sampling: 'off' }, 'Recording OFF saved. Use Restart to activate; existing files are unchanged.');
+});
+policyLean.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
+  const enabled = savedPolicy.actions_enabled;
+  const description = enabled ? 'Stop optional recording and expire raw ticks and verified closed-log archives after 7 days. Back up any older data first.' : 'Cleanup is locked; only stop optional recording.';
+  if (!window.confirm(description + ' Preserve canonical candles, recovery journals and existing retirement policy. Unsaved advanced settings are not applied. Save this policy?')) return;
+  const p = { ...savedPolicy.policy, option_sampling: 'off' as const };
+  if (enabled) Object.assign(p, { raw_days: 7, log_keep_days: 7, log_rotation_enabled: true, log_expiry_enabled: true });
+  void savePolicy(p, 'Lean Mode saved. Restart to activate runtime changes. ' + (enabled ? 'Cleanup runs according to worker policy.' : 'Host cleanup remains locked.'));
+});
+policyReclaim.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
+  if (window.prompt('Confirm separate backup restore is tested, historical option readers are compatible, and all external readers/writers will be suspended during maintenance. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
+  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each archive; originals are retired only while stopped. No deletion confirmed yet.');
+});
+policyRestart.addEventListener('click', async () => {
+  if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;
+  policyBusy = true;
+  updatePolicyButtons();
+  try {
+    const result = await api.service('restart');
+    policyMessage.textContent = result.ok ? 'Restart requested. Verify service and chart status after reconnect.' : 'Restart not confirmed: ' + result.output;
+  } catch (error) {
+    policyMessage.textContent = 'Restart not confirmed: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
+  }
+});
+policySave.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
   const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
   const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
-  if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !policyActionsEnabled) {
-    policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
+  if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !savedPolicy.actions_enabled) {
+    policyMessage.textContent = 'Retention changes are locked by the host.';
     return;
   }
-  if (window.prompt('Review retention and sampling. Auto-retire requires archive-compatible consumers and a separate backup mount. Intelligence quarantine resets dormant data while stopped; suspend external writers. Quarantine does not reclaim disk. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
-  policySave.disabled = true;
-  try {
-    await api.saveStoragePolicy({
-      schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
-      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
-      archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
-      research_auto_retire: policyRetire.checked,
-      log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
-      lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
-      warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
-      confirm: 'APPLY STORAGE POLICY'
-    });
-    await loadStoragePolicy();
-  } catch (error) {
-    policyOutput.textContent = (error as Error).message;
-    policySave.disabled = false;
+  if (policyRetire.checked && savedPolicy.maintenance.research_backup_ready !== true) {
+    policyMessage.textContent = 'Research retirement blocked: separate mounted backup not detected.';
+    return;
   }
+  if (window.prompt('Review retention and recording settings. Verify required backups, archive-compatible readers and offline maintenance. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  void savePolicy({
+    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
+    option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
+    archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
+    research_auto_retire: policyRetire.checked, log_rotation_enabled: policyLogs.checked,
+    log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
+    lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
+    warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
+  }, 'Storage policy saved. Restart for runtime changes.');
 });
-document.querySelector('#policy-refresh')!.addEventListener('click', () => void loadStoragePolicy());
+policyRefresh.addEventListener('click', () => {
+  if (policyBusy || !window.confirm('Refresh saved settings and maintenance status? Unsaved advanced edits will be discarded.')) return;
+  void loadStoragePolicy();
+  void loadStorageHealth();
+});
 
 const cleanupScope = document.querySelector<HTMLSelectElement>('#intelligence-cleanup-scope')!;
 const cleanupExperiment = document.querySelector<HTMLInputElement>('#intelligence-cleanup-experiment')!;
@@ -2246,11 +2341,15 @@ function refreshStorageOnEntry(): void {
   lastStorageView = view;
   if (view === 'storage') {
     void loadStorageHealth();
-    void loadStorageDays();
+    void loadStoragePolicy();
+    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays();
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
 refreshStorageOnEntry();
+document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventListener('toggle', event => {
+  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays();
+});
 
 async function bootstrapAuthenticatedAdmin() {
   await refresh();

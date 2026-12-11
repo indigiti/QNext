@@ -32,8 +32,8 @@
     },
     "ops-api": {
       "baseline_bytes": 155649,
-      "max_bytes": 181000,
-      "budget_reason": "Storage automation policy validation and status; narrowly bounded increase."
+      "max_bytes": 182000,
+      "budget_reason": "Storage policy and read-only separate-backup prerequisite; measured candidate 181544 bytes. Additional 1000-byte allowance; total release cap unchanged."
     },
     "config-templates": {
       "baseline_bytes": 7583,

@@ -17,16 +17,11 @@ describe('all QNext specialist screens use a real shared workspace structure', (
   it('covers every non-dashboard route with unique valid navigation and contextual content', () => {
     expect(screenPlans).toHaveLength(12);
     expect(screenPlans.map((plan) => plan.route).sort()).toEqual([...routeNames].sort());
-    expect(new Set(screenPlans.map((plan) => plan.number)).size).toBe(12);
+    expect(new Set(screenPlans.map(plan => plan.title)).size).toBe(12);
     for (const plan of screenPlans) {
-      expect(plan.title.length).toBeGreaterThan(12);
-      expect(plan.summary.length).toBeGreaterThan(45);
-      expect(plan.scope.length).toBeGreaterThan(8);
-      expect(plan.related.length).toBeGreaterThanOrEqual(2);
-      for (const item of plan.related) {
-        expect(routeNames).toContain(item.route);
-        expect(item.route).not.toBe(plan.route);
-      }
+      expect(plan.title.trim().length).toBeGreaterThan(0);
+      expect(plan.title.length).toBeLessThanOrEqual(36);
+      expect(['sky', 'lime', 'coral', 'violet']).toContain(plan.tone);
     }
   });
 
@@ -36,6 +31,7 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(scaffold).toContain('card.dataset.opsTone = plan.tone');
     expect(scaffold).toContain('if (nav.dataset.opsSignature === signature) continue');
     expect(scaffold).toContain('nav.replaceChildren()');
+    expect(scaffold).toContain('nav.hidden = summary.length <= 1;');
     expect(scaffold).toContain('card.querySelector<HTMLElement>');
     expect(scaffold).not.toContain('cloneNode(');
     expect(scaffold).not.toContain('replaceWith(');
@@ -73,7 +69,8 @@ describe('all QNext specialist screens use a real shared workspace structure', (
   it('renders every route with designed layout, not an old generic status grid', () => {
     expect(design).toContain('main.grid > .ops-screen-frame');
     expect(design).toContain('main.grid > .card.ops-screen-card');
-    expect(design).toContain('.ops-screen-head');
+    expect(design).not.toContain('.ops-screen-head');
+    expect(design).toContain('.ops-compact-title');
     expect(design).toContain('.ops-screen-toolbar');
     expect(design).toContain('.ops-screen-sections');
     expect(design).toContain('body.ops-shell-ready[data-ops-view="candles"] #chart-timeframes-card');

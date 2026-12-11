@@ -94,9 +94,26 @@ final class StoragePolicy
         $result = $this->readStatus('storage-maintenance.json');
         $result['intelligence_retention'] = $this->readStatus('intelligence-retention.json');
         $result['research_retirement'] = $this->readStatus('research-retirement.json');
+        $result['research_backup_ready'] = $this->researchBackupReady();
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
         $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
         return $result;
+    }
+
+    // Read-only prerequisite check; never authorizes deletion. The worker
+    // independently verifies the backup device, each checksum and offline state.
+    private function researchBackupReady(): bool
+    {
+        $config = $this->root . '/config/research-backup-root';
+        if (is_link(dirname($config)) || is_link($config) || !is_file($config)) return false;
+        $raw = @file_get_contents($config, false, null, 0, 4097);
+        if ($raw === false || strlen($raw) > 4096) return false;
+        $base = trim($raw);
+        if ($base === '' || $base === '/' || $base[0] !== '/' || str_contains($base, "\0")) return false;
+        if (@realpath($base) !== $base || !is_dir($base)) return false;
+        $local = @stat($this->root);
+        $backup = @stat($base);
+        return is_array($local) && is_array($backup) && $local['dev'] !== $backup['dev'];
     }
 
     private function readStatus(string $name): array
