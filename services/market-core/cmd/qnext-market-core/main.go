@@ -49,6 +49,12 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--audit-canonical-day" {
+		if err := canonicalAuditCLI(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--certify-history-day" {
 		if err := historyCertificationCLI(os.Args[2:], os.Stdout); err != nil {
 			log.Fatal(err)
