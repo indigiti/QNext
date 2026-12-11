@@ -369,6 +369,21 @@ final class OpsController
         return new DirectFeedConfig($path);
     }
 
+    public function instrumentSearch(string $exchange, string $query, int $page): array
+    {
+        $query = trim($query);
+        if (!in_array($exchange, ['NSE','BSE'], true) || strlen($query) < 2 || strlen($query) > 50 || $page < 1 || $page > 10000) {
+            throw new RuntimeException('Invalid instrument search');
+        }
+        $probe = $this->requestCore('/api/v1/instrument-search?' . http_build_query([
+            'exchange' => $exchange, 'q' => $query, 'page' => $page,
+        ], '', '&', PHP_QUERY_RFC3986), 'GET', null, 9.0);
+        if (!($probe['ok'] ?? false) || !is_array($probe['body'] ?? null)) {
+            throw new RuntimeException('Instrument discovery unavailable or rate limited');
+        }
+        return $probe['body'];
+    }
+
     public function directFeedCatalog(): array
     {
         $probe = $this->requestCore('/api/v1/direct-catalog', 'GET', null, 10.0);
