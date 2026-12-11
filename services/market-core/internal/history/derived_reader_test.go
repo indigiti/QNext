@@ -93,7 +93,7 @@ func TestDerivedReaderRefusesIncompleteClosedDay(t *testing.T) {
 func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 	store := New(t.TempDir())
 	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
-	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	derivedFixture(t, store, day, -1)
 	path := store.dayPath(derivedFixtureID, "5m", day)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -111,7 +111,7 @@ func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 	}
 	bars, err = reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 31))
 	if err != nil || len(bars) != 0 || reader.Stats().Loads != 0 {
-		t.Fatal("large range must preserve existing history read path")
+		t.Fatal("derived work outside the latest 30 requested partitions must remain bounded")
 	}
 }
 
@@ -164,6 +164,10 @@ func TestDerivedReaderRetainedWindow(t *testing.T) {
 	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 30))
 	if err != nil || len(bars) != 150 || reader.Stats().Loads != 2 {
 		t.Fatalf("30-day read: count=%d err=%v stats=%+v", len(bars), err, reader.Stats())
+	}
+	longRange, err := reader.LoadRange(derivedFixtureID, "5m", day.AddDate(0, 0, -60), day.AddDate(0, 0, 30))
+	if err != nil || len(longRange) != 150 {
+		t.Fatalf("long query must include the retained window: count=%d err=%v", len(longRange), err)
 	}
 	for _, date := range []time.Time{day, last} {
 		if !reader.targetAbsent(derivedFixtureID, "5m", date) {
