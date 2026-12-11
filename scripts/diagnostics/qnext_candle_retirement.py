@@ -22,6 +22,7 @@ TARGETS = ("10s", "15s", "30s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 20000
 CONFIRM = "CANDLE RETIREMENT READERS BACKUP AND ROLLBACK VERIFIED"
+ONE_SECOND_CONFIRM = "1S COLD ARCHIVE AND RESTORE VERIFIED"
 
 
 def helpers():
@@ -46,6 +47,21 @@ def configured(root, h):
     return marker.exists() and read_small(marker, h, 128).decode().strip() == CONFIRM
 
 
+def one_second_days(root, h):
+    marker = root / "config/candle-1s-retirement-enabled"
+    days = root / "config/candle-1s-retention-days"
+    if any(path.is_symlink() or path.parent.is_symlink() for path in (marker, days)):
+        raise ValueError("unsafe 1s retention settings")
+    if not marker.exists():
+        return None
+    if read_small(marker, h, 128).decode().strip() != ONE_SECOND_CONFIRM:
+        return None
+    value = read_small(days, h, 32).decode().strip() if days.exists() else "30"
+    if value not in ("7", "30", "90"):
+        raise ValueError("1s retention days must be 7, 30 or 90")
+    return int(value)
+
+
 def kept_days(root, h):
     path = root / "config/storage-kept-days.json"
     if path.parent.is_symlink() or path.is_symlink():
@@ -65,6 +81,8 @@ def candidates(root, now, h):
         return []
     device = root.stat().st_dev
     pins = kept_days(root, h)
+    seconds = one_second_days(root, h)
+    targets = TARGETS + (("1s",) if seconds is not None else ())
     rows = []
     entries = 0
 
@@ -78,7 +96,7 @@ def candidates(root, now, h):
                 yield path
 
     for symbol in dirs(market, r"(?:NSE_|BSE_|QNEXT_)[A-Za-z0-9_.+-]{1,75}"):
-        for target in TARGETS:
+        for target in targets:
             lane = symbol / target
             if lane.is_symlink() or not lane.is_dir() or lane.stat().st_dev != device:
                 continue
@@ -93,6 +111,8 @@ def candidates(root, now, h):
                         try:
                             date = dt.date.fromisoformat(source.name[:-6])
                             if date.strftime("%Y/%m") != year.name + "/" + month.name or (symbol.name, date.isoformat()) in pins:
+                                continue
+                            if target == "1s" and date >= now.date() - dt.timedelta(days=seconds - 1):
                                 continue
                             info = h["eligible"](source, date, now)
                         except (OSError, ValueError):
@@ -113,18 +133,19 @@ def certify(root, binary, source, date, h):
     instrument = record.get("instrument_id")
     if not isinstance(instrument, str) or len(instrument) > 128 or instrument.replace(":", "_").replace("/", "_").replace("\\", "_") != symbol or record.get("timeframe") != target:
         raise ValueError("history identity mismatch")
-    source_tf = "5s" if target.endswith("s") else "1m"
-    canonical = root / "storage/market" / symbol / source_tf / relative.parts[2] / relative.parts[3] / source.name
-    total = 0
-    for part in (canonical, Path(str(canonical) + ".gz")):
-        if not os.path.lexists(part):
-            continue
-        info = part.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != root.stat().st_dev or part.resolve(strict=True) != part:
-            raise ValueError("unsafe canonical source")
-        total += info.st_size
-    if total <= 0 or total > MAX_BYTES or os.path.lexists(str(canonical) + ".ref"):
-        return {"retire_eligible": False, "reason": "canonical source missing or exceeds bound"}
+    source_tfs = ("5s", "1m") if target == "1s" else ("5s" if target.endswith("s") else "1m",)
+    for source_tf in source_tfs:
+        canonical = root / "storage/market" / symbol / source_tf / relative.parts[2] / relative.parts[3] / source.name
+        total = 0
+        for part in (canonical, Path(str(canonical) + ".gz")):
+            if not os.path.lexists(part):
+                continue
+            info = part.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != root.stat().st_dev or part.resolve(strict=True) != part:
+                raise ValueError("unsafe canonical source")
+            total += info.st_size
+        if total <= 0 or total > MAX_BYTES or os.path.lexists(str(canonical) + ".ref"):
+            return {"retire_eligible": False, "reason": "canonical source missing or exceeds bound"}
     proc = subprocess.run([str(binary), "--certify-history-day", str(root / "storage"), instrument, target, date.isoformat()],
                           capture_output=True, text=True, timeout=10, check=True)
     result = json.loads(proc.stdout)
@@ -229,6 +250,12 @@ def sweep(root, binary, now, cursor, h):
                 report["state"] = "PARITY_NOT_CERTIFIED"
             elif not configured(root, h):
                 report["state"] = "PARITY_CERTIFIED_AWAITING_BACKUP_GATE"
+            elif source.relative_to(root / "storage/market").parts[1] == "1s":
+                days = one_second_days(root, h)
+                if days is None or date >= now.date() - dt.timedelta(days=days - 1) or audit.get("canonical_exact") is not False:
+                    report["state"] = "1S_ARCHIVE_GATE_BLOCKED"
+                else:
+                    report.update(retire(root, source, before, audit, h))
             else:
                 report.update(retire(root, source, before, audit, h))
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -242,7 +269,7 @@ def restore_day(root, relative, h):
     parts = relative.parts
     if (len(parts) != 7 or parts[:2] != ("storage", "market")
             or not re.fullmatch(r"(?:NSE_|BSE_|QNEXT_)[A-Za-z0-9_.+-]{1,75}", parts[2])
-            or parts[3] not in TARGETS or not re.fullmatch(r"\d{4}", parts[4])
+            or parts[3] not in TARGETS + ("1s",) or not re.fullmatch(r"\d{4}", parts[4])
             or not re.fullmatch(r"\d{2}", parts[5])
             or not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl", parts[6])):
         raise ValueError("expected exact relative derived-day JSONL path")
