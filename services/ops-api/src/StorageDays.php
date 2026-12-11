@@ -19,6 +19,8 @@ final class StorageDays
 {
     private const SCHEMA = 'QNEXT.STORAGE.KEEP/1';
     private const MIN_AGE_DAYS = 35;
+    private const MANUAL_AGE_DAYS = 10;
+    private const MANUAL_FRAMES = ['1s', '5s', '10s', '15s', '30s', '45s', '1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h'];
     private const CORE_TIMEFRAMES = ['1s', '5s', '1m'];
     private const MAX_SCAN_ENTRIES = 6000;
     private const SCAN_BUDGET_SECONDS = 0.25;
@@ -104,6 +106,8 @@ final class StorageDays
             $row['state'] = $row['active_files'] > 0 && $row['quarantined_files'] > 0
                 ? 'mixed' : ($row['active_files'] > 0 ? 'active' : 'quarantined');
             $row['removal_eligible'] = !$row['protected'] && !$row['kept'] && $row['state'] === 'active';
+            $row['manual_remove_eligible'] = !$row['kept'] && $row['state'] === 'active'
+                && $this->manualOldEnough($date) && count(array_intersect(self::MANUAL_FRAMES, $row['timeframes'])) > 0;
             $rows[] = $row;
         }
         if (count($rows) > 120) $complete = false;
@@ -113,8 +117,10 @@ final class StorageDays
             'days' => array_slice($rows, 0, 120),
             'complete' => $complete,
             'minimum_age_days' => self::MIN_AGE_DAYS,
+            'manual_remove_min_age_days' => self::MANUAL_AGE_DAYS,
+            'manual_remove' => $this->manualReport(),
             'actions_enabled' => $this->actionsEnabled,
-            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Days containing 1s, 5s or 1m candles are protected from day removal.',
+            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
         ];
     }
 
@@ -139,6 +145,57 @@ final class StorageDays
             }
             AtomicFile::writeJson($this->pinsPath(), ['schema' => self::SCHEMA, 'kept' => $kept], 0640);
             return ['ok' => true, 'symbol' => $symbol, 'date' => $date, 'kept' => $keep];
+        });
+    }
+
+    private function manualOldEnough(string $date): bool
+    {
+        return $date < gmdate('Y-m-d', time() - self::MANUAL_AGE_DAYS * 86400);
+    }
+
+    private function manualReport(): ?array
+    {
+        $path = $this->privateRoot . '/run/storage-manual-remove.json';
+        if (is_link(dirname($path)) || is_link($path)) throw new RuntimeException('Unsafe manual removal status path');
+        if (!is_file($path)) return null;
+        $raw = file_get_contents($path, false, null, 0, 8193);
+        $data = $raw !== false && strlen($raw) <= 8192 ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($data['schema'] ?? null) !== 'QNEXT.STORAGE.MANUAL_REMOVE/1') {
+            throw new RuntimeException('Invalid manual removal status');
+        }
+        return $data;
+    }
+
+    public function queueManualRemove(string $symbol, string $date, bool $coreStopped): array
+    {
+        $this->validate($symbol, $date);
+        if (!$this->actionsEnabled) throw new RuntimeException('Manual removal disabled by host storage safety gate.');
+        if (!$coreStopped) throw new RuntimeException('Stop QNext before requesting permanent removal.');
+        if (!$this->manualOldEnough($date)) throw new RuntimeException('Manual removal requires history older than 10 UTC days.');
+        return $this->locked(function () use ($symbol, $date): array {
+            $previous = $this->manualReport();
+            if (in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)
+                && time() - (int) strtotime((string) ($previous['requested_at'] ?? '')) <= 1800) {
+                throw new RuntimeException('A removal request is already pending.');
+            }
+            if (isset($this->readPins()[$symbol . '|' . $date])) throw new RuntimeException('Day is marked Keep.');
+            if ($this->dayFiles($this->quarantineRoot(), $symbol, $date)) throw new RuntimeException('Resolve quarantined files first.');
+            $files = array_values(array_filter($this->dayFiles($this->activeRoot(), $symbol, $date), function (string $path): bool {
+                $parts = explode('/', substr($path, strlen($this->activeRoot()) + 1));
+                return in_array($parts[1] ?? '', self::MANUAL_FRAMES, true);
+            }));
+            if (!$files || count($files) > self::MAX_FILES_PER_ACTION) throw new RuntimeException('No eligible intraday files.');
+            foreach ($files as $path) {
+                $info = lstat($path);
+                if ($info === false || $info['nlink'] !== 1 || time() - $info['mtime'] < 86400) {
+                    throw new RuntimeException('History is linked or recently modified.');
+                }
+            }
+            $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
+                'symbol' => $symbol, 'date' => $date, 'requested_at' => gmdate('c')];
+            $this->audit('manual-remove-request', $symbol, $date, count($files));
+            AtomicFile::writeJson($this->privateRoot . '/run/storage-manual-remove.json', $request, 0640);
+            return $request + ['ok' => true];
         });
     }
 
