@@ -337,3 +337,71 @@ func TestContinuousMissingIntegrityRunIsNotRecounted(t *testing.T) {
 		t.Fatalf("missing run count=%d, want 17279", got)
 	}
 }
+
+func TestOptInOneSecondClockDoesNotChangeCanonicalFiveSecondHistory(t *testing.T) {
+	start := time.Date(2026, 9, 24, 3, 45, 0, 0, time.UTC)
+	var baseline []domain.Bar
+	for _, enabled := range []bool{false, true} {
+		store := history.New(t.TempDir())
+		timeframes := []string{"5s", "1m"}
+		if enabled {
+			timeframes = append(timeframes, "1s")
+		}
+		p, err := New(candle.New("fixture"), syncHistoryWriter{store: store}, timeframes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 65; i++ {
+			at := start.Add(time.Duration(i) * time.Second)
+			tick := pipelineTick(at.Format(time.RFC3339), 100+float64(i), uint64(i+1))
+			if _, err := p.ApplyTick(tick); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.AdvanceClock(at.Add(time.Second), func(string, domain.Tick, time.Time) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		one, err := store.LoadDay("NSE:NIFTY50", "1s", start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if enabled && len(one) != 65 || !enabled && len(one) != 0 {
+			t.Fatalf("enabled=%t: unexpected 1s count %d", enabled, len(one))
+		}
+		five, err := store.LoadDay("NSE:NIFTY50", "5s", start)
+		if err != nil || len(five) != 13 {
+			t.Fatalf("5s count=%d err=%v", len(five), err)
+		}
+		if !enabled {
+			baseline = five
+		} else {
+			for i, bar := range five {
+				if !historicalBarEqual(baseline[i], bar) {
+					t.Fatalf("1s changed canonical 5s at index %d", i)
+				}
+			}
+			if p.SubminuteSnapshot().FinalizedByInterval["1s"] != 65 {
+				t.Fatal("1s finalized counter incorrect")
+			}
+		}
+	}
+}
+
+func TestOneSecondUnhealthyClockDoesNotFillGap(t *testing.T) {
+	store := history.New(t.TempDir())
+	p, err := New(candle.New("fixture"), syncHistoryWriter{store: store}, []string{"1s", "5s", "1m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 9, 24, 3, 45, 0, 0, time.UTC)
+	if _, err := p.ApplyTick(pipelineTick(start.Format(time.RFC3339), 100, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AdvanceClock(start.Add(4*time.Second), func(string, domain.Tick, time.Time) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := store.LoadDay("NSE:NIFTY50", "1s", start)
+	if err != nil || len(bars) != 1 || !bars[0].Final || bars[0].CarryForward {
+		t.Fatalf("unhealthy source must not fabricate 1s candles: %+v err=%v", bars, err)
+	}
+}

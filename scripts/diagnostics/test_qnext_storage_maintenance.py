@@ -108,6 +108,29 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertTrue(backup.exists())
 
+    def test_uncertified_staged_day_does_not_block_verified_day(self):
+        lane = self.root / "storage/research/options/1s/2026/10"
+        sources = [lane / ("2026-10-" + day + ".jsonl") for day in ("01", "02")]
+        backup = self.root / "backup"
+        backup.mkdir()
+        p = {**maintenance.DEFAULT, "archive_enabled": True, "research_auto_retire": True}
+        for source in sources:
+            source.write_bytes(b'{"sample":123}\n' * 10000)
+            os.utime(source, (self.now.timestamp()-172800,)*2)
+            self.helpers["operation"](self.root, "1s", source.stem, "archive", now=self.now)
+        self.certify_candles(sources[1])
+        with patch.object(maintenance, "research_backup_path",
+                          side_effect=lambda root, interval, day, helpers: backup / (day + ".gz")):
+            for source in sources:
+                archive = self.helpers["paths"](self.root, "1s", source.stem)[1]
+                maintenance.backup_verified_archive(self.root, "1s", source.stem, archive, self.helpers)
+            report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+        self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+        self.assertEqual(report["day"], sources[1].stem)
+        self.assertEqual(report["blocked_days_skipped"], 1)
+        self.assertTrue(sources[0].exists())
+        self.assertFalse(sources[1].exists())
+
     def test_post_close_requires_certified_calendar_and_active_off(self):
         p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
         marker = self.root / "config/research-post-close-certified"

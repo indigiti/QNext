@@ -119,3 +119,42 @@ func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 		t.Fatal("large range must preserve existing history read path")
 	}
 }
+
+func TestDerivedReaderCoalescesIdenticalConcurrentRequest(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	started, release := make(chan struct{}), make(chan struct{})
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			close(started)
+			<-release
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	type result struct {
+		count int
+		err   error
+	}
+	results := make(chan result, 2)
+	read := func() {
+		bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
+		results <- result{len(bars), err}
+	}
+	go read()
+	<-started
+	go read()
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for reader.Stats().Joined == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		got := <-results
+		if got.err != nil || got.count != 75 {
+			t.Fatalf("concurrent read: %+v", got)
+		}
+	}
+	if stats := reader.Stats(); stats.Loads != 1 || stats.Joined != 1 {
+		t.Fatalf("expected single shared reconstruction: %+v", stats)
+	}
+}

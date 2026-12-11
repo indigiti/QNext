@@ -41,10 +41,12 @@ type DerivedReader struct {
 	resolve     HistoricalSourceResolver
 	reconstruct HistoricalReconstructor
 	mu          sync.Mutex
-	build       sync.Mutex
+	buildKey    derivedDayKey
+	buildDone   chan struct{}
 	cache       map[derivedDayKey]derivedDay
 	hits        atomic.Uint64
 	loads       atomic.Uint64
+	joined      atomic.Uint64
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
@@ -55,12 +57,13 @@ type DerivedStats struct {
 	Entries int    `json:"entries"`
 	Hits    uint64 `json:"hits"`
 	Loads   uint64 `json:"loads"`
+	Joined  uint64 `json:"joined"`
 }
 
 func (r *DerivedReader) Stats() DerivedStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return DerivedStats{Entries: len(r.cache), Hits: r.hits.Load(), Loads: r.loads.Load()}
+	return DerivedStats{Entries: len(r.cache), Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load()}
 }
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
@@ -188,12 +191,48 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		return nil
 	}
-	// Single bounded reconstruction globally; concurrent requests fall back
-	// to persisted history rather than queue unbounded disk work.
-	if !r.build.TryLock() {
+	// Keep the existing global one-build resource bound, but coalesce
+	// identical concurrent requests instead of returning empty history.
+	r.mu.Lock()
+	if r.buildDone != nil {
+		done := r.buildDone
+		same := r.buildKey == key
+		r.mu.Unlock()
+		if !same {
+			return nil
+		}
+		r.joined.Add(1)
+		timer := time.NewTimer(500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-done:
+			// Re-read identity: a concurrent correction invalidates the result.
+			after, stable := derivedSourceFiles(path)
+			if stable && r.targetAbsent(id, target, day) {
+				if bars, ok := r.cached(key, after, time.Now()); ok {
+					return bars
+				}
+			}
+		case <-timer.C:
+		}
 		return nil
 	}
-	defer r.build.Unlock()
+	done := make(chan struct{})
+	r.buildKey, r.buildDone = key, done
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.buildDone = nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	// A prior builder may have finished between the first cache check and
+	// acquisition. Reuse only if the underlying source identity still matches.
+	if current, stable := derivedSourceFiles(path); stable && info.equal(current) {
+		if bars, ok := r.cached(key, current, time.Now()); ok && r.targetAbsent(id, target, day) {
+			return bars
+		}
+	}
 	source, err := r.store.LoadDay(id, sourceTF, day)
 	if err != nil || len(source) == 0 {
 		return nil
