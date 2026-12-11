@@ -1,0 +1,166 @@
+import { OpsAPI, type FeedStatusBody } from './api';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, type DirectoryRow } from './universal-catalog';
+
+type Tab = 'exchanges' | 'providers' | 'symbols';
+type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
+const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher: (input, init) =>
+  fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) });
+let tab: Tab = 'exchanges';
+let rows: Record<Tab, DirectoryRow[]> = {exchanges: [], providers: [], symbols: []};
+let page = 0;
+let busy = false;
+let loadedAt = 0;
+let search = '';
+let family = 'All';
+const PAGE_SIZE = 20;
+
+function text(id: string, value: string): void {
+  const element = document.getElementById(id);
+  if (element) element.textContent = value;
+}
+
+function candidateRows(): void {
+  rows.exchanges = exchangeCandidates.map(item => ({name: item.name, family: item.family, detail: 'Adapter and entitlement not certified by this catalog', state: 'Candidate'}));
+  rows.providers = providerCandidates.map(name => ({name, family: 'Data provider', detail: 'Requires capability and entitlement verification', state: 'Candidate'}));
+}
+candidateRows();
+
+export function installMarketDirectory(grid: HTMLElement): void {
+  if (document.getElementById('universal-market-directory')) return;
+  const section = document.createElement('section');
+  section.id = 'universal-market-directory';
+  section.className = 'card universal-directory';
+  section.dataset.opsView = 'directory';
+  section.hidden = true;
+  section.innerHTML = `
+    <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 tabindex="-1">Universal market directory</h2><p class="muted">Catalog discovery is separate from activation and live subscriptions.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
+    <div class="universal-tabs" role="group" aria-label="Directory">
+      <button type="button" data-directory-tab="exchanges" aria-pressed="true">Exchanges</button>
+      <button type="button" data-directory-tab="providers" aria-pressed="false">Providers</button>
+      <button type="button" data-directory-tab="symbols" aria-pressed="false">Registered symbols</button>
+    </div>
+    <div class="universal-filters"><label>Search <input id="universal-search" type="search" autocomplete="off" placeholder="Name, market, state"></label><label>Category <select id="universal-family"><option>All</option></select></label></div>
+    <p id="universal-directory-status" role="status" class="muted">Select this page to read the current configuration and runtime registry.</p>
+    <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Name</th><th>Category</th><th>Evidence</th><th>State</th><th>Manage</th></tr></thead><tbody id="universal-directory-rows"></tbody></table></div>
+    <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
+    <p class="universal-note">Candidate entries cannot be activated here. Existing verified configuration actions remain available under Markets &amp; symbols or Settings. Registered means visible in Market Core, not a live tick subscription. No provider secrets are fetched or displayed.</p>`;
+  grid.prepend(section);
+  section.addEventListener('click', e => {
+    if (!(e.target instanceof Element)) return;
+    const button = e.target.closest<HTMLButtonElement>('button');
+    if (!button) return;
+    const next = button.dataset.directoryTab as Tab | undefined;
+    if (next && next in rows) {
+      tab = next; page = 0; family = 'All'; renderDirectory();
+    } else if (button.id === 'universal-refresh') void refreshMarketDirectory(true);
+    else if (button.id === 'universal-prev') {page = Math.max(0,page-1); renderDirectory();}
+    else if (button.id === 'universal-next') {page++; renderDirectory();}
+    else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings') {
+      document.querySelector<HTMLButtonElement>('[data-ops-nav="' + button.dataset.directoryRoute + '"]')?.click();
+    }
+  });
+  section.querySelector<HTMLInputElement>('#universal-search')?.addEventListener('input', e => {search = (e.target as HTMLInputElement).value; page = 0; renderDirectory();});
+  section.querySelector<HTMLSelectElement>('#universal-family')?.addEventListener('change', e => {family = (e.target as HTMLSelectElement).value; page = 0; renderDirectory();});
+  renderDirectory();
+}
+
+function renderDirectory(): void {
+  const host = document.getElementById('universal-market-directory');
+  if (!host) return;
+  host.querySelectorAll<HTMLButtonElement>('[data-directory-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.directoryTab === tab)));
+  const category = host.querySelector<HTMLSelectElement>('#universal-family')!;
+  const families = ['All', ...Array.from(new Set(rows[tab].map(row => row.family))).sort()];
+  if (!families.includes(family)) family = 'All';
+  category.replaceChildren(...families.map(value => new Option(value, value)));
+  category.value = family;
+  const matched = filterRows(rows[tab], search, family);
+  page = Math.min(page, Math.max(0, Math.ceil(matched.length / PAGE_SIZE) - 1));
+  const target = host.querySelector<HTMLTableSectionElement>('#universal-directory-rows')!;
+  const fragment = document.createDocumentFragment();
+  for (const row of matched.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
+    const tr = document.createElement('tr');
+    for (const value of [row.name, row.family, row.detail, row.state]) {
+      const cell = document.createElement('td'); cell.textContent = value; tr.append(cell);
+    }
+    const action = document.createElement('td');
+    if (row.route) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary';
+      button.dataset.directoryRoute = row.route; button.textContent = 'Manage'; action.append(button);
+    } else action.textContent = '—';
+    tr.append(action); fragment.append(tr);
+  }
+  if (!matched.length) {
+    const tr = document.createElement('tr'); const td = document.createElement('td');
+    td.colSpan = 5; td.textContent = 'No matching entries'; tr.append(td); fragment.append(tr);
+  }
+  target.replaceChildren(fragment);
+  text('universal-directory-count', matched.length ? 'Showing ' + (page * PAGE_SIZE + 1) + '–' + Math.min((page + 1) * PAGE_SIZE, matched.length) + ' of ' + matched.length : '0 entries');
+  host.querySelector<HTMLButtonElement>('#universal-prev')!.disabled = page === 0;
+  host.querySelector<HTMLButtonElement>('#universal-next')!.disabled = (page + 1) * PAGE_SIZE >= matched.length;
+}
+
+async function registeredSymbols(): Promise<RegisteredSymbol[]> {
+  const response = await fetch(new URL('/qnext/api/v1/symbols/', location.origin), {
+    credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error('Symbol registry HTTP ' + response.status);
+  const payload = await response.json() as {symbols?: RegisteredSymbol[]};
+  if (!Array.isArray(payload.symbols)) throw new Error('Symbol registry unavailable');
+  return payload.symbols.filter(item => typeof item.instrument_id === 'string');
+}
+
+function evidenceFromFeed(feed: FeedStatusBody | undefined): void {
+  if (!feed) return;
+  const exchangeEvidence: DirectoryRow[] = [];
+  for (const market of feed.markets ?? []) {
+    if (!market.exchange) continue;
+    exchangeEvidence.push({name: market.exchange, family: 'Traditional', detail: 'Active core market reported by Market Core', state: 'Configured', route: 'market'});
+  }
+  rows.exchanges = mergeDirectory(rows.exchanges, exchangeEvidence);
+  const providerEvidence: DirectoryRow[] = Object.keys(feed.telemetry?.providers ?? {}).map(name => ({
+    name, family: 'Data provider', detail: 'Telemetry record observed; connection health not implied', state: 'Observed', route: 'settings',
+  }));
+  rows.providers = mergeDirectory(rows.providers, providerEvidence);
+}
+
+export async function refreshMarketDirectory(force = false): Promise<void> {
+  if (busy || (!force && loadedAt && Date.now() - loadedAt < 60000)) return;
+  if (!document.getElementById('universal-market-directory')) return;
+  busy = true;
+  text('universal-directory-status', 'Reading configured markets and registered instruments…');
+  try {
+    const [feed, symbols, active, gold, swap] = await Promise.allSettled([
+      api.feedStatus(), registeredSymbols(), api.activeMarkets(), api.okxGold(), api.okxSwap(),
+    ]);
+    candidateRows();
+    rows.symbols = [];
+    if (feed.status === 'fulfilled' && feed.value.ok) evidenceFromFeed(feed.value.body);
+    if (active.status === 'fulfilled') {
+      for (const name of active.value.available) {
+        const exchange = ['SENSEX','BANKEX'].includes(name) ? 'BSE' : 'NSE';
+        const previous = rows.exchanges.find(row => row.name === exchange);
+        if (previous?.state !== 'Configured') rows.exchanges = mergeDirectory(rows.exchanges, [{
+          name: exchange, family: 'Traditional', state: 'Configured',
+          detail: 'Core market controls available; see active market selection', route: 'market',
+        }]);
+      }
+    }
+    if ((gold.status === 'fulfilled' && gold.value.supported) || (swap.status === 'fulfilled' && swap.value.supported)) {
+      rows.exchanges = mergeDirectory(rows.exchanges, [{name: 'OKX', family: 'Crypto API', detail: 'Deployed gold adapter controls available; inspect runtime state', state: 'Configured', route: 'market'}]);
+      rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Deployed gold feed controls available', state: 'Configured', route: 'market'}]);
+    }
+    if (symbols.status === 'fulfilled') rows.symbols = symbols.value.map(symbol => ({
+      name: symbol.instrument_id, family: symbol.exchange || symbol.instrument_id.split(':')[0] || 'Unknown',
+      detail: [symbol.ticker ?? symbol.symbol, symbol.data_mode, symbol.asset_class ?? symbol.type].filter(Boolean).join(' · ') || 'Market Core registry',
+      state: 'Registered', route: symbol.data_mode === 'historical_1m' ? 'settings' : 'market',
+    }));
+    const available = symbols.status === 'fulfilled';
+    const feedOK = feed.status === 'fulfilled' && feed.value.ok;
+    const configOK = active.status === 'fulfilled';
+    loadedAt = Date.now();
+    text('universal-directory-status', 'Updated ' + new Date(loadedAt).toLocaleTimeString() + ' · ' +
+      (available ? rows.symbols.length + ' registered instruments' : 'Symbol registry unavailable') + ' · ' +
+      (feedOK ? 'Feed telemetry received' : 'Feed telemetry unavailable') + ' · ' +
+      (configOK ? 'Market settings received' : 'Market settings unavailable') + '.');
+  } finally {busy = false; renderDirectory();}
+}

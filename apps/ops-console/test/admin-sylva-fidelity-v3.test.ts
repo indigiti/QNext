@@ -6,7 +6,7 @@ const styling = readFileSync(new URL('../src/admin-sylva-v3.css', import.meta.ur
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
 const themeEntry = readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8');
 const theme = readFileSync(new URL('../../shared/theme.ts', import.meta.url), 'utf8');
-const prior = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url), 'utf8');
+const overview = readFileSync(new URL('../src/universal-overview.ts', import.meta.url), 'utf8');
 
 describe('QNext sidebar and dashboard screenshot fidelity without copied CRM code', () => {
   it('renders one persistent grouped navigation with direct task routes', () => {
@@ -69,10 +69,10 @@ describe('QNext sidebar and dashboard screenshot fidelity without copied CRM cod
   });
 
   it('preserves genuine API-derived data and does not add heavy card filters', () => {
-    expect(shell).toContain("textFrom('#observability-health'");
-    expect(shell).toContain("summaryValue('#runtime-status'");
-    expect(shell).toContain('marketHealthSummary()');
-    expect(prior).toContain('.ops-health-track');
+    expect(overview).toContain('feed?.telemetry?.providers');
+    expect(overview).toContain('freshStatus?.service.state');
+    expect(overview).toContain('Unknown values are not zero');
+    expect(shell).not.toContain('function dashboardMarkup(');
     expect(styling).not.toContain('@import');
     expect(styling).not.toContain('url(http');
     expect(styling).not.toMatch(/\.ops-(?:kpi|panel|health-row)[^{}]*\{[^}]*backdrop-filter/s);

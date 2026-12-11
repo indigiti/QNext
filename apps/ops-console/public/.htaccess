@@ -8,4 +8,4 @@ RewriteBase /qnext/admin/
 RewriteCond %{REQUEST_URI} !^/qnext/admin/api/
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^(?:dashboard|market-data|candles-history|synthetic|indicators-intelligence|runtime|releases|diagnostics|settings|security)/?$ index.html [L]
+RewriteRule ^(?:dashboard|market-data|market-directory|candles-history|synthetic|indicators-intelligence|runtime|releases|diagnostics|settings|security)/?$ index.html [L]

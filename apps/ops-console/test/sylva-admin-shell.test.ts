@@ -41,9 +41,9 @@ describe('QNeXT frosted-glass admin shell contract', () => {
   });
 
   it('does not keep the heavy dashboard subtree observer active on other pages', () => {
-    expect(shell).toContain("setDashboardSummaryMonitoring(view === 'dashboard')");
-    expect(shell).toContain('dashboardSummaryObserver.disconnect()');
-    expect(shell).toContain("if (document.body.dataset.opsView === 'dashboard') renderDashboard()");
+    expect(shell).not.toContain('dashboardSummaryObserver');
+    expect(shell).not.toContain('subtree: true');
+    expect(shell).toContain('startSystemFlow()');
     expect(shell).toContain('cardObserver.observe(grid, { childList: true })');
     expect(shell).not.toContain('if (changed || updateHash)');
   });

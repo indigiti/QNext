@@ -3,6 +3,8 @@ import './admin-sylva.css';
 import './admin-sylva-v2.css';
 import './admin-sylva-v3.css';
 import './admin-all-screens.css';
+import { installMarketDirectory, refreshMarketDirectory } from './universal-market-directory';
+import './universal-console.css';
 import { installScreenPages, syncScreenPageSections } from './admin-screens';
 import { startSystemFlow, systemFlowMarkup } from './system-flow-dashboard';
 
@@ -11,6 +13,7 @@ export {};
 type View =
   | 'dashboard'
   | 'market'
+  | 'directory'
   | 'candles'
   | 'synthetic'
   | 'indicators'
@@ -32,6 +35,10 @@ const views: Record<View, ViewMeta> = {
   dashboard: {
     title: 'Control Centre',
     description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
+  },
+  directory: {
+    title: 'Market directory',
+    description: 'Exchange and provider catalog, registered instruments and available configuration routes.',
   },
   market: {
     title: 'Markets',
@@ -91,6 +98,7 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
   { label: 'Market & Data Manager', items: [
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
     { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'directory', label: 'Exchange & provider directory', icon: '◎' },
     { view: 'market', label: 'Markets & symbols', icon: '◉' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
@@ -180,6 +188,7 @@ function classifyCards(): void {
 // platforms without loading a font CDN or additional icon runtime.
 const navIconPaths: Record<View, string> = {
   dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  directory: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',
   market: '<path d="M3 12h3l3-7 4 14 3-7h5"/><path d="M3 4v2M21 18v2"/>',
   candles: '<path d="M6 3v18M18 3v18"/><rect x="3" y="7" width="6" height="9" rx="1"/><rect x="15" y="5" width="6" height="13" rx="1"/>',
   synthetic: '<path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>',
@@ -310,242 +319,17 @@ function installShell(): void {
   heading?.insertAdjacentElement('afterend', commandButton);
 
   installDashboard(grid);
+  installMarketDirectory(grid);
   installScreenPages(grid, (view) => applyView(view, true));
   installNavigation(sidebar, topbar, grid);
   syncScreenPageSections(grid);
   installMutationSync(grid);
 }
 
-function textFrom(selector: string, fallback = '—'): string {
-  const value = document.querySelector<HTMLElement>(selector)?.textContent?.trim();
-  return value || fallback;
-}
-
-function summaryValue(containerSelector: string, labels: string[]): string {
-  const container = document.querySelector<HTMLElement>(containerSelector);
-  if (!container) return '—';
-  const items = Array.from(container.children) as HTMLElement[];
-  for (const item of items) {
-    const label = item.querySelector('span')?.textContent?.trim().toLowerCase() ?? '';
-    if (labels.some((candidate) => label.includes(candidate.toLowerCase()))) {
-      const strong = item.querySelector('strong')?.textContent?.trim();
-      const badge = item.querySelector('.badge')?.textContent?.trim();
-      return strong || badge || '—';
-    }
-  }
-  return '—';
-}
-
-function marketHealthSummary(): { symbols: string; gaps: string; message: string } {
-  const rows = Array.from(document.querySelectorAll<HTMLElement>('.five-second-symbol-row'));
-  if (rows.length === 0) {
-    return { symbols: '—', gaps: '—', message: 'Awaiting market-day telemetry' };
-  }
-  let gaps = 0;
-  let incomplete = 0;
-  for (const row of rows) {
-    const missingText = Array.from(row.querySelectorAll<HTMLElement>('.five-second-symbol-kpis > span'))
-      .find((item) => item.textContent?.trim().startsWith('Missing'))
-      ?.querySelector('strong')?.textContent?.trim();
-    if (!missingText || !/^\d[\d,]*$/.test(missingText)) {
-      incomplete++;
-      continue;
-    }
-    gaps += Number(missingText.replaceAll(',', ''));
-  }
-  return {
-    symbols: String(rows.length),
-    gaps: incomplete === 0 ? gaps.toLocaleString('en-IN') : '—',
-    message: incomplete ? 'Some sources have not reported yet' : gaps > 0
-      ? 'Inspect missing 5s candles in Market Data' : 'No missing candles reported by current-day telemetry',
-  };
-}
-
-function miniFiveSecondRows(): string {
-  const rows = Array.from(document.querySelectorAll<HTMLElement>('.five-second-symbol-row'));
-  if (rows.length === 0) {
-    return '<div class="ops-empty-state">Waiting for current-day candle health. Historical data is not counted as a live feed.</div>';
-  }
-
-  return rows.map((row) => {
-    const symbol = row.dataset.symbol ?? row.querySelector('.five-second-symbol-title strong')?.textContent ?? 'Unknown';
-    const kpis = Array.from(row.querySelectorAll<HTMLElement>('.five-second-symbol-kpis > span'));
-    const health = kpis.find((item) => item.textContent?.trim().startsWith('Health'))?.querySelector('strong')?.textContent?.trim() ?? '—';
-    const missing = kpis.find((item) => item.textContent?.trim().startsWith('Missing'))?.querySelector('strong')?.textContent?.trim() ?? '—';
-    const status = row.querySelector<HTMLElement>('.five-second-symbol-title .badge')?.textContent?.trim() ?? 'WAITING';
-    const needsAttention = status.toUpperCase() === 'CHECK' || (Number(missing.replaceAll(',', '')) > 0);
-    const percentage = /^\d+(?:\.\d+)?%$/.test(health) ? Math.min(100, Math.max(0, Number(health.slice(0, -1)))) : null;
-    const meter = percentage === null
-      ? '<span class="ops-health-track ops-health-track-empty" aria-label="Health percentage unavailable"></span>'
-      : `<span class="ops-health-track" role="progressbar" aria-label="${html(symbol)} candle health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percentage}"><span class="ops-health-fill" style="width: ${percentage}%"></span></span>`;
-    return `
-      <button type="button" class="ops-health-row" data-dashboard-view="market" aria-label="Open ${html(symbol)} current-day 5 second health">
-        <span class="ops-health-symbol"><strong>${html(symbol)}</strong><small class="${needsAttention ? 'is-bad' : ''}">${html(status)}</small></span>
-        <span class="ops-health-visual">${meter}<small>Current-day 5s completeness</small></span>
-        <span class="ops-health-pct"><strong>${html(health)}</strong><small>${html(missing)} missing</small></span>
-      </button>
-    `;
-  }).join('');
-}
-
-function dashboardMarkup(): string {
-  const runtimeState = summaryValue('#runtime-status', ['state', 'status', 'service']);
-  const feedState = textFrom('#observability-health', summaryValue('#feed-summary', ['status', 'authority']));
-  const fiveSecondState = textFrom('#five-second-day-health-state', 'WARMING');
-  const release = summaryValue('#release-status', ['active', 'current', 'release']);
-  const transport = textFrom('#browser-transport-status', 'Probing…').replace(/^Browser transport:\s*/i, '');
-  const sessionDay = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short',
-  }).format(new Date());
-  const market = marketHealthSummary();
-
-  return `
-    <section id="ops-dashboard-card" class="ops-dashboard ops-overview-v2" data-ops-view="dashboard">
-      <div class="ops-overview-topline">
-        <span class="ops-overview-caption">Market operations</span>
-        <span class="ops-session-date">${html(sessionDay)} · IST</span>
-      </div>
-
-      <div class="ops-dashboard-hero">
-        <div class="ops-hero-copy">
-          <span class="ops-overline"><span class="ops-overline-dot" aria-hidden="true"></span> OPERATIONS WORKSPACE</span>
-          <h2 tabindex="-1">Markets, <span>in focus.</span></h2>
-          <p class="muted">One workspace for live market quality, SYN+ integrity, research, and infrastructure. Every figure comes from QNeXT telemetry.</p>
-        </div>
-        <div class="ops-hero-actions">
-          <button type="button" class="ops-primary-action" data-dashboard-view="market">View market health <span aria-hidden="true">↗</span></button>
-          <button type="button" class="ops-ghost-action" data-dashboard-view="diagnostics">Diagnostics</button>
-        </div>
-      </div>
-
-      <div class="ops-section-heading">
-        <div><p class="eyebrow">At a glance</p><h3>System pulse</h3></div>
-        <p>Live status · No simulated values</p>
-      </div>
-
-      <div class="ops-kpi-grid">
-        <button type="button" class="ops-kpi ops-kpi-blue" data-dashboard-view="runtime">
-          <span class="ops-kpi-top"><span>Market Core</span><span class="ops-kpi-symbol" aria-hidden="true">↗</span></span>
-          <strong data-ops-stat="runtime">${html(runtimeState)}</strong>
-          <small>Runtime & services <span aria-hidden="true">→</span></small>
-        </button>
-        <button type="button" class="ops-kpi ops-kpi-green" data-dashboard-view="market">
-          <span class="ops-kpi-top"><span>Feed authority</span><span class="ops-kpi-symbol" aria-hidden="true">◉</span></span>
-          <strong data-ops-stat="feed">${html(feedState)}</strong>
-          <small data-ops-stat="transport">${html(transport)}</small>
-        </button>
-        <button type="button" class="ops-kpi ops-kpi-warm" data-dashboard-view="market">
-          <span class="ops-kpi-top"><span>Canonical 5s</span><span class="ops-kpi-symbol" aria-hidden="true">▥</span></span>
-          <strong data-ops-stat="five-second">${html(fiveSecondState)}</strong>
-          <small>Current-day integrity <span aria-hidden="true">→</span></small>
-        </button>
-        <button type="button" class="ops-kpi ops-kpi-ink" data-dashboard-view="releases">
-          <span class="ops-kpi-top"><span>Installed release</span><span class="ops-kpi-symbol" aria-hidden="true">↗</span></span>
-          <strong data-ops-stat="release">${html(release)}</strong>
-          <small>Deployment & rollback <span aria-hidden="true">→</span></small>
-        </button>
-      </div>
-
-      <div class="ops-dashboard-grid">
-        <section class="ops-panel ops-market-board" aria-labelledby="ops-market-board-heading">
-          <div class="ops-panel-head">
-            <div>
-              <p class="eyebrow">Market data quality</p>
-              <h3 id="ops-market-board-heading">5-second candle health</h3>
-              <p class="ops-panel-subtitle">Current-day completeness by configured symbol</p>
-            </div>
-            <button type="button" class="ops-ghost-action compact" data-dashboard-view="market">Open feed details <span aria-hidden="true">↗</span></button>
-          </div>
-          <div class="ops-market-board-meta">
-            <span><i aria-hidden="true"></i><strong data-ops-stat="tracked">${html(market.symbols)}</strong> symbols reporting</span>
-            <span class="ops-market-board-gaps"><strong data-ops-stat="gaps">${html(market.gaps)}</strong> missing 5s candles</span>
-          </div>
-          <div class="ops-health-list">${miniFiveSecondRows()}</div>
-          <p class="ops-panel-footnote" data-ops-stat="market-note">${html(market.message)}</p>
-        </section>
-
-        <section class="ops-panel ops-platform-board" aria-labelledby="ops-platform-heading">
-          <div class="ops-panel-head">
-            <div><p class="eyebrow">Services</p><h3 id="ops-platform-heading">Operational snapshot</h3>
-              <p class="ops-panel-subtitle">Current signals from QNeXT's existing services</p>
-            </div>
-          </div>
-          <div class="ops-platform-list">
-            <button type="button" data-dashboard-view="runtime"><span class="ops-platform-icon" aria-hidden="true">◈</span><span><strong>Market Core</strong><small>Runtime status</small></span><em data-ops-stat="runtime">${html(runtimeState)}</em></button>
-            <button type="button" data-dashboard-view="market"><span class="ops-platform-icon" aria-hidden="true">◉</span><span><strong>Market transport</strong><small>Browser stream</small></span><em data-ops-stat="transport">${html(transport)}</em></button>
-            <button type="button" data-dashboard-view="market"><span class="ops-platform-icon" aria-hidden="true">▥</span><span><strong>5s integrity</strong><small>Current-day overview</small></span><em data-ops-stat="five-second">${html(fiveSecondState)}</em></button>
-            <button type="button" data-dashboard-view="releases"><span class="ops-platform-icon" aria-hidden="true">↗</span><span><strong>Release</strong><small>Current deployment</small></span><em data-ops-stat="release">${html(release)}</em></button>
-          </div>
-          <div class="ops-platform-note">Live telemetry can be unavailable outside market hours. Unknown is not treated as healthy.</div>
-        </section>
-      </div>
-
-      <section class="ops-shortcuts" aria-labelledby="ops-shortcuts-heading">
-        <div class="ops-section-heading"><div><p class="eyebrow">Workspace</p><h3 id="ops-shortcuts-heading">Your tools</h3></div><p>Jump into a specialist view</p></div>
-        <div class="ops-shortcut-grid">
-          <button type="button" data-dashboard-view="candles"><span aria-hidden="true">▥</span><strong>Candles & history</strong><small>Formation and replay</small></button>
-          <button type="button" data-dashboard-view="synthetic"><span aria-hidden="true">◇</span><strong>SYN+ research</strong><small>Volume and synthetic quality</small></button>
-          <button type="button" data-dashboard-view="indicators"><span aria-hidden="true">⌁</span><strong>Indicators & Pine</strong><small>Catalog and editor</small></button>
-          <button type="button" data-dashboard-view="lab"><span aria-hidden="true">◈</span><strong>Intelligence Lab</strong><small>Experiments and tests</small></button>
-          <button type="button" data-dashboard-view="storage"><span aria-hidden="true">▤</span><strong>Storage</strong><small>Capacity and retention</small></button>
-          <button type="button" data-dashboard-view="diagnostics"><span aria-hidden="true">≡</span><strong>Diagnostics</strong><small>Service events and logs</small></button>
-        </div>
-      </section>
-    </section>
-  `;
-}
-
-let dashboardRenderQueued = false;
-let cachedHealthRows = '';
-
-function renderDashboard(): void {
-  const dashboard = document.querySelector<HTMLElement>('#ops-dashboard-card');
-  if (!dashboard || dashboard.querySelector('#flow-diagram')) return;
-
-  // Keep the dashboard DOM stable: replacing the whole card on live telemetry
-  // refresh used to drop focus, break button interactions and move the viewport.
-  const market = marketHealthSummary();
-  const stats: Record<string, string> = {
-    runtime: summaryValue('#runtime-status', ['state', 'status', 'service']),
-    feed: textFrom('#observability-health', summaryValue('#feed-summary', ['status', 'authority'])),
-    'five-second': textFrom('#five-second-day-health-state', 'WARMING'),
-    transport: textFrom('#browser-transport-status', 'Probing…').replace(/^Browser transport:\s*/i, ''),
-    release: summaryValue('#release-status', ['active', 'current', 'release']),
-    tracked: market.symbols,
-    gaps: market.gaps,
-    'market-note': market.message,
-  };
-  for (const [name, value] of Object.entries(stats)) {
-    dashboard.querySelectorAll<HTMLElement>(`[data-ops-stat="${name}"]`).forEach((element) => {
-      if (element.textContent !== value) element.textContent = value;
-    });
-  }
-
-  const list = dashboard.querySelector<HTMLElement>('.ops-health-list');
-  // Do not remove a keyboard-focused row while it is being activated.
-  if (list && !list.contains(document.activeElement)) {
-    const next = miniFiveSecondRows();
-    if (cachedHealthRows !== next) {
-      cachedHealthRows = next;
-      list.innerHTML = next;
-    }
-  }
-  wireDashboardButtons();
-}
-
-function queueDashboardRender(): void {
-  if (dashboardRenderQueued) return;
-  dashboardRenderQueued = true;
-  window.setTimeout(() => {
-    dashboardRenderQueued = false;
-    if (document.body.dataset.opsView === 'dashboard') renderDashboard();
-  }, 120);
-}
-
 function installDashboard(grid: HTMLElement): void {
   if (document.querySelector('#ops-dashboard-card')) return;
   const wrapper = document.createElement('div');
-  wrapper.innerHTML = (systemFlowMarkup() || dashboardMarkup()).trim();
+  wrapper.innerHTML = systemFlowMarkup().trim();
   const dashboard = wrapper.firstElementChild as HTMLElement;
   grid.prepend(dashboard);
   dashboard.insertAdjacentHTML('afterbegin', `<div class="actions ops-task-links">
@@ -601,6 +385,7 @@ function applyView(view: View, updateHash: boolean): void {
     else button.removeAttribute('aria-current');
   });
 
+  if (view === 'directory') void refreshMarketDirectory();
   if (changed && view === 'market') document.dispatchEvent(new Event('qnext-market-scope'));
   syncWorkspaceNavigation();
   const heading = document.querySelector<HTMLElement>('.ops-page-heading');
@@ -614,11 +399,7 @@ function applyView(view: View, updateHash: boolean): void {
   }
 
   setMobileNavigation(false);
-  // Observe noisy telemetry DOM only while the dashboard is visible.
-  // Market / Indicators editors no longer pay a global subtree observer cost.
-  setDashboardSummaryMonitoring(view === 'dashboard');
   if (updateHash) history.replaceState(null, '', `#${view}`);
-  if (view === 'dashboard') renderDashboard();
 
   // Only an actual route change or user navigation resets page scroll.
   // Background polling/mutation reconciliation must never scroll the operator.
@@ -696,8 +477,8 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
     applyView(view, true);
     if (wasMobileOpen) {
       const title = view === 'dashboard'
-        ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2, #ops-dashboard-card .ops-dashboard-hero h2')
-        : document.getElementById('ops-screen-' + view + '-title');
+        ? document.querySelector<HTMLElement>('#ops-dashboard-card .flow-heading h2')
+        : view === 'directory' ? document.querySelector<HTMLElement>('#universal-market-directory h2') : document.getElementById('ops-screen-' + view + '-title');
       title?.focus({ preventScroll: true });
     }
   };
@@ -818,45 +599,6 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
 // A live Market Core panel updates many times per minute. Observing the
 // entire grid for those inner mutations and reapplying card visibility is
 // unnecessary and can disturb scroll anchoring on long admin forms.
-const DASHBOARD_SOURCE_SELECTOR = [
-  '#runtime-status',
-  '#release-status',
-  '#feed-summary',
-  '#observability-health',
-  '#browser-transport-status',
-  '#five-second-day-health-state',
-  '.five-second-symbol-row',
-].join(', ');
-
-function isDashboardSourceMutation(mutation: MutationRecord): boolean {
-  const target = mutation.target instanceof Element
-    ? mutation.target
-    : mutation.target.parentElement;
-  if (!target || target.closest('#ops-dashboard-card')) return false;
-  if (target.closest(DASHBOARD_SOURCE_SELECTOR)) return true;
-  return Array.from(mutation.addedNodes).some((node) => (
-    node instanceof Element && (
-      node.matches(DASHBOARD_SOURCE_SELECTOR) ||
-      Boolean(node.querySelector(DASHBOARD_SOURCE_SELECTOR))
-    )
-  ));
-}
-
-let dashboardSummaryObserver: MutationObserver | null = null;
-let summaryMonitoringActive = false;
-
-function setDashboardSummaryMonitoring(active: boolean): void {
-  if (document.querySelector('#flow-diagram')) active = false;
-  const grid = document.querySelector<HTMLElement>('#ops-content-grid');
-  if (!dashboardSummaryObserver || !grid || active === summaryMonitoringActive) return;
-  if (active) {
-    dashboardSummaryObserver.observe(grid, { childList: true, subtree: true, characterData: true });
-  } else {
-    dashboardSummaryObserver.disconnect();
-  }
-  summaryMonitoringActive = active;
-}
-
 function installMutationSync(grid: HTMLElement): void {
   // Only changes to the list of top-level cards require route classification.
   // Inner text updates (telemetry, indicator catalog, editor state) do not.
@@ -876,19 +618,9 @@ function installMutationSync(grid: HTMLElement): void {
       const shouldHide = card.dataset.opsView !== active;
       if (card.hidden !== shouldHide) card.hidden = shouldHide;
     });
-    if (active === 'dashboard') queueDashboardRender();
   });
   cardObserver.observe(grid, { childList: true });
 
-  // Refresh only dashboard summaries from the specific source panels.
-  // Crucially, this observer NEVER changes route visibility or scroll position.
-  dashboardSummaryObserver = new MutationObserver((mutations) => {
-    if (document.body.dataset.opsView === 'dashboard'
-      && mutations.some(isDashboardSourceMutation)) {
-      queueDashboardRender();
-    }
-  });
-  setDashboardSummaryMonitoring(document.body.dataset.opsView === 'dashboard');
 }
 
 installShell();

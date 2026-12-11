@@ -1,0 +1,28 @@
+// Candidate metadata is not a claim of API availability, entitlement or adapter support.
+// Only authenticated configuration and observed runtime data establish readiness.
+export const exchangeCandidates = [
+  ...'NSE|BSE|MCX|NSE IX|BSE IX|NYSE|NASDAQ|CME|LSE|HKEX|SGX|JPX|Euronext|ASX|Xetra|TSX|Forex / OTC'.split('|').map(name => ({name, family: 'Traditional'})),
+  ...'Alpaca|Backpack|Bequant|BigONE|Binance|Binance COIN-M|Binance US|Binance USD-M|BingX|BIT.TEAM|Bit2C|Bit2Me|bitbank|Bitbns|Bitfinex|bitFlyer|Bitget|Bithumb|BitoPro|Bitrue|Bitso|Bitstamp|BitTrade|Bitvavo|Blockchain.com|BloFin|BTC Markets|BtcBox|BTCTurk|BTSE|Bullish|Bybit|Bybit EU|Bybit Indonesia|CEX.IO|Coinbase Advanced|Coinbase Exchange|Coinbase International|Coincheck|CoinMate|CoinOne|Coins.ph|CoinSpot|Crypto.com|Cryptomus|DeepCoin|Delta Exchange|Deribit|DigiFinex|FMFW.io|Foxbit|Gate|Gate EU|Gemini|HashKey Global|HitBTC|HollaEx|HTX|Independent Reserve|INDODAX|Interactive Brokers|Kraken|Kraken Futures|KuCoin|KuCoin Futures|Latoken|LBank|Luno|Mercado Bitcoin|MEXC Global|Mudrex|MyOKX (EEA)|NDAX|OKX|OKX (US)|One Trading|p2b|Paymium|Phemex|Poloniex|Revolut X|Tokocrypto|Toobit|Upbit|Weex|WhiteBit|WOO X|XT|Zaif|Zebpay|Bitunix'.split('|').map(name => ({name, family: 'Crypto API'})),
+  ...'Apex|Aster|Derive|dYdX|Extended|GRVT|Hibachi|Hyperliquid|Lighter|Mode Trade|Nado|Pacifica|Paradex|Polymarket|WOOFI PRO'.split('|').map(name => ({name, family: 'Decentralized API'})),
+] as const;
+
+export const providerCandidates = [
+  'Upstox', 'Dhan', 'Zerodha Kite', 'FYERS', 'Angel One', 'Groww', 'ICICI Direct',
+  'Shoonya', 'TrueData', 'Global Datafeeds', 'OKX', 'Bitunix', 'Binance', 'Bybit',
+  'Coinbase', 'Kraken', 'CCXT Discovery', 'Databento', 'Interactive Brokers',
+  'Alpaca', 'Massive', 'Twelve Data', 'OANDA',
+];
+
+export type DirectoryRow = { name: string; family: string; detail: string; state: 'Observed' | 'Configured' | 'Candidate' | 'Registered'; route?: 'market' | 'settings' };
+export function filterRows(rows: readonly DirectoryRow[], search: string, family: string): DirectoryRow[] {
+  const q = search.trim().toLowerCase();
+  return rows.filter(row => (family === 'All' || family === row.family) &&
+    [row.name, row.family, row.detail, row.state].some(value => value.toLowerCase().includes(q)));
+}
+
+export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: readonly DirectoryRow[]): DirectoryRow[] {
+  const rows = new Map(candidates.map(row => [row.name.toLowerCase(), row]));
+  for (const row of evidence) rows.set(row.name.toLowerCase(), row);
+  return Array.from(rows.values()).sort((a,b) =>
+    Number(a.state === 'Candidate') - Number(b.state === 'Candidate') || a.name.localeCompare(b.name));
+}

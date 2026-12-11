@@ -322,39 +322,19 @@ body.ops-shell-ready .ops-command-trigger > span {
   flex: 1 1 auto;
   text-align: left;
 }
-body.ops-shell-ready .ops-overview-caption {
-  color: #d2e1d3;
-  font-size: .75rem;
-  font-weight: 680;
-  letter-spacing: .015em;
-}
+
 body.ops-shell-ready .ops-command-trigger kbd {
   background: rgba(242,246,241,.09);
   color: #d2dbd0;
   border-radius: 5px;
 }
 
-/* The overview is a genuine dashboard, not a CRM demo. */
-body.ops-shell-ready .ops-dashboard-hero h2 {
-  font-size: clamp(2.45rem,3.65vw,3.45rem);
-  font-weight: 790;
-  letter-spacing: -.063em;
-}
-body.ops-shell-ready .ops-kpi-top { font-size: .77rem; font-weight: 700; }
-body.ops-shell-ready button.ops-kpi {
-  min-height: 152px;
-  box-shadow: none;
-  border-color: rgba(250,249,245,.11);
-}
-body.ops-shell-ready .ops-overview-v2 .ops-panel { box-shadow: none; }
-body.ops-shell-ready .ops-market-board {
-  background: rgba(27,30,30,.95);
-}
-body.ops-shell-ready .ops-shortcut-grid > button { min-height: 118px; }
-body.ops-shell-ready .ops-shortcut-grid > button:hover {
-  background: #2e3933;
-  border-color: rgba(195,240,82,.38);
-}
+
+
+
+
+
+
 
 /* Desktop compact mode: keep quick areas accessible as three icon buttons.
  * No hidden focusable content and no blocked scroll inside the icon dock. */
@@ -456,7 +436,7 @@ body.ops-shell-ready .ops-shortcut-grid > button:hover {
   body.ops-shell-ready .ops-command-trigger { min-width: 42px; width: 42px; padding: .43rem; }
   body.ops-shell-ready .ops-command-trigger > span,
   body.ops-shell-ready .ops-command-trigger kbd { display: none; }
-  body.ops-shell-ready .ops-dashboard-hero h2 { font-size: clamp(2.2rem,3.3vw,2.85rem); }
+
 }
 body.ops-shell-ready .ops-nav-scrim { display: none; }
 body.ops-shell-ready .ops-nav-scrim[hidden] { display: none !important; }
@@ -492,8 +472,8 @@ body.ops-shell-ready .ops-nav-scrim[hidden] { display: none !important; }
   body.ops-shell-ready .ops-sidebar .ops-area-switcher { gap: .24rem; }
 }
 @media (max-width: 600px) {
-  body.ops-shell-ready .ops-overview-v2 .ops-dashboard-hero { gap: 1rem; }
-  body.ops-shell-ready .ops-dashboard-hero h2 { font-size: clamp(2.05rem,9vw,2.75rem); }
+
+
   body.ops-shell-ready .topbar { min-height: 61px; gap: .5rem; }
 }
 @media (max-height: 660px) {

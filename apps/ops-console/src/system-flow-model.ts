@@ -9,6 +9,7 @@ type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
 export type FlowFeed = {
   live_configured?: boolean;
+  markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
   live_integrity?: { enabled?: boolean; state?: string; audit_dropped?: number; persist_errors?: number; recent?: { instrument_id?: string; kind?: string; at_ms?: number }[]; series_evidence?: Record<string, { final_events?: number; last_final_open_ms?: number }> };
   telemetry?: {
     providers?: Record<string, Timed>;

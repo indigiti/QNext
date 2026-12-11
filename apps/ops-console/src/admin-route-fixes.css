@@ -149,9 +149,9 @@ body.ops-shell-ready .ops-sidebar-close { flex-shrink: 0; }
   body.ops-shell-ready .status-grid,
   body.ops-shell-ready .feed-provider-grid,
   body.ops-shell-ready .market-toggle-grid { grid-template-columns: 1fr; }
-  body.ops-shell-ready .ops-dashboard-hero { padding: .95rem; }
+
 }
 @media (max-width: 450px) {
-  body.ops-shell-ready .ops-panel-head { flex-wrap: wrap; }
-  body.ops-shell-ready .ops-kpi strong { white-space: normal; overflow-wrap: anywhere; }
+
+
 }

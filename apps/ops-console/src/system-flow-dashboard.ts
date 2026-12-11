@@ -3,6 +3,7 @@ import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from
 import { OpsAPI, type OpsStatus } from './api';
 import { buildCertification, certificationSummary, type ReleaseManifest } from './live-certification-model';
 import './system-flow-dashboard.css';
+import { universalOverviewMarkup, renderUniversalOverview } from './universal-overview';
 
 const esc = (value: unknown): string => String(value ?? '—').replace(/&/g, '&amp;')
   .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -29,8 +30,9 @@ const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase
 
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
+    ${universalOverviewMarkup()}
     <header class="flow-heading">
-      <div><h2 tabindex="-1">NSE / BSE overview</h2><p>Choose an enabled index or synthetic to inspect its candle health.</p></div>
+      <div><h2 tabindex="-1">India · Candle integrity</h2><p>Inspect a selected index or synthetic. Detailed diagnostics are available below.</p></div>
       <button type="button" id="flow-refresh" class="secondary">Refresh</button>
     </header>
     <div class="flow-toolbar">
@@ -157,6 +159,7 @@ function render(): void {
     issue ? 'Inspect ' + issue.title + ' · ' + issue.detail : 'All measured stages reporting');
   const incident = document.getElementById('flow-incident');
   if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : issue?.state ?? 'live';
+  renderUniversalOverview(liveFeed, opsStatus, identityAt, now);
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
   const wire = t?.system_flow?.upstox;
