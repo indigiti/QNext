@@ -90,6 +90,7 @@ root.innerHTML = `
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
         <div class="storage-task">
           <h3>1. Stop unnecessary recording</h3>
+          <p>Active option recording: <strong id="active-option-recording">Checking</strong></p>
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
             <button type="button" id="policy-stop-recording" disabled>Stop option research recording</button>
@@ -186,10 +187,13 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Market feed</p>
-            <h2>Live feed status</h2>
+            <h2>NSE / BSE market status</h2>
           </div>
           <button id="refresh-feed" class="secondary">Refresh feed</button>
         </div>
+        <p id="india-session" role="status">Waiting for market session…</p>
+        <div id="india-market-summary" aria-live="polite"></div>
+        <details id="market-technical" class="storage-advanced"><summary>Technical feed details</summary>
         <div id="feed-summary" class="status-grid feed-summary"></div>
         <div id="feed-providers" class="feed-provider-grid"></div>
         <div class="actions feed-actions">
@@ -200,13 +204,15 @@ root.innerHTML = `
           <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
           <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
         </div>
+        </details>
+        <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
       </section>
 
       <section class="card span-3" id="active-markets-card">
         <div class="card-head">
           <div>
             <p class="eyebrow">Subscriptions</p>
-            <h2>Active markets</h2>
+            <h2>Enable / disable NSE &amp; BSE markets</h2>
             <p class="muted">Enable only the index + synthetic pairs you need. Disabled pairs create no live index subscription, option basket, or synthetic calculation.</p>
           </div>
           <button id="reload-active-markets" class="secondary">Reload</button>
@@ -276,13 +282,13 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Symbol directory</p>
-            <h2>Market symbol sections</h2>
-            <p class="muted">Core index/SYN instruments retain their existing live engine. Additional NSE symbols use completed Upstox 1-minute historical candles only.</p>
+            <h2>Other NSE symbols (1m)</h2>
+            <p class="muted">Additional NSE stocks and indices use completed 1m history. Manage the configured watchlist in Settings.</p>
           </div>
           <button id="refresh-symbol-universes" class="secondary" type="button">Refresh</button>
         </div>
         <div class="qnext-symbol-universes">
-          <section class="qnext-symbol-universe" aria-labelledby="qnext-core-universe-title">
+          <section hidden class="qnext-symbol-universe" aria-labelledby="qnext-core-universe-title">
             <div class="qnext-symbol-universe-heading">
               <span class="qnext-symbol-universe-label">SECTION 01</span>
               <h3 id="qnext-core-universe-title">Indices &amp; SYN / SYN+</h3>
@@ -292,7 +298,7 @@ root.innerHTML = `
           </section>
           <section class="qnext-symbol-universe" aria-labelledby="qnext-nse-minute-universe-title">
             <div class="qnext-symbol-universe-heading">
-              <span class="qnext-symbol-universe-label">SECTION 02</span>
+              
               <h3 id="qnext-nse-minute-universe-title">Other NSE Symbols · 1m</h3>
               <p>Only explicitly enabled NSE stocks and additional indices. Historical updates every five minutes when the collector is enabled—no live tick subscriptions.</p>
             </div>
@@ -658,7 +664,39 @@ function renderNSEMinuteUniverse(feed?: FeedStatusResponse['body']): void {
   }
 }
 
+function renderIndiaMarketStatus(response: FeedStatusResponse): void {
+  const target = document.getElementById('india-market-summary')!;
+  const session = document.getElementById('india-session')!;
+  const body = response.ok ? response.body : undefined;
+  if (!body) {
+    session.textContent = 'Market feed unavailable';
+    target.textContent = response.error ?? 'No runtime observation';
+    return;
+  }
+  const marketSession = body.telemetry?.system_flow?.market_session;
+  session.textContent = marketSession ? 'Cash session (IST): ' + (marketSession.cash_phase ?? 'Unknown') + ' · ' + (marketSession.date_ist ?? 'Unknown') + ' · Derivative close: ' + (marketSession.derivative_close ?? 'Unknown') : 'Exchange session not reported';
+  const instruments = body.telemetry?.instruments ?? {};
+  const synthetics = body.telemetry?.synthetics ?? {};
+  const rows: string[] = [];
+  for (const market of body.markets ?? []) {
+    if (!['NSE', 'BSE'].includes(market.exchange)) continue;
+    const ids = [[market.symbol, market.underlying_instrument_id], [market.symbol + '-SYN', market.synthetic_instrument_id]];
+    if (market.symbol === 'NIFTY') ids.push(['NIFTY-SYN+', 'QNEXT:NIFTY-SYN+']);
+    for (const [symbol, id] of ids) {
+      const tick = instruments[id];
+      const synthetic = synthetics[id];
+      const at = tick?.last_event_time_ms ?? synthetic?.snapshot_at_ms;
+      const price = tick?.price ?? synthetic?.value;
+      const quality = tick?.quality ?? synthetic?.quality;
+      const observed = typeof at === 'number' && at > 0;
+      rows.push(`<tr><td>${storageEscape(market.exchange)}</td><td><strong>${storageEscape(symbol)}</strong></td><td>${formatPrice(price)}</td><td>${observed ? storageEscape(new Date(at).toLocaleTimeString('en-IN', {timeZone:'Asia/Kolkata'})) + ' IST' : '—'}</td><td>${storageEscape(quality ?? (observed ? 'Observed' : 'Not observed'))}</td></tr>`);
+    }
+  }
+  target.innerHTML = rows.length ? `<div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Exchange</th><th>Symbol</th><th>Price</th><th>Last observation</th><th>Quality</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="muted">No enabled NSE/BSE markets reported by the runtime. Check market configuration.</p>';
+}
+
 function renderFeedStatus(response: FeedStatusResponse) {
+  renderIndiaMarketStatus(response);
   const summary = document.querySelector<HTMLDivElement>('#feed-summary')!;
   const providers = document.querySelector<HTMLDivElement>('#feed-providers')!;
 
@@ -895,11 +933,11 @@ async function loadDiagnostics() {
 
 function formatStorageBytes(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return 'Unavailable';
-  if (value < 1024) return `${value} B`;
+  if (value < 1000) return `${value} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let amount = value;
   let index = -1;
-  do { amount /= 1024; index++; } while (amount >= 1024 && index < units.length - 1);
+  do { amount /= 1000; index++; } while (amount >= 1000 && index < units.length - 1);
   return `${amount.toFixed(1)} ${units[index]}`;
 }
 
@@ -960,6 +998,8 @@ async function loadRawRetentionStatus(): Promise<void> {
   const target = document.querySelector<HTMLDivElement>('#storage-raw-retention')!;
   try {
     const response = await api.feedStatus();
+    const activeRecording = document.getElementById('active-option-recording');
+    if (activeRecording) activeRecording.textContent = response.ok && response.body?.option_recording ? response.body.option_recording.toUpperCase() : 'Not reported';
     const state = response.body?.raw_retention;
     if (!response.ok || !state) {
       target.textContent = 'Raw capture retention status is unavailable while Market Core is offline.';
@@ -981,9 +1021,9 @@ async function loadRawRetentionStatus(): Promise<void> {
 }
 
 async function loadStorageHealth(): Promise<void> {
+  void loadRawRetentionStatus();
   try {
     renderStorageHealth(await api.storageHealth());
-    void loadRawRetentionStatus();
   } catch (error) {
     document.querySelector<HTMLDivElement>('#storage-health-summary')!.textContent = `Storage monitoring unavailable: ${(error as Error).message}`;
   }
@@ -1383,7 +1423,7 @@ async function refresh() {
 }
 
 const marketLabels: Record<string, string> = {
-  NIFTY: 'NIFTY + NIFTY-SYN',
+  NIFTY: 'NIFTY · SYN · SYN+',
   BANKNIFTY: 'BANKNIFTY + BANKNIFTY-SYN',
   MIDCPNIFTY: 'MIDCPNIFTY + MIDCPNIFTY-SYN',
   FINNIFTY: 'FINNIFTY + FINNIFTY-SYN',
@@ -1402,7 +1442,7 @@ function renderActiveMarkets(available: string[], active: string[]) {
     <label class="market-toggle">
       <input type="checkbox" name="active-market" value="${symbol}" ${activeSet.has(symbol) ? 'checked' : ''} />
       <span>
-        <strong>${marketLabels[symbol] ?? symbol}</strong>
+        <strong>${storageEscape(marketLabels[symbol] ?? symbol)}</strong><small>${['SENSEX','BANKEX'].includes(symbol) ? 'BSE' : 'NSE'}</small>
         <small>${activeSet.has(symbol) ? 'ACTIVE' : 'DISABLED'}</small>
       </span>
     </label>
@@ -2356,14 +2396,23 @@ async function bootstrapAuthenticatedAdmin() {
   await loadConfig();
   await loadSessionPolicy();
   await loadActiveMarkets();
-  await loadOKXGold();
-  await loadOKXSwap();
   await loadCandleTimeframes();
   await loadChartTimeframes();
   await loadHistoricalRepairStatus();
   await loadCustomIndicators();
   await probeBrowserStream();
 }
+
+let marketOverviewPending = false;
+window.setInterval(async () => {
+  if (marketOverviewPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'market' || document.body.dataset.marketScope !== 'india') return;
+  marketOverviewPending = true;
+  try { await loadFeedStatus(); } finally { marketOverviewPending = false; }
+}, 5_000);
+document.addEventListener('qnext-market-scope', () => {
+  if (document.body.dataset.marketScope === 'other') { void loadOKXGold(); void loadOKXSwap(); }
+  else void loadFeedStatus();
+});
 
 void bootstrapAuthenticatedAdmin().catch((error) => {
   toast((error as Error).message, true);
