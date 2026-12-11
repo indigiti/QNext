@@ -32,7 +32,14 @@ try {
 $days = new StorageDays($root, true);
 $listing = $days->inventory($symbol);
 checkStorage($listing['complete'] === true && count($listing['days']) === 1, 'Expected single day.');
-checkStorage($listing['days'][0]['files'] === 2 && $listing['days'][0]['removal_eligible'], 'Expected eligible market files.');
+checkStorage($listing['days'][0]['files'] === 2 && !$listing['days'][0]['removal_eligible'] && $listing['days'][0]['core_candles_protected'], 'Core candle days must be protected.');
+try { $days->quarantine($symbol, $date, true); checkStorage(false, 'Core day must not move'); } catch (RuntimeException $e) { checkStorage(str_contains($e->getMessage(), 'Core 1s'), 'Expected core guard'); }
+checkStorage(file_exists($dayRoot . '/1m/2025/01/' . $date . '.jsonl') && file_exists($dayRoot . '/15s/2025/01/' . $date . '.jsonl'), 'Mixed day must remain intact.');
+// Exercise the existing reversible operation on a derived-only day.
+$date = '2025-01-11';
+file_put_contents($dayRoot . '/15s/2025/01/' . $date . '.jsonl', "derived\n");
+touch($dayRoot . '/15s/2025/01/' . $date . '.jsonl', time() - 3600 * 72);
+checkStorage($days->inventory($symbol)['days'][0]['removal_eligible'], 'Derived-only day remains eligible for reversible quarantine.');
 $days->keep($symbol, $date, true);
 checkStorage($days->inventory($symbol)['days'][0]['kept'], 'Keep must be persistent.');
 try { $days->quarantine($symbol, $date, true); checkStorage(false, 'Kept day must be protected'); } catch (RuntimeException $e) { checkStorage(str_contains($e->getMessage(), 'Keep'), 'Expected keep guard'); }
@@ -40,9 +47,17 @@ $days->keep($symbol, $date, false);
 try { $days->quarantine($symbol, $date, false); checkStorage(false, 'Market Core must be stopped'); } catch (RuntimeException $e) { checkStorage(str_contains($e->getMessage(), 'stopped'), 'Expected running-core guard'); }
 $days->quarantine($symbol, $date, true);
 checkStorage($days->inventory($symbol)['days'][0]['state'] === 'quarantined', 'Quarantine must be visible.');
-checkStorage(!file_exists($dayRoot . '/1m/2025/01/' . $date . '.jsonl'), 'Active day should be absent.');
+checkStorage(!file_exists($dayRoot . '/15s/2025/01/' . $date . '.jsonl'), 'Active derived-only day should be absent.');
 $days->restore($symbol, $date, true);
 checkStorage($days->inventory($symbol)['days'][0]['state'] === 'active', 'Restore must be visible.');
 try { $days->keep('../escape', $date, true); checkStorage(false, 'Traversal should fail'); } catch (RuntimeException) {}
 try { $days->quarantine($symbol, date('Y-m-d'), true); checkStorage(false, 'Recent day must be protected'); } catch (RuntimeException) {}
+foreach (['1s', '5s'] as $tf) {
+    $path = $dayRoot . '/' . $tf . '/2025/01';
+    mkdir($path, 0750, true);
+    file_put_contents($path . '/2025-01-12.jsonl.gz', 'fixture');
+    touch($path . '/2025-01-12.jsonl.gz', time() - 3600 * 72);
+    try { $days->quarantine($symbol, '2025-01-12', true); checkStorage(false, 'Core compressed day must not move'); } catch (RuntimeException $e) { checkStorage(str_contains($e->getMessage(), 'Core 1s'), 'Expected compressed core guard'); }
+    checkStorage(file_exists($path . '/2025-01-12.jsonl.gz'), 'Compressed core file must remain.');
+}
 echo "storage-days OK\n";
