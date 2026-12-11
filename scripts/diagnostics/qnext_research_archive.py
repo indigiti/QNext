@@ -142,7 +142,7 @@ def publish_no_replace(temp, dest):
     sync_directory(dest.parent)
 
 
-def operation(root, interval, day, action, confirmed=False, now=None):
+def operation(root, interval, day, action, confirmed=False, now=None, before_retire=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     source, archive, date = paths(root, interval, day, create_archive=action == "archive")
     if action in ("retire", "restore") and not confirmed:
@@ -206,6 +206,10 @@ def operation(root, interval, day, action, confirmed=False, now=None):
                 raise ValueError("archive does not reduce allocated space")
             # Operator is responsible for stopping all writers/readers and
             # certifying archived days are not required online.
+            if before_retire is not None:
+                before_retire()
+                # Recheck the closed source after the final runtime guard.
+                stable(source, original, fingerprint)
             source.unlink()
             sync_directory(source.parent)
     return {"action": action, "sha256": expected[0], "source_bytes": expected[1],
