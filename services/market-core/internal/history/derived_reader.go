@@ -83,10 +83,16 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	from, to = from.UTC(), to.UTC()
 	day := from.Truncate(24 * time.Hour)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	// Large historical requests retain the original fast path. Clients can
-	// page shorter windows; do not multiply a large request into source scans.
-	if to.After(day.AddDate(0, 0, derivedMaxDays)) {
-		return stored, nil
+	// A chart may request a much larger range than the local retention
+	// window (e.g. an hourly chart). Keep existing stored history, but bound
+	// reconstruction to the latest 30 requested UTC partitions.
+	lastDay := to.Add(-time.Nanosecond).Truncate(24 * time.Hour)
+	if lastDay.After(today) {
+		lastDay = today
+	}
+	firstDerived := lastDay.AddDate(0, 0, 1-derivedMaxDays)
+	if day.Before(firstDerived) {
+		day = firstDerived
 	}
 	var extra []domain.Bar
 	for ; day.Before(to) && !day.After(today); day = day.AddDate(0, 0, 1) {
