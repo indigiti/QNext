@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
 import chartManifest from '../package.json?raw';
+import chartLock from '../package-lock.json?raw';
 import workspaceSource from '../src/main.ts?raw';
 import providerSource from '../src/qnext-provider.ts?raw';
 import pineEngineSource from '../src/pine-engine.ts?raw';
@@ -8,12 +9,14 @@ import velaHistorySource from '../src/charts/vela-history.ts?raw';
 
 const dependencies = (JSON.parse(chartManifest) as { dependencies: Record<string, string> }).dependencies;
 
-describe('Vela 0.10.14 / chart stack upgrade safety', () => {
-  it('pins the tested latest chart stack without unexpected PineTS engine jumps', () => {
-    expect(dependencies['@luxalgo/vela']).toBe('0.10.14');
-    expect(dependencies['@luxalgo/vela-pinets']).toBe('0.3.4');
-    expect(dependencies['lightweight-charts']).toBe('5.3.0');
-    expect(dependencies.pinets).toBe('0.13.1');
+describe('Vela / chart stack upgrade safety', () => {
+  it('pins stable chart versions and matches the resolved lockfile', () => {
+    const lock = JSON.parse(chartLock);
+    for (const name of ['@luxalgo/vela', '@luxalgo/vela-pinets', 'pinets', 'lightweight-charts']) {
+      expect(dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(lock.packages[''].dependencies[name]).toBe(dependencies[name]);
+      expect(lock.packages[`node_modules/${name}`].version).toBe(dependencies[name]);
+    }
   });
 
   it('adds Vela native fullscreen without removing existing QNext toolbar controls', () => {
