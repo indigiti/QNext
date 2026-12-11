@@ -985,10 +985,11 @@ async function loadRawRetentionStatus(): Promise<void> {
     }
     const lastRun = state.last_run_at ? new Date(state.last_run_at).toLocaleString() : 'Not yet run';
     const last = state.last_result;
+    const held = state.mode === 'verification_required';
     const summary = last
-      ? `Last pass: ${last.deleted_files} removed; ${formatStorageBytes(last.reclaimed_bytes)} reclaimed; ${last.scanned_files} files checked.`
+      ? held ? `${last.eligible_files ?? 0} age-eligible files (${formatStorageBytes(last.eligible_bytes ?? 0)}) held for verification.` : `Last pass: ${last.deleted_files} removed; ${formatStorageBytes(last.reclaimed_bytes)} reclaimed; ${last.scanned_files} files checked.`
       : 'No completed sweep yet.';
-    target.textContent = `Raw capture retention: ${state.keep_days} UTC calendar days (automatic hourly sweep). Last run: ${lastRun}. ${summary}${last?.incomplete ? ' Sweep bounded; remaining old files will be checked later.' : ''}${state.last_error ? ' Error: ' + state.last_error : ''}`;
+    target.textContent = `Raw capture retention: ${state.keep_days} UTC calendar days (${held ? 'verification hold; hourly scan only' : 'automatic hourly sweep'}). Last run: ${lastRun}. ${summary}${last?.incomplete ? ' Bounded scan; candidate totals may be partial.' : ''}${state.last_error ? ' Error: ' + state.last_error : ''}`;
   } catch (error) {
     target.textContent = `Raw cleanup status unavailable: ${(error as Error).message}`;
     document.getElementById('active-option-recording')!.textContent = 'Not reported';

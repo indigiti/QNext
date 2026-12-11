@@ -29,6 +29,8 @@ type RawRetentionResult struct {
 	DeletedFiles   int    `json:"deleted_files"`
 	ReclaimedBytes int64  `json:"reclaimed_bytes"`
 	SkippedRecent  int    `json:"skipped_recent"`
+	EligibleFiles  int    `json:"eligible_files"`
+	EligibleBytes  int64  `json:"eligible_bytes"`
 	Incomplete     bool   `json:"incomplete"`
 }
 
@@ -40,6 +42,18 @@ type RawRetentionResult struct {
 // This is metadata-only: no raw payload is read. Symlinks and irregular paths
 // are never followed. Today's writer is outside the retention window.
 func PruneRawFrames(storageRoot string, now time.Time, keepDays int) (RawRetentionResult, error) {
+	return scanRawFrames(storageRoot, now, keepDays, true)
+}
+
+// PreviewRawFrames is the automatic scheduler's safe, non-destructive lane.
+// Raw file age does not prove that all instruments/intervals and replay
+// dependencies are durably recoverable. Until a per-file verification
+// authority exists, the scheduler must not invoke the age-only prune helper.
+func PreviewRawFrames(storageRoot string, now time.Time, keepDays int) (RawRetentionResult, error) {
+	return scanRawFrames(storageRoot, now, keepDays, false)
+}
+
+func scanRawFrames(storageRoot string, now time.Time, keepDays int, remove bool) (RawRetentionResult, error) {
 	result := RawRetentionResult{}
 	if keepDays < 1 || keepDays > 3650 {
 		return result, errors.New("raw retention days must be between 1 and 3650")
@@ -72,7 +86,7 @@ func PruneRawFrames(storageRoot string, now time.Time, keepDays int) (RawRetenti
 	var failures []error
 	// os.ReadDir sorts entries, making older year/month/date files first.
 	bounded := func() bool {
-		if entries >= rawRetentionMaxEntries || result.DeletedFiles >= rawRetentionMaxDeletes || time.Since(started) >= rawRetentionMaxDuration {
+		if entries >= rawRetentionMaxEntries || result.EligibleFiles >= rawRetentionMaxDeletes || time.Since(started) >= rawRetentionMaxDuration {
 			result.Incomplete = true
 			return false
 		}
@@ -165,6 +179,11 @@ func PruneRawFrames(storageRoot string, now time.Time, keepDays int) (RawRetenti
 						result.SkippedRecent++
 						return true
 					}
+					result.EligibleFiles++
+					result.EligibleBytes += info.Size()
+					if !remove {
+						return true
+					}
 					if err := os.Remove(path); err != nil {
 						if !errors.Is(err, os.ErrNotExist) {
 							failures = append(failures, fmt.Errorf("delete raw capture %s: %w", path, err))
@@ -184,13 +203,15 @@ func PruneRawFrames(storageRoot string, now time.Time, keepDays int) (RawRetenti
 type RawRetentionSnapshot struct {
 	Enabled    bool                `json:"enabled"`
 	KeepDays   int                 `json:"keep_days"`
+	Mode       string              `json:"mode"`
 	LastRunAt  string              `json:"last_run_at,omitempty"`
 	LastError  string              `json:"last_error,omitempty"`
 	LastResult *RawRetentionResult `json:"last_result,omitempty"`
 }
 
 // RawRetention runs asynchronously and never blocks market ingestion. A zero
-// keepDays disables cleanup. A bounded pass runs on startup and then hourly.
+// keepDays disables scanning. A bounded, non-destructive pass runs on
+// startup and then hourly until verification-backed cleanup is certified.
 type RawRetention struct {
 	root     string
 	keepDays int
@@ -201,7 +222,7 @@ type RawRetention struct {
 func NewRawRetention(root string, keepDays int) *RawRetention {
 	return &RawRetention{
 		root: root, keepDays: keepDays,
-		last: RawRetentionSnapshot{Enabled: keepDays > 0, KeepDays: keepDays},
+		last: RawRetentionSnapshot{Enabled: keepDays > 0, KeepDays: keepDays, Mode: "verification_required"},
 	}
 }
 
@@ -224,7 +245,7 @@ func (r *RawRetention) Run(ctx context.Context, report func(RawRetentionResult, 
 		if ctx.Err() != nil {
 			return
 		}
-		stats, err := PruneRawFrames(r.root, time.Now(), r.keepDays)
+		stats, err := PreviewRawFrames(r.root, time.Now(), r.keepDays)
 		r.mu.Lock()
 		r.last.LastRunAt = time.Now().UTC().Format(time.RFC3339)
 		r.last.LastResult = &stats
