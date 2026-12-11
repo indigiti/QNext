@@ -679,10 +679,7 @@ function renderFeedStatus(response: FeedStatusResponse) {
   const providers = document.querySelector<HTMLDivElement>('#feed-providers')!;
 
   if (!response.ok || !response.body) {
-    document.getElementById("policy-cleanup-preview")!.textContent = measured && optional !== undefined
-    ? `Optional research in local storage: ${formatStorageBytes(optional)}. This is an inventory total, not verified removable bytes.`
-    : "Fresh complete cleanup inventory unavailable.";
-  summary.innerHTML = `
+    summary.innerHTML = `
       <div><span>Status</span>${badge(false, 'UNAVAILABLE')}</div>
       <div><span>Reason</span><strong>${response.error ?? 'Market Core feed status unavailable'}</strong></div>
     `;
@@ -937,6 +934,9 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   const full = data.full_inventory;
   const measured = Boolean(full?.complete && !full.stale);
   const optional = full?.research_datasets?.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0);
+  document.getElementById("policy-cleanup-preview")!.textContent = measured && optional !== undefined
+    ? `Optional research in local storage: ${formatStorageBytes(optional)}. This is an inventory total, not verified removable bytes.`
+    : "Fresh complete cleanup inventory unavailable.";
   summary.innerHTML = `
     <div><span>QNeXT local storage</span><strong>${full ? formatStorageBytes(full.total.allocated_bytes) : 'Awaiting inventory'}</strong><small>${measured ? 'Fresh complete inventory' : 'Not certified (partial, stale or missing)'}</small></div>
     <div><span>10 GB target</span><strong>${!measured || !full ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>

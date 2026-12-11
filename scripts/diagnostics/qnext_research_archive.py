@@ -265,7 +265,7 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
             if raw_provider is not None or option_backup is not None:
                 fs = os.statvfs(archive.parent)
                 if fs.f_bavail * fs.f_frsize < before.st_size + 1024**3:
-                    raise ValueError("insufficient external backup reserve")
+                    raise ValueError("insufficient raw backup reserve" if raw_provider is not None else "insufficient external backup reserve")
             fd, name = tempfile.mkstemp(prefix=".archive-", dir=archive.parent)
             temp = Path(name)
             try:
