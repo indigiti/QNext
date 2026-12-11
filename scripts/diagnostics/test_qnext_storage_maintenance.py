@@ -83,6 +83,48 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertTrue(backup.exists())
 
+    def test_post_close_requires_certified_calendar_and_active_off(self):
+        p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
+        marker = self.root / "config/research-post-close-certified"
+        self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+        marker.write_bytes(maintenance.POST_CLOSE_CERTIFICATE + b"\n")
+        local_day = self.now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()
+        feed = {"option_recording": "off", "telemetry": {"system_flow": {"market_session": {
+            "date_ist": local_day, "cash_phase": "OUTSIDE_SESSION", "certified_until": "2027-01-01"}}}}
+        with patch.object(maintenance.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertTrue(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            feed["option_recording"] = "15s"
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            feed["option_recording"] = "off"
+            feed["telemetry"]["system_flow"]["market_session"]["cash_phase"] = "CALENDAR_UNVERIFIED"
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, {**p, "option_sampling": "15s"}, self.now, self.helpers))
+
+    def test_post_close_retirement_preserves_original_when_guard_fails(self):
+        source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
+        source.write_bytes(b'{"sample":123}\n' * 10000)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
+        with patch.object(maintenance, "MIN_FREE", 0):
+            maintenance.research_pass(self.root, p, self.now, self.helpers)
+        backup = self.root / "backup.gz"
+        with patch.object(maintenance, "research_backup_path", return_value=backup):
+            maintenance.research_pass(self.root, p, self.now, self.helpers)
+            with patch.object(maintenance, "post_close_retirement_ready", side_effect=[True, True, False]):
+                with self.assertRaises(ValueError):
+                    maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)
+            self.assertTrue(source.exists())
+            with patch.object(maintenance, "post_close_retirement_ready", return_value=True):
+                result = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)
+            self.assertEqual(result["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+            self.assertTrue(result["post_close"])
+            self.assertFalse(source.exists())
+
     def test_closed_log_compression(self):
         log = self.root / "logs/rotated"
         log.mkdir(parents=True)
