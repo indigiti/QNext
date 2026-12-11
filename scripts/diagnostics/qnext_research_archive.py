@@ -44,7 +44,7 @@ def paths(root, interval, day, create_archive=False):
     suffix = (interval, date.strftime("%Y"), date.strftime("%m"))
     active = safe_directory(root, ("storage", "research", "options") + suffix,
                             create=False)
-    # Isolate archives from active readers.
+    # Separate archive tree avoids accidental discovery by active JSONL readers.
     archive_parts = ("storage", "research-archive", "options") + suffix
     archive = root.joinpath(*archive_parts)
     if create_archive or archive.exists():
@@ -204,7 +204,7 @@ def sync_directory(path):
 
 
 def publish_no_replace(temp, dest):
-    # Atomic no-clobber publish.
+    # Atomic no-clobber publish; existing archives/restores are never overwritten.
     os.link(temp, dest, follow_symlinks=False)
     temp.unlink()
     sync_directory(dest.parent)
@@ -234,7 +234,7 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
     if action == "restore":
         if source.exists() or source.is_symlink():
             raise ValueError("active file already exists")
-
+        # Read and verify compressed contents before atomically publishing restored bytes.
         expected = manifest_digest(archive)
         if archive_digest(archive) != expected:
             raise ValueError("archive checksum mismatch")
@@ -296,13 +296,15 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
         if action == "retire":
             if saved <= 0:
                 raise ValueError("archive does not reduce allocated space")
-            # Operator must verify reader/writer isolation.
+            # Operator is responsible for stopping all writers/readers and
+            # certifying archived days are not required online.
             if before_retire is not None:
                 before_retire()
-
+                # Recheck the closed source after the final runtime guard.
                 stable(source, original, fingerprint)
             if raw_provider is not None:
-
+                # Exact source digest was verified above; recheck both files
+                # and the offline gate immediately before retiring.
                 check_offline(Path(root) / "run")
                 raw_retirement_receipt(root, raw_provider, day, expected)
                 stable(source, original, fingerprint)
@@ -361,7 +363,7 @@ def main():
             raise ValueError("invalid private root")
         if args.external_options and args.action == "retire":
             raise ValueError("external option retirement is restricted to the certified maintenance worker")
-
+        # Archive/restore/verify all use the same host-provisioned destination.
         backup = option_backup_path(root, args.interval, args.utc_day, create=args.action == "archive") if args.external_options else None
         if args.action == "plan":
             report = operation(root, args.interval, args.utc_day, args.action,

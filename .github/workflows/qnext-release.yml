@@ -364,6 +364,32 @@ jobs:
                       packed = compact
               except SyntaxError:
                   pass
+              # Remove horizontal token gaps only beside punctuation.
+              # Never touch indentation, multiline strings, or directives.
+              lines = packed.splitlines(keepends=True)
+              gaps = {}
+              previous = None
+              punctuation = {",", ":", "=", "(", ")", "[", "]", "{", "}"}
+              for token in tokenize.generate_tokens(io.StringIO(packed).readline):
+                  if previous and previous.end[0] == token.start[0] and token.start[0] > 2:
+                      row, start = previous.end
+                      _, end = token.start
+                      if (end > start and lines[row - 1][start:end].strip() == ""
+                              and previous.type not in (tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT)
+                              and token.type not in (tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT)
+                              and (previous.type == tokenize.OP and previous.string in punctuation
+                                   or token.type == tokenize.OP and token.string in punctuation)):
+                          gaps.setdefault(row, []).append((start, end))
+                  previous = token
+              for row, spans in gaps.items():
+                  for start, end in reversed(spans):
+                      lines[row - 1] = lines[row - 1][:start] + lines[row - 1][end:]
+              compact = "".join(lines)
+              try:
+                  if ast.dump(ast.parse(compact, type_comments=True)) == tree and len(compact) < len(packed):
+                      packed = compact
+              except SyntaxError:
+                  pass
               compile(packed, str(path), "exec")
               path.write_text(packed, encoding="utf-8")
           PY

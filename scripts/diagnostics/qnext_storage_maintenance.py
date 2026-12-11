@@ -91,7 +91,7 @@ def atomic_report(root, report):
 
 def off_session(now):
     local = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
-
+    # Conservative window includes expiry/cash closing extensions.
     return local.weekday() >= 5 or local.hour < 9 or local.hour >= 17
 
 
@@ -173,7 +173,9 @@ def backup_verified_archive(root, interval, day, archive, helpers):
     return expected
 
 
-# Host must certify closed-file reader/writer isolation.
+# This certification is host-provisioned, not a web UI bypass. The
+# operator must certify closed optional files have no external writers or
+# readers that require the original files during an active runtime.
 POST_CLOSE_CERTIFICATE = b"OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED"
 
 
@@ -189,7 +191,8 @@ def post_close_retirement_ready(root, p, now, helpers):
         with helpers["regular_open"](marker) as handle:
             if handle.read(256).strip() != POST_CLOSE_CERTIFICATE:
                 return False
-        # Check active, not saved, policy under lifecycle lock.
+        # Reconcile holds the lifecycle lock. A fixed loopback endpoint
+        # proves the *running* binary loaded OFF; saved policy is not proof.
         conn = http.client.HTTPConnection("127.0.0.1", 18080, timeout=3)
         try:
             conn.request("GET", "/api/v1/feed-status", headers={"Accept": "application/json"})
@@ -249,7 +252,8 @@ def candle_day_certificate(root, interval, day, expected, helpers):
 
 
 def retire_backed_up_research(root, p, now, helpers, post_close=False):
-    # Under lifecycle lock; never restart feeds.
+    # Called under supervisor lifecycle lock. Never stop/restart any feed.
+    # Online mode is strictly optional and separately host certified.
     if not p["archive_enabled"] or not p["research_auto_retire"] or not off_session(now):
         return {"state": "DISABLED_OR_MARKET_WINDOW"}
     if post_close:
@@ -264,7 +268,9 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
         lock = root / "run/research-archive.lock"
         with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # Use staged or external manifest as exact-source receipt key.
+            # An existing local archive can identify a held day even when the
+            # backup mount is not provisioned. Direct external archives need
+            # no local copy; their manifest is the exact-source receipt key.
             local_expected = helpers["manifest_digest"](archive) if archive.is_file() and not archive.is_symlink() else None
             if local_expected is not None and not candle_day_certificate(root, interval, day, local_expected, helpers):
                 blocked_count += 1
@@ -287,7 +293,8 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
                     blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
                                "notice": "Verify historical scope, 1s/5s/1m candles, volume and recovery dependencies."}
                 continue
-
+            # operation() verifies the external archive against the still
+            # present original and rechecks its identity before unlink.
             if post_close:
                 if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
                     return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
@@ -321,7 +328,8 @@ def research_pass(root, p, now, helpers):
         return {"state": "MARKET_WINDOW"}
     rows = candidates(root, p, now, helpers)
     if p["research_auto_retire"]:
-        # Skip held days; no new local archives.
+        # Make forward progress even when older days are held for certification.
+        # Never create another local compressed copy in automatic mode.
         def staged_priority(row):
             day, interval, _, archive = row
             if not archive.is_file() or archive.is_symlink():
@@ -344,14 +352,15 @@ def research_pass(root, p, now, helpers):
                 if backup.is_symlink() or manifest.is_symlink():
                     raise ValueError("unsafe external option archive")
                 if backup.is_file() and manifest.is_file():
-
+                    # Metadata only here; full digest checked by retirement.
                     helpers["manifest_digest"](backup)
                     backed_up += 1
                     continue
                 if archive.is_file() and not archive.is_symlink():
                     backup_verified_archive(root, interval, day, archive, helpers)
                 elif os.path.lexists(backup):
-                    # Recover interrupted publication without overwrite.
+                    # Recover an interrupted archive publication without
+                    # replacing any existing file or trusting its name.
                     source, _, _ = helpers["paths"](root, interval, day)
                     with helpers["regular_open"](source) as original:
                         fingerprint = helpers["identity"](os.fstat(original.fileno()))
@@ -391,7 +400,7 @@ def research_pass(root, p, now, helpers):
 
 
 def rotate_closed_logs(root, p, now, helpers):
-
+    # Called only by stopped supervisor while holding its existing lock.
     if not p["log_rotation_enabled"]:
         return
     helpers["check_offline"](root / "run")
@@ -479,7 +488,7 @@ def log_pass(root, p, now, helpers):
                 or archive.with_name(archive.name[:-3]).exists()
                 or archive.with_name(archive.name[:-3]).is_symlink()):
             continue
-
+        # Only rotate-produced, verified diagnostic archives are eligible.
         if helpers["archive_digest"](archive) != helpers["manifest_digest"](archive):
             raise ValueError("rotated log checksum mismatch")
         size = info.st_blocks * 512 + manifest.stat().st_blocks * 512
