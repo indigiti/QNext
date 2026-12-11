@@ -221,6 +221,50 @@ class CandleRetirementTests(unittest.TestCase):
                 self.assertTrue(all(p.exists() for p in options))
 
 
+    def test_recycle_all_expired_partitions_across_passes(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        expired = cutoff - dt.timedelta(days=1)
+        def put(base, date):
+            path = self.root / "storage" / base / date.strftime("%Y/%m") / (date.isoformat() + ".jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            os.utime(path, (self.now.timestamp()-172800,)*2)
+            return path
+        targets = [self.source, put("market/NSE_NIFTY50/1s", expired),
+                   put("market/BSE_SENSEX/1m", expired), put("raw/upstox", expired)]
+        targets += [put("research/options/1s", expired - dt.timedelta(days=i)) for i in range(13)]
+        pinned_day = expired - dt.timedelta(days=20)
+        preserved = [put("market/NSE_NIFTY50/1m", cutoff),
+                     put("market/NSE_NIFTY50/1m", pinned_day), put("research/options/15s", pinned_day),
+                     put("research/options/15s", cutoff), put("market/NSE_NIFTY50/1D", expired),
+                     put("research/synthetic/1s", expired), put("research-archive/options/1s", expired)]
+        (self.root / "config/storage-kept-days.json").write_text(json.dumps({
+            "schema": "QNEXT.STORAGE.KEEP/1", "kept": [{"symbol": "NSE_NIFTY50", "date": pinned_day.isoformat()}]
+        }))
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "QUEUED",
+                   "scope": "recycle", "symbol": "all", "date": cutoff.isoformat(),
+                   "requested_at": self.now.isoformat()}
+        path = self.root / "run/storage-manual-remove.json"
+        expected = sum(p.stat().st_blocks * 512 for p in targets)
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        self.assertEqual(json.loads(path.read_text())["state"], "FAILED")
+        self.assertTrue(all(p.exists() for p in targets))
+        (self.root / "run/desired-state").write_text("stopped")
+        path.write_text(json.dumps(request))
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        self.assertEqual(json.loads(path.read_text())["state"], "QUEUED")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "COMPLETED")
+        self.assertEqual(report["deleted_files"], len(targets))
+        self.assertEqual(report["reclaimed_bytes"], expected)
+        self.assertTrue(all(not p.exists() for p in targets))
+        self.assertTrue(all(p.exists() for p in preserved))
+        self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h))
+
+
 
 if __name__ == "__main__":
     unittest.main()

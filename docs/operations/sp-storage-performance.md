@@ -120,3 +120,19 @@ regular-file identity and mount checks remain mandatory. Explicit deletion
 sacrifices historical replay/research for that dataset/day without making an
 extra local backup. Canonical candles, recovery journals, volume ledgers and
 archives are not touched by raw/options removal. No live host action is implied.
+
+### One-click 30-day recycle
+
+Admin > Storage > Recycle older than 30 days requests permanent deletion of
+all known active intraday candle partitions, raw captures and optional option
+snapshots strictly before the UTC date of the request minus 29 days (today is
+day one). Explicit Keep pins survive; a pin protects shared raw/options data
+for that date. Calendar candles, SYN+ journals, volume ledgers, local/external
+archives and unknown paths remain excluded. No new backup is created.
+The API accepts the request while running, but execution still requires the
+existing supervisor stopped-window and offline guards; it never stops or
+restarts a feed itself. Requests expire after 24 hours. Each pass handles up
+to twelve optional dataset/dates and 32 candle symbol/days, with cumulative
+file/allocated-byte reporting, fixed cutoff and held-day reporting. Failed or
+interrupted requests require inspection and explicit retry. This is not online
+cleanup certification, automatic expiry activation or proof of live disk savings.

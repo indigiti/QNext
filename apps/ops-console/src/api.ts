@@ -90,8 +90,9 @@ export interface StorageDayInventory {
   complete: boolean;
   minimum_age_days: number;
   manual_remove_min_age_days?: number;
+  manual_pending?: boolean;
   manual_actions_enabled?: boolean;
-  manual_remove?: { state: string; symbol: string; date: string; reclaimed_bytes?: number; error?: string } | null;
+  manual_remove?: { state: string; symbol: string; date: string; scope?: string; reclaimed_bytes?: number; deleted_files?: number; error?: string } | null;
   actions_enabled: boolean;
   notice: string;
 }
@@ -558,6 +559,12 @@ export class OpsAPI {
   keepStorageDay(symbol: string, date: string, keep: boolean): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>('/storage-days/keep', {
       method: 'POST', body: JSON.stringify({ symbol, date, keep }),
+    });
+  }
+
+  recycleStorage(): Promise<{ state: string; date: string }> {
+    return this.request<{ state: string; date: string }>('/storage-days/recycle', {
+      method: 'POST', body: JSON.stringify({ confirm: 'PERMANENTLY REMOVE EXPIRED HISTORY' }),
     });
   }
 

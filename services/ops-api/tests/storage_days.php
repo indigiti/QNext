@@ -82,4 +82,12 @@ unlink($root . '/run/storage-manual-remove.json');
 $optional = $manualOnly->queueManualRemove('raw', $date, true, 'raw');
 checkStorage($optional['scope'] === 'raw' && $optional['state'] === 'QUEUED', 'Raw request must be queued without touching files.');
 try { $manualOnly->queueManualRemove('recovery', $date, true, 'recovery'); checkStorage(false, 'Recovery scope forbidden'); } catch (RuntimeException) {}
+unlink($root . '/run/storage-manual-remove.json');
+try { $disabled->queueRecycle(); checkStorage(false, 'Disabled manual permission must block recycle'); } catch (RuntimeException) {}
+$recycle = $manualOnly->queueRecycle();
+checkStorage($recycle['scope'] === 'recycle' && $recycle['state'] === 'QUEUED', 'Recycle queues without a stop request.');
+checkStorage($recycle['date'] === gmdate('Y-m-d', time()-29*86400), '30 calendar day cutoff.');
+checkStorage($manualOnly->inventory($symbol)['manual_pending'] === true, 'Pending recycle is visible.');
+try { $manualOnly->queueRecycle(); checkStorage(false, 'Pending recycle must not be overwritten'); } catch (RuntimeException) {}
+checkStorage(file_exists($dayRoot . '/1m/2025/01/2025-01-10.jsonl'), 'Queue must not unlink files.');
 echo "storage-days OK\n";
