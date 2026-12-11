@@ -17,6 +17,13 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 )
 
+// Expiry is enabled only on hosts where every historical writer, recovery
+// reader and rollback path has been certified. The retirement worker uses
+// the same marker; deployment never creates it automatically.
+const rollingExpiryConfirmation = "30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED"
+
+var ErrHistoryExpired = errors.New("history partition is outside rolling 30-day retention")
+
 const (
 	barRecordSchemaV1 = "QNEXT.HISTORY.BAR/1"
 	barRecordSchema   = "QNEXT.HISTORY.BAR/2"
@@ -34,6 +41,7 @@ type Store struct {
 	indexBuild         sync.Mutex
 	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
+	rollingExpiry      bool
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -77,7 +85,28 @@ type barRecord struct {
 }
 
 func New(root string) *Store {
-	return &Store{root: root, cache: newCurrentDayCache()}
+	store := &Store{root: root, cache: newCurrentDayCache()}
+	if root != "" {
+		raw, err := readSmallHistoryFile(filepath.Join(filepath.Dir(filepath.Clean(root)), "config", "candle-expiry-30d-enabled"), 128)
+		store.rollingExpiry = err == nil && strings.TrimSpace(string(raw)) == rollingExpiryConfirmation
+	}
+	return store
+}
+
+// Expired intraday partitions, including pinned read-only history, must not
+// be recreated by delayed feeds, replay or repair. Calendar buckets retain
+// separate semantics because an open time can precede the cutoff while the
+// bucket still overlaps retained history.
+func expiredIntradayBar(bar domain.Bar, now time.Time) bool {
+	switch bar.Timeframe {
+	case "1s", "5s", "10s", "15s", "30s", "45s",
+		"1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
+		"1h", "2h", "3h", "4h":
+		cutoff := now.UTC().Truncate(24 * time.Hour).AddDate(0, 0, -29)
+		return bar.OpenTime.UTC().Before(cutoff)
+	default:
+		return false
+	}
 }
 
 func validateBar(bar domain.Bar) error {
@@ -119,9 +148,13 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 	}
 	path := s.dayPath(bars[0].InstrumentID, bars[0].Timeframe, bars[0].OpenTime)
 	var data []byte
+	now := time.Now()
 	for _, bar := range bars {
 		if err := validateBar(bar); err != nil {
 			return err
+		}
+		if s.rollingExpiry && expiredIntradayBar(bar, now) {
+			return ErrHistoryExpired
 		}
 		if s.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime) != path {
 			return errors.New("history batch must target one file")
