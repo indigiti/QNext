@@ -387,3 +387,10 @@ body.ops-shell-ready :is(button, input, select, textarea, a):focus-visible {
     transition: none !important;
   }
 }
+
+/* Keep operational figures aligned in the active control room and tables. */
+body.ops-shell-ready .ops-control-room,
+body.ops-shell-ready .universal-directory,
+body.ops-shell-ready .status-grid {
+  font-variant-numeric: tabular-nums;
+}
