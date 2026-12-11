@@ -78,18 +78,6 @@
 .ops-control-room .flow-note { font-size:.75rem; color:var(--flow-muted); line-height:1.5; margin:0; }
 .ops-control-room .flow-links { display:flex; gap:8px; flex-wrap:wrap; }
 .ops-control-room .flow-links button { background:var(--flow-panel); color:var(--flow-text); border:1px solid var(--flow-line); border-radius:7px; font-size:.8rem; padding:8px 12px; }
-/* Compact shared page scaffolding, retaining existing card elements, actions,
-   focus order, forms, authentication and route bindings. */
-body.ops-shell-ready .ops-screen-head { min-height:0; grid-template-columns:minmax(0,1fr); padding:.25rem 0; }
-body.ops-shell-ready .ops-screen-head h2 { font-size:clamp(1.4rem,2vw,1.9rem); margin-bottom:.35rem; letter-spacing:-.035em; }
-body.ops-shell-ready .ops-screen-headcopy p { font-size:.82rem; }
-body.ops-shell-ready .ops-screen-aside { display:none; }
-body.ops-shell-ready .ops-screen-toolbar { padding-bottom:.6rem; }
-body.ops-shell-ready main.grid > .card.ops-screen-card { border-radius:9px; padding:clamp(.8rem,1.3vw,1.2rem); }
-body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head { margin-bottom:.8rem; padding-bottom:.65rem; }
-body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div { min-height:76px; border-radius:7px; padding:.7rem; }
-body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card { border-radius:7px; padding:.75rem; }
-body.ops-shell-ready .ops-screen-index { display:none; }
 @media (max-width:680px) {
   .ops-control-room .flow-toolbar,.ops-control-room .flow-sideband { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ops-control-room .flow-diagram { display:flex; flex-direction:column; gap:24px; padding:12px; }
@@ -115,3 +103,12 @@ html[data-qnext-theme="light"] .ops-control-room {
 .ops-control-room .flow-cert-rows > div { border-left:3px solid var(--flow-state-color); }
 .ops-control-room .flow-cert-rows strong { color:var(--flow-state-color); font-size:.82rem; }
 @media (max-width:680px) { .ops-control-room .flow-cert-rows { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.ops-control-room .overview-storage,.ops-control-room .overview-market { border:1px solid var(--flow-line);border-radius:8px;background:var(--flow-panel);padding:14px; }
+.ops-control-room .overview-storage { display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;align-items:center;gap:12px; }
+.ops-control-room .overview-storage strong,.ops-control-room .overview-market td small { display:block;overflow-wrap:anywhere; }
+.ops-control-room .overview-market h3 { margin:0;font-size:1rem; }
+.ops-control-room .overview-market th,.ops-control-room .overview-market td { padding:.6rem;text-align:left; }
+.ops-control-room .overview-market .flow-note { margin-top:.6rem; }
+.ops-control-room #flow-advanced > :not(summary) { margin-top:12px; }
+@media(max-width:900px){.ops-control-room .overview-storage{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-control-room .overview-storage button{grid-column:1/-1}}
