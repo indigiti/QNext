@@ -98,8 +98,8 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
   { label: 'Market & Data Manager', items: [
     { view: 'directory', label: 'Exchanges, providers & symbols', icon: '◎' },
     { view: 'market', label: 'Market health & subscriptions', icon: '◉' },
-    { view: 'candles', label: 'Recording & history', icon: '▥' },
-    { view: 'storage', label: 'Storage & cleanup', icon: '▤' },
+    { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
   { label: 'Research', items: [
