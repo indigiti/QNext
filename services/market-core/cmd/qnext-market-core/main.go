@@ -150,7 +150,12 @@ func main() {
 		{Adapter: "okx-xperp", InstrumentID: okx.InstrumentID, Enabled: okxRequested},
 		{Adapter: "okx-linear-swap", InstrumentID: okx.SwapInstrumentID, ProviderKey: okx.SwapProviderID, Enabled: swapRequested},
 	}
-	additional, directConfigErr := configuredDirectFeeds(os.Getenv("QNEXT_DIRECT_FEEDS_CONFIG"), okx.InstrumentID, okx.SwapInstrumentID)
+	directPath, directSource, directPathID := managedDirectConfig(marketConfigPath, os.Getenv("QNEXT_DIRECT_FEEDS_CONFIG"))
+	additional, directConfigErr := configuredDirectFeeds(directPath, okx.InstrumentID, okx.SwapInstrumentID)
+	if directSource == "admin" && errors.Is(directConfigErr, os.ErrNotExist) {
+		directConfigErr = nil
+	}
+	directCatalog := okx.NewLinearSwapCatalog(okx.Client{})
 	directConfigError := ""
 	if directConfigErr != nil {
 		directConfigError = directConfigErr.Error()
@@ -337,6 +342,7 @@ func main() {
 	}
 	handler := httpapi.New(store, httpapi.Options{
 		DerivedHistory: derivedHistory,
+		DirectCatalog:  directCatalog.List,
 		OrderFlow:      &capturedFlow,
 		Version:        version,
 		Commit:         commit,
@@ -428,7 +434,7 @@ func main() {
 				"order_flow":              capturedFlow.Stats(),
 				"live_integrity":          integrityStatus,
 				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
-				"direct_feeds":            map[string]any{"feeds": directStates, "config_error": directConfigError},
+				"direct_feeds":            map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},
 				"okx_xauusd":              map[string]any{"available": true, "requested": okxRequested, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
 				"okx_xauusdt":             map[string]any{"available": true, "requested": swapRequested, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
 			}

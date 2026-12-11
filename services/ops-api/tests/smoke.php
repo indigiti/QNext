@@ -13,6 +13,7 @@ use QNext\Ops\ServiceControl;
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
+require_once dirname(__DIR__) . '/src/DirectFeedConfig.php';
 
 function expect(bool $condition, string $message): void
 {
@@ -36,6 +37,29 @@ $config = new OpsConfig(
 );
 
 $sessionPolicy = new \QNext\Ops\SessionPolicy($root . '/config/session-policy.json');
+$direct = new \QNext\Ops\DirectFeedConfig($root . '/config/qnext-direct-feeds.json');
+$directInitial = $direct->read();
+expect($directInitial['feeds'] === [] && $directInitial['max_feeds'] === 8, 'direct defaults must be empty');
+if (!is_dir($root . '/config')) {
+    mkdir($root . '/config', 0750, true);
+}
+$directRow = ['adapter' => 'okx-linear-swap', 'instrument_id' => 'OKX:BTC-USDT-SWAP', 'provider_key' => 'BTC-USDT-SWAP', 'enabled' => true, 'record_1s' => true];
+$directSaved = $direct->save(['expected_version' => $directInitial['version'], 'feeds' => [$directRow]]);
+expect($directSaved['feeds'] === [$directRow] && $directSaved['activation'] === 'restart_required', 'direct desired state must persist without claiming runtime activation');
+foreach ([
+    ['expected_version' => $directInitial['version'], 'feeds' => []],
+    ['expected_version' => $directSaved['version'], 'feeds' => [$directRow, $directRow]],
+    ['expected_version' => $directSaved['version'], 'feeds' => [array_replace($directRow, ['instrument_id' => 'OKX:XAU-USDT-SWAP', 'provider_key' => 'XAU-USDT-SWAP'])]],
+] as $invalidDirect) {
+    try {
+        $direct->save($invalidDirect);
+        expect(false, 'invalid direct mutation must fail');
+    } catch (RuntimeException $error) {
+        expect($direct->read()['version'] === $directSaved['version'], 'rejected direct mutation must not change configuration');
+    }
+}
+$directDisabled = $direct->save(['expected_version' => $directSaved['version'], 'feeds' => [array_replace($directRow, ['enabled' => false])]]);
+expect($directDisabled['feeds'][0]['enabled'] === false, 'direct disable must persist');
 $initial = $sessionPolicy->read();
 expect($initial['version'] === 'builtin-dec07-2026', 'missing policy must use built-in rules');
 $future = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->modify('+1 year')->format('Y-m-d');

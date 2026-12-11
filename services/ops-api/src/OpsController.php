@@ -357,6 +357,37 @@ final class OpsController
         return $decoded;
     }
 
+    private function managedDirectFeeds(): DirectFeedConfig
+    {
+        $path = dirname($this->config->configPath()) . '/qnext-direct-feeds.json';
+        $runtime = $this->feedStatus();
+        $state = $runtime['body']['direct_feeds'] ?? [];
+        if (($runtime['ok'] ?? false) !== true || ($state['config_source'] ?? '') !== 'admin'
+            || ($state['config_path_id'] ?? '') !== hash('sha256', $path)) {
+            throw new RuntimeException('Direct feed configuration is not managed by this admin runtime');
+        }
+        return new DirectFeedConfig($path);
+    }
+
+    public function directFeedCatalog(): array
+    {
+        $probe = $this->requestCore('/api/v1/direct-catalog', 'GET', null, 10.0);
+        if (!($probe['ok'] ?? false) || !is_array($probe['body'] ?? null)) {
+            throw new RuntimeException('OKX discovery unavailable');
+        }
+        return $probe['body'];
+    }
+
+    public function directFeedConfig(): array
+    {
+        return $this->managedDirectFeeds()->read();
+    }
+
+    public function saveDirectFeedConfig(array $payload): array
+    {
+        return $this->managedDirectFeeds()->save($payload);
+    }
+
     public function marketActivation(): array
     {
         $available = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX'];

@@ -20,6 +20,7 @@ require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/LoginThrottle.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 require_once dirname(__DIR__) . '/src/StoragePolicy.php';
+require_once dirname(__DIR__) . '/src/DirectFeedConfig.php';
 
 const QNEXT_OPS_SESSION_COOKIE = 'qnext_ops_session';
 
@@ -404,6 +405,15 @@ try {
     }
     if ($method === 'POST' && $path === '/syn-plus-paper') {
         respond(200, $paper->control(request_body()));
+    }
+    if ($method === 'GET' && $path === '/direct-feed-catalog') {
+        respond(200, $controller->directFeedCatalog());
+    }
+    if ($method === 'GET' && $path === '/direct-feeds') {
+        respond(200, $controller->directFeedConfig());
+    }
+    if ($method === 'PUT' && $path === '/direct-feeds') {
+        respond(200, $controller->saveDirectFeedConfig(request_body()));
     }
     if ($method === 'GET' && $path === '/active-markets') {
         respond(200, $controller->marketActivation());
