@@ -18,8 +18,10 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(screenPlans).toHaveLength(12);
     expect(screenPlans.map((plan) => plan.route).sort()).toEqual([...routeNames].sort());
     expect(new Set(screenPlans.map((plan) => plan.number)).size).toBe(12);
+    expect(new Set(screenPlans.map(plan => plan.title)).size).toBe(12);
     for (const plan of screenPlans) {
-      expect(plan.title.length).toBeGreaterThan(12);
+      expect(plan.title.trim().length).toBeGreaterThan(0);
+      expect(plan.title.length).toBeLessThanOrEqual(36);
       expect(plan.summary.length).toBeGreaterThan(45);
       expect(plan.scope.length).toBeGreaterThan(8);
       expect(plan.related.length).toBeGreaterThanOrEqual(2);
@@ -36,6 +38,7 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(scaffold).toContain('card.dataset.opsTone = plan.tone');
     expect(scaffold).toContain('if (nav.dataset.opsSignature === signature) continue');
     expect(scaffold).toContain('nav.replaceChildren()');
+    expect(scaffold).toContain('nav.hidden = summary.length <= 1;');
     expect(scaffold).toContain('card.querySelector<HTMLElement>');
     expect(scaffold).not.toContain('cloneNode(');
     expect(scaffold).not.toContain('replaceWith(');
