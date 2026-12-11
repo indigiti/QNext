@@ -1,6 +1,6 @@
 import { readLiveFeed } from './live-feed-snapshot';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
-import { OpsAPI, type OpsStatus } from './api';
+import { OpsAPI, type OpsStatus, type StorageHealthSnapshot, type StoragePolicyResponse } from './api';
 import { buildCertification, certificationSummary, type ReleaseManifest } from './live-certification-model';
 import './system-flow-dashboard.css';
 
@@ -24,15 +24,31 @@ let releaseManifest: ReleaseManifest | undefined;
 let opsStatus: OpsStatus | undefined;
 let identityAt = 0;
 let identityAttempt = 0;
+let storageAttempt = 0;
+let storageHealth: StorageHealthSnapshot | undefined;
+let storagePolicy: StoragePolicyResponse | undefined;
 const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher: (input, init) =>
   fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }) });
 
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
     <header class="flow-heading">
-      <div><h2 tabindex="-1">NSE / BSE overview</h2><p>Choose an enabled index or synthetic to inspect its candle health.</p></div>
+      <div><h2 tabindex="-1">Market operations</h2><p id="overview-session">Waiting for exchange session…</p></div>
       <button type="button" id="flow-refresh" class="secondary">Refresh</button>
     </header>
+    <div class="overview-storage">
+      <div><small>Local storage / target</small><strong id="overview-storage">Checking…</strong></div>
+      <div><small>Optional research</small><strong id="overview-research">—</strong></div>
+      <div><small>Recording</small><strong id="overview-recording">—</strong></div>
+      <div><small>Cleanup</small><strong id="overview-cleanup">Checking…</strong></div>
+      <button type="button" data-flow-route="storage">Manage storage</button>
+    </div>
+    <section class="overview-market" aria-labelledby="overview-market-title">
+      <div class="flow-heading"><h3 id="overview-market-title">NSE / BSE · enabled markets</h3><button class="secondary" type="button" data-flow-route="market">Manage symbols</button></div>
+      <div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Exchange</th><th>Index</th><th>Cash</th><th>SYN</th><th>SYN+</th></tr></thead><tbody id="overview-market-rows"><tr><td colspan="5">Waiting for market data…</td></tr></tbody></table></div>
+      <p class="flow-note">Last observed prices, not a claim of live delivery. Select candle health to investigate gaps.</p>
+    </section>
+    <details id="flow-advanced" class="storage-advanced"><summary>Candle health &amp; diagnostics</summary>
     <div class="flow-toolbar">
       <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="QNEXT:NIFTY-SYN+">NIFTY-SYN+</option></select></label>
       <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
@@ -40,7 +56,6 @@ export function systemFlowMarkup(): string {
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
-    <details id="flow-advanced" class="storage-advanced"><summary>System flow &amp; acceptance evidence</summary>
     <div class="flow-toolbar">
       <div><small>Transport ownership</small><strong id="flow-mode">Checking</strong></div>
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
@@ -114,9 +129,42 @@ function applyNode(node: FlowNode): void {
   el.querySelector('.flow-node-title')!.textContent = node.title;
   el.querySelector('.flow-detail')!.textContent = node.detail;
 }
+function renderOverview(liveFeed: FlowFeed | undefined): void {
+  const session = liveFeed?.telemetry?.system_flow?.market_session;
+  set('overview-session', session ? (session.date_ist ?? '—') + ' · ' + (session.cash_phase ?? 'Unknown').replaceAll('_', ' ') + ' · IST' : 'Exchange session unavailable');
+  const cell = (id: string): string => {
+    const tick = liveFeed?.telemetry?.instruments?.[id];
+    const syn = liveFeed?.telemetry?.synthetics?.[id];
+    const price = tick?.price ?? syn?.value;
+    const at = tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
+    const quality = tick?.quality ?? syn?.quality;
+    return typeof price === 'number' && Number.isFinite(price) && typeof at === 'number' && at > 0
+      ? '<strong>' + esc(price.toLocaleString('en-IN', {maximumFractionDigits: 2})) + '</strong><small>' + esc(new Date(at).toLocaleTimeString('en-IN', {timeZone:'Asia/Kolkata'})) + ' · ' + esc(quality ?? 'Observed') + '</small>' : 'Not observed';
+  };
+  const rows = (liveFeed?.markets ?? []).filter(m => ['NSE','BSE'].includes(m.exchange)).map(m =>
+    '<tr><td>' + esc(m.exchange) + '</td><th scope="row">' + esc(m.symbol) + '</th><td>' + cell(m.underlying_instrument_id) + '</td><td>' + cell(m.synthetic_instrument_id) + '</td><td>' + (m.symbol === 'NIFTY' ? cell('QNEXT:NIFTY-SYN+') : '—') + '</td></tr>').join('');
+  const table = document.getElementById('overview-market-rows');
+  if (table) table.innerHTML = rows || '<tr><td colspan="5">' + (liveFeed ? 'No enabled Indian markets reported' : 'Market feed unavailable') + '</td></tr>';
+  const full = storageHealth?.full_inventory;
+  const gb = (bytes: number) => (bytes / 1e9).toFixed(1) + ' GB';
+  const fresh = full?.complete && !full.stale;
+  set('overview-storage', full && fresh ? gb(full.total.allocated_bytes) + ' / 10 GB' : 'Inventory unavailable');
+  const optional = full?.research_datasets?.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((n, [, value]) => n + value.allocated_bytes, 0);
+  set('overview-research', fresh && optional !== undefined ? gb(optional) : '—');
+  set('overview-recording', liveFeed?.option_recording?.toUpperCase() ?? 'Not reported');
+  const maintenance = storagePolicy?.maintenance;
+  const report = maintenance?.research_retirement as {state?: string} | undefined;
+  set('overview-cleanup', !storagePolicy ? 'Not reported' : !storagePolicy.actions_enabled ? 'Host locked' : maintenance?.research_backup_ready !== true ? 'Backup required' : !storagePolicy.policy.research_auto_retire ? 'Not enabled' : (report?.state ?? 'Not run').replaceAll('_', ' '));
+}
+
+function diagnosticsOpen(): boolean {
+  return Boolean(document.querySelector<HTMLDetailsElement>('#flow-advanced')?.open);
+}
 function render(): void {
   const now = Date.now();
   const liveFeed = !error && now - lastFeed <= 15_000 ? feed : undefined;
+  renderOverview(liveFeed);
+  if (!diagnosticsOpen()) return;
   const persisted = !healthError && now - lastHealth <= 30_000 && lastHealthSymbol === selected
     ? health?.symbols.find(s => s.instrument_id === selected) : undefined;
   const nodes = buildFlow(liveFeed, persisted, selected, now);
@@ -201,7 +249,7 @@ async function refresh(force = false): Promise<void> {
   if (inFlight || (!force && !active())) return;
   inFlight = true;
   try {
-    if (!symbols.length) {
+    if (diagnosticsOpen() && !symbols.length) {
       try { await loadSymbols(); catalogError = ''; } catch (e) { catalogError = (e as Error).message; }
     }
     const target = selected;
@@ -210,7 +258,7 @@ async function refresh(force = false): Promise<void> {
       feed = value; lastFeed = Date.now(); error = '';
     }).catch(e => { error = (e as Error).message; feed = undefined; });
     let healthJob: Promise<void> = Promise.resolve();
-    if (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000) {
+    if (diagnosticsOpen() && (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000)) {
       const url = new URL(root + '5s-health/', location.origin);
       url.searchParams.set('symbol', ticker);
       healthJob = json<FlowHealthResponse>(url).then(value => {
@@ -219,7 +267,7 @@ async function refresh(force = false): Promise<void> {
       }).catch(e => { if (selected === target) { healthError = (e as Error).message; health = undefined; lastHealth = Date.now(); lastHealthSymbol = target; } });
     }
     let identityJob: Promise<void> = Promise.resolve();
-    if (Date.now() - identityAttempt >= 60_000 || identityAttempt === 0) {
+    if (diagnosticsOpen() && (Date.now() - identityAttempt >= 60_000 || identityAttempt === 0)) {
       identityAttempt = Date.now();
       identityJob = Promise.allSettled([
         json<ReleaseManifest>(new URL('/qnext/qnext-release.json', location.origin)),
@@ -230,7 +278,15 @@ async function refresh(force = false): Promise<void> {
         identityAt = Date.now();
       });
     }
-    await Promise.all([feedJob, healthJob, identityJob]);
+    let storageJob: Promise<void> = Promise.resolve();
+    if (force || Date.now() - storageAttempt >= 60_000) {
+      storageAttempt = Date.now();
+      storageJob = Promise.allSettled([certificationAPI.storageHealth(), certificationAPI.storagePolicy()]).then(([inventory, policy]) => {
+        storageHealth = inventory.status === 'fulfilled' ? inventory.value : undefined;
+        storagePolicy = policy.status === 'fulfilled' ? policy.value : undefined;
+      });
+    }
+    await Promise.all([feedJob, healthJob, identityJob, storageJob]);
   } finally { inFlight = false; render(); }
 }
 export function startSystemFlow(): void {
@@ -244,6 +300,7 @@ export function startSystemFlow(): void {
     const route = button?.dataset.flowRoute;
     if (route) document.querySelector<HTMLButtonElement>('[data-ops-nav="' + route + '"]')?.click();
   });
+  document.querySelector('#flow-advanced')?.addEventListener('toggle', () => { if (active() && diagnosticsOpen()) void refresh(true); });
   document.querySelector('#flow-refresh')?.addEventListener('click', () => void refresh(true));
   document.querySelector<HTMLSelectElement>('#flow-symbol')?.addEventListener('change', event => {
     selected = (event.target as HTMLSelectElement).value;
