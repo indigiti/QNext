@@ -182,10 +182,12 @@ func newSynPlusShadowBridges(broker *Broker) []*synPlusShadowBridge {
 		return nil
 	}
 	timeframes := marketconfig.DefaultChartTimeframes()
+	var recording marketconfig.Config
 	markets := marketconfig.DefaultMarkets()
 	if path := strings.TrimSpace(os.Getenv("QNEXT_MARKET_CONFIG")); path != "" {
 		if config, err := marketconfig.Load(path); err == nil {
 			timeframes = config.EffectiveChartTimeframes()
+			recording = config
 			markets = config.EffectiveMarkets()
 		}
 	}
@@ -205,7 +207,7 @@ func newSynPlusShadowBridges(broker *Broker) []*synPlusShadowBridge {
 			engine:         candle.New("candle-v2-session-aligned-shadow"),
 			instrumentID:   id,
 			volumeSourceID: market.Underlying.InstrumentID,
-			timeframes:     append([]string(nil), timeframes...),
+			timeframes:     recording.RecordingTimeframes(id, timeframes),
 			volumeMirror:   make(map[string][]synPlusVolumeMirror),
 			volumeDirect:   make(map[string][]synPlusVolumeMirror),
 			recentBars:     make(map[string][]domain.Bar),

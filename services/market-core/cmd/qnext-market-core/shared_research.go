@@ -67,8 +67,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		_ = store.Close()
 		return err
 	}
-	chartTimeframes := config.Timeframes
 	instrumentID := env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")
+	chartTimeframes := config.RecordingTimeframes(instrumentID, config.Timeframes)
 	canonicalEnabled := false
 	if canonicalMode != "0" {
 		canonicalEnabled, err = handler.ActivateCanonicalSynPlus(root, instrumentID, chartTimeframes, chartStore, time.Now().UTC(), canonicalMode == "1")

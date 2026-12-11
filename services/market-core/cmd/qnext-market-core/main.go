@@ -666,11 +666,14 @@ func runMarket(
 	gapRecoveryTracker *upstox.GapRecoveryTracker,
 	shadowHandlers ...*stream.WebSocketHandler,
 ) error {
-	canonicalPipeline, err := pipeline.New(
-		candle.New("candle-v2-session-aligned"),
-		store,
-		config.Timeframes,
-	)
+	engine := candle.New("candle-v2-session-aligned")
+	var canonicalPipeline *pipeline.Pipeline
+	var err error
+	if selection := config.OneSecondSelection(); selection != nil {
+		canonicalPipeline, err = pipeline.NewWithOneSecondSelection(engine, store, config.Timeframes, selection)
+	} else {
+		canonicalPipeline, err = pipeline.New(engine, store, config.Timeframes)
+	}
 	if err != nil {
 		return err
 	}

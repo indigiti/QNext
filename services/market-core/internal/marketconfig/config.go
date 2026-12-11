@@ -30,6 +30,8 @@ var adminTimeframes = []string{
 type Config struct {
 	Timeframes      []string       `json:"timeframes"`
 	ChartTimeframes []string       `json:"chart_timeframes,omitempty"`
+	// Optional exclusions from the global 1s formation lane. 5s/1m remain shared.
+	OneSecondDisabled []string `json:"one_second_disabled,omitempty"`
 	Markets         []MarketConfig `json:"markets,omitempty"`
 	// NSEOneMinute enables a small, explicitly selected stock/index history
 	// watchlist. These entries never activate SYN/SYN+, derivatives or live
@@ -230,6 +232,9 @@ func (c Config) Validate() error {
 			return errors.New("synthetic instrument IDs must be unique")
 		}
 		syntheticIDs[market.Synthetic.InstrumentID] = true
+	}
+	if err := c.validateOneSecondDisabled(); err != nil {
+		return err
 	}
 	if err := c.validateNSEMinuteSymbols(); err != nil {
 		return err

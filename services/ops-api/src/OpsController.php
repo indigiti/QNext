@@ -417,6 +417,28 @@ final class OpsController
         ];
     }
 
+    private function recordingIDs(array $config): array
+    {
+        $ids = [];
+        $markets = $config['markets'] ?? [];
+        if (is_array($markets) && $markets !== []) {
+            foreach ($markets as $market) {
+                foreach (['underlying', 'synthetic'] as $kind) {
+                    $id = $market[$kind]['instrument_id'] ?? null;
+                    if (is_string($id) && $id !== '') $ids[] = $id;
+                }
+            }
+        } else {
+            $ids = [$config['nifty']['instrument_id'] ?? 'NSE:NIFTY50',
+                $config['synthetic']['instrument_id'] ?? 'QNEXT:NIFTY-SYN',
+                'NSE:BANKNIFTY', 'QNEXT:BANKNIFTY-SYN', 'NSE:MIDCPNIFTY', 'QNEXT:MIDCPNIFTY-SYN',
+                'NSE:FINNIFTY', 'QNEXT:FINNIFTY-SYN', 'BSE:SENSEX', 'QNEXT:SENSEX-SYN',
+                'BSE:BANKEX', 'QNEXT:BANKEX-SYN'];
+        }
+        $ids[] = 'QNEXT:NIFTY-SYN+';
+        return array_values(array_unique($ids));
+    }
+
     public function candleTimeframes(): array
     {
         $available = $this->availableTimeframes();
@@ -435,6 +457,8 @@ final class OpsController
             'enabled' => $enabled,
             'protected' => ['5s', '1m'],
             'defaults' => $defaults,
+            'recording_ids' => $this->recordingIDs($config),
+            'one_second_disabled' => $config['one_second_disabled'] ?? [],
         ];
     }
 
@@ -459,6 +483,22 @@ final class OpsController
         $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($requested, ['5s']))));
         $config = $this->getConfig();
         $config['timeframes'] = $enabled;
+        if (array_key_exists('one_second_disabled', $payload)) {
+            $disabled = $payload['one_second_disabled'];
+            if (!is_array($disabled) || !array_is_list($disabled)
+                || count($disabled) > count($this->recordingIDs($config))) {
+                throw new RuntimeException('invalid 1s instrument selection');
+            }
+            $seen = [];
+            $ids = $this->recordingIDs($config);
+            foreach ($disabled as $id) {
+                if (!is_string($id) || !in_array($id, $ids, true) || isset($seen[$id])) {
+                    throw new RuntimeException('unknown or duplicate 1s instrument');
+                }
+                $seen[$id] = true;
+            }
+            $config['one_second_disabled'] = $disabled;
+        }
 
         $chartConfigured = $config['chart_timeframes'] ?? $this->defaultTimeframes();
         $chartRequested = is_array($chartConfigured) ? $chartConfigured : $this->defaultTimeframes();
