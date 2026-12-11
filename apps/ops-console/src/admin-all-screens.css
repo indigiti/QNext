@@ -854,5 +854,30 @@ body.ops-shell-ready .ops-screen-frame { min-height: 0; }
 body.ops-shell-ready .storage-advanced { margin: .65rem 0; padding: .65rem; border: 1px solid currentColor; border-radius: 8px; }
 body.ops-shell-ready .storage-advanced > summary { cursor: pointer; font-weight: 600; }
 body.ops-shell-ready .storage-advanced > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-body.ops-shell-ready .ops-area-copy small { display: none; }
-body.ops-shell-ready .ops-area-item { min-height: 40px; }
+/* Task-first Admin: one navigation and compact shared page controls. */
+body.ops-shell-ready .ops-nav { gap: .35rem; }
+body.ops-shell-ready .ops-nav-group { margin: 0; gap: .1rem; }
+body.ops-shell-ready button.ops-nav-item { min-height: 34px; padding-block: .35rem; }
+body.ops-shell-ready .ops-nav-label { margin-block: .25rem; }
+body.ops-shell-ready .ops-command-trigger > span,
+body.ops-shell-ready .ops-command-trigger > kbd { display: none; }
+body.ops-shell-ready .ops-task-links { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card { padding: 1rem; border-radius: 12px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head { padding-bottom: .7rem; margin-bottom: .8rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head .eyebrow { display: none; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .card-head h2 { font-size: 1.12rem; letter-spacing: -.02em; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr)); gap: .45rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div { min-height: 64px; padding: .65rem; border-radius: 8px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle { min-height: 56px; padding: .65rem; border-radius: 8px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table :is(th,td) { padding: .55rem; }
+body.ops-shell-ready .ops-screen-toolbar:has(.ops-screen-sections[hidden]) { display: none; }
+body.ops-shell-ready .storage-task { margin: .85rem 0; padding: .85rem; border: 1px solid var(--ops-screen-outline); border-radius: 8px; }
+body.ops-shell-ready .storage-task h3 { margin: 0 0 .4rem; font-size: 1rem; }
+body.ops-shell-ready .storage-task p { margin: .4rem 0; }
+body.ops-shell-ready #storage-health-card .storage-task .actions { margin: .5rem 0; }
+body.ops-shell-ready #policy-message { overflow-wrap: anywhere; }
+body.ops-shell-ready #policy-output { max-height: 18rem; overflow: auto; }
+@media (max-width: 640px) {
+  body.ops-shell-ready .storage-task .actions > button { flex: 1 1 100%; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
