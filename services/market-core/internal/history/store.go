@@ -30,6 +30,8 @@ type Store struct {
 	locks              [historyLockStripes]sync.Mutex
 	cache              *currentDayCache
 	closed             closedRangeCache
+	indexed            bool
+	indexBuild         sync.Mutex
 	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
 }

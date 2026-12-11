@@ -31,6 +31,8 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 			bars, err = s.loadCurrentDay(instrumentID, timeframe, day)
 		} else if cached, ok := s.closedRangeDay(instrumentID, timeframe, day); ok {
 			bars = cached
+		} else if indexed, ok := s.indexedSecondWindow(instrumentID, timeframe, day, from, to); ok {
+			bars = indexed
 		} else if from.After(day) || to.Before(next) {
 			bars, err = s.loadDayDiskWindow(instrumentID, timeframe, day, from, to)
 		} else {
