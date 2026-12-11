@@ -66,13 +66,14 @@ describe('core index and additional NSE 1m separation', () => {
     expect(CORE_GROUP_ID).not.toBe(NSE_MINUTE_GROUP_ID);
   });
 
-  it('keeps Ops console sections aligned with picker order and actual feed status', () => {
-    const match = admin.match(/const requestedCoreSymbolOrder = \[([\s\S]*?)\] as const;/);
-    expect(match).not.toBeNull();
-    const labels = [...(match?.[1] ?? '').matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
-    expect(labels).toEqual([...CORE_INDEX_SYMBOLS]);
+  it('keeps Ops console sections aligned with actual runtime markets instead of a second static catalog', () => {
+    expect(admin).toContain('id="india-market-summary"');
+    expect(admin).toContain('for (const market of body.markets ?? [])');
+    expect(admin).toContain("if (!['NSE', 'BSE'].includes(market.exchange)) continue");
+    expect(admin).toContain("market.symbol + '-SYN', market.synthetic_instrument_id");
+    expect(admin).toContain("if (market.symbol === 'NIFTY') ids.push(['NIFTY-SYN+', 'QNEXT:NIFTY-SYN+'])");
+    expect(admin).not.toContain('requestedCoreSymbolOrder');
     expect(admin).toContain('id="symbol-universes-card"');
-    expect(admin).toContain('id="qnext-core-universe-list"');
     expect(admin).toContain('id="qnext-nse-minute-universe-list"');
     expect(admin).toContain('feed?.nse_1m');
     expect(admin).toContain('renderNSEMinuteUniverse(body)');
