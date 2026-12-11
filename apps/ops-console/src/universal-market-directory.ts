@@ -1,4 +1,5 @@
 import { OpsAPI, type FeedStatusBody } from './api';
+import { installDirectFeedEditor } from './direct-feed-editor';
 import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
@@ -45,6 +46,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
     <p class="universal-note">Candidate entries cannot be activated here. Existing verified configuration actions remain available under Markets &amp; symbols or Settings. Registered means visible in Market Core, not a live tick subscription. No provider secrets are fetched or displayed.</p>`;
   grid.prepend(section);
+  installDirectFeedEditor(section, api);
   section.addEventListener('click', e => {
     if (!(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLButtonElement>('button');

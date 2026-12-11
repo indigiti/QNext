@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest';
+import { addDirectSymbol, availableDirectSymbols } from '../src/direct-feed-editor';
+import type { DirectCatalog, DirectFeedConfig } from '../src/api';
+
+const catalog: DirectCatalog = {adapter:'okx-linear-swap', discovered_at:'fixture', instruments:[
+  {instrument_id:'OKX:BTC-USDT-SWAP', provider_key:'BTC-USDT-SWAP'},
+  {instrument_id:'OKX:ETH-USDT-SWAP', provider_key:'ETH-USDT-SWAP'},
+]};
+const empty: DirectFeedConfig = {version:'v1', max_feeds:1, feeds:[], activation:'restart_required'};
+describe('direct feed editor', () => {
+  it('only adds discovered identities, disabled by default', () => {
+    expect(addDirectSymbol(empty,catalog,'unknown')).toBe(empty);
+    const added = addDirectSymbol(empty,catalog,catalog.instruments[0].instrument_id);
+    expect(added.feeds[0]).toMatchObject({enabled:false,record_1s:false});
+    expect(added.version).toBe('v1');
+    expect(empty.feeds).toEqual([]);
+    expect(addDirectSymbol(added,catalog,catalog.instruments[1].instrument_id)).toBe(added);
+    expect(availableDirectSymbols(catalog,added,'btc')).toEqual([]);
+    expect(availableDirectSymbols(catalog,added,'eth')).toEqual([catalog.instruments[1]]);
+  });
+});
