@@ -959,10 +959,12 @@ function renderDatedDatasets(): void {
   const keys = ['core', 'derived', 'raw', 'options', 'recovery', 'archive'];
   const size = (n: number) => formatStorageBytes(n);
   const partial = !full.complete || full.stale || full.dated_market_data_truncated;
+  const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+  const manual = latestStorageInventory?.manual_actions_enabled ?? latestStorageInventory?.actions_enabled ?? false;
   target.innerHTML = `<p class="muted">All symbols · allocated bytes · ${partial ? 'Partial or stale' : 'Fresh inventory'}. Date labels are UTC partitions, not proof of safe deletion. Unclassified/undated storage files: ${size(full.undated_storage_allocated_bytes ?? 0)}.</p>
     <p>${invalidRange ? 'Invalid date range' : `${rows.length} dates; showing up to 120. Select a narrower date range to see more.`}</p>
     <table class="storage-table"><thead><tr><th>UTC date</th><th>Core</th><th>Other candles</th><th>Raw</th><th>Options</th><th>SYN+ journal</th><th>Archives</th></tr></thead><tbody>
-    ${rows.slice(0,120).map(row => `<tr><td>${storageEscape(row.date)}</td>${keys.map(key => `<td>${size(row.counts[key] ?? 0)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    ${rows.slice(0,120).map(row => `<tr><td>${storageEscape(row.date)}</td>${keys.map(key => `<td>${size(row.counts[key] ?? 0)}${manual && !partial && row.date < cutoff && (row.counts[key] ?? 0) > 0 && (key === 'raw' || key === 'options') ? ` <button type="button" class="danger compact" data-dataset-remove="${key}" data-day="${storageEscape(row.date)}">Remove</button>` : ''}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 function renderStorageHealth(data: StorageHealthSnapshot): void {
   const summary = document.querySelector<HTMLDivElement>('#storage-health-summary')!;
@@ -1396,12 +1398,14 @@ let storageMutationPending = false;
 
 function renderStorageDays(data: StorageDayInventory): void {
   latestStorageInventory = data;
+  renderDatedDatasets();
+  const manual = data.manual_actions_enabled ?? data.actions_enabled;
   const picker = document.querySelector<HTMLSelectElement>('#storage-symbol-select')!;
   const previous = picker.value;
   picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${data.actions_enabled ? 'Removal enabled on this host.' : 'Removal locked by host safety gate.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Stop QNext before removal.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
   const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
@@ -1422,7 +1426,7 @@ function renderStorageDays(data: StorageDayInventory): void {
     const move = day.state === 'quarantined' && data.actions_enabled
       ? `<button type="button" class="secondary compact" data-storage-action="restore" data-day="${day.date}">Restore</button>`
       : day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Quarantine</button>` : '';
-    const remove = day.manual_remove_eligible ? `<button type="button" class="danger compact" data-storage-action="remove" data-day="${day.date}" ${data.actions_enabled ? '' : 'disabled title="Host storage safety gate is disabled"'}>Remove</button>` : '';
+    const remove = day.manual_remove_eligible ? `<button type="button" class="danger compact" data-storage-action="remove" data-day="${day.date}" ${manual ? '' : 'disabled title="Manual removal disabled by host"'}>Remove</button>` : '';
     return `<tr>
       <td>${storageEscape(day.date)}</td><td>${storageEscape(day.timeframes.join(', '))}</td>
       <td>${day.files.toLocaleString()}</td><td>${formatStorageBytes(day.bytes)}</td>
@@ -1460,6 +1464,26 @@ for (const id of ['storage-days-period', 'storage-days-from', 'storage-days-to']
 }
 document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventListener('change', (event) => {
   void loadStorageDays((event.currentTarget as HTMLSelectElement).value);
+});
+
+document.querySelector('#storage-dated-datasets')!.addEventListener('click', async event => {
+  const button = (event.target as Element).closest<HTMLButtonElement>('button[data-dataset-remove]');
+  const scope = button?.dataset.datasetRemove;
+  const date = button?.dataset.day;
+  if (!button || !date || (scope !== 'raw' && scope !== 'options') || storageMutationPending) return;
+  if (!window.confirm(`Permanently delete all active ${scope === 'raw' ? 'raw captures' : 'optional option snapshots'} for ${date} across all providers? Historical replay/research may be lost. Candles, SYN+ journals and backups are excluded. Stop QNext first.`)) return;
+  storageMutationPending = true;
+  button.disabled = true;
+  try {
+    await api.removeStorageDay(scope, date, scope);
+    toast('Removal queued. Refresh storage after stopped maintenance to verify reclaimed bytes.');
+    await loadStorageDays(latestStorageInventory?.symbol ?? undefined);
+  } catch (error) {
+    toast((error as Error).message, true);
+  } finally {
+    storageMutationPending = false;
+    button.disabled = false;
+  }
 });
 
 document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('click', async (event) => {
