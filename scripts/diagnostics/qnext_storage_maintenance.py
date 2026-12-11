@@ -311,7 +311,7 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
                                           before_retire=guard)
             return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
                     "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512,
-                    "reclaimed_bytes": info.st_blocks * 512, "blocked_days_skipped": blocked_count, **result}
+                    "blocked_days_skipped": blocked_count, **result}
     if blocked is not None:
         blocked["blocked_days"] = blocked_count
         return blocked
