@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from qnext_research_archive import check_offline, manifest_path, operation
+from qnext_research_archive import check_offline, manifest_path, operation, raw_paths
 
 
 class ResearchArchiveTests(unittest.TestCase):
@@ -54,6 +55,46 @@ class ResearchArchiveTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.run_action("retire", True)
         self.assertTrue(self.source.exists())
+
+    def test_raw_archive_requires_external_backup_and_offline_certificate(self):
+        source = self.root / "storage/raw/upstox/2026/10/2026-10-01.jsonl"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.payload)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        config = self.root / "config"
+        config.mkdir()
+        (config / "raw-backup-root").write_text(str(self.root))
+        with self.assertRaises(ValueError):
+            raw_paths(self.root, "upstox", self.day, True)
+        with self.assertRaises(ValueError):
+            raw_paths(self.root, "../unsafe", self.day, True)
+        # Isolate archive logic in a fixture; actual raw_paths rejects a
+        # same-filesystem destination, tested above.
+        archive = self.root / "fixture-backup/raw.jsonl.gz"
+        archive.parent.mkdir()
+        run = self.root / "run"
+        run.mkdir()
+        (run / "desired-state").write_text("stopped")
+        with patch("qnext_research_archive.raw_paths", return_value=(source, archive, dt.date.fromisoformat(self.day))):
+            def action(name, confirmed=False):
+                return operation(self.root, "upstox", self.day, name, confirmed, self.now, raw_provider="upstox")
+            action("archive")
+            self.assertTrue(source.exists())
+            action("verify")
+            with self.assertRaises(FileNotFoundError):
+                action("retire", True)
+            marker = config / "raw-retirement-enabled"
+            marker.write_text("RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED")
+            with self.assertRaises(ValueError):
+                action("retire")
+            (run / "desired-state").write_text("running")
+            with self.assertRaises(ValueError):
+                action("retire", True)
+            (run / "desired-state").write_text("stopped")
+            action("retire", True)
+            self.assertFalse(source.exists())
+            action("restore", True)
+            self.assertEqual(source.read_bytes(), self.payload)
 
     def test_offline_checks(self):
         run = self.root / "run"
