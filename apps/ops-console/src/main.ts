@@ -981,7 +981,7 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     : "Fresh complete cleanup inventory unavailable.";
   summary.innerHTML = `
     <div><span>QNeXT local storage</span><strong>${full ? formatStorageBytes(full.total.allocated_bytes) : 'Awaiting inventory'}</strong><small>${measured ? 'Fresh complete inventory' : 'Not certified (partial, stale or missing)'}</small></div>
-    <div><span>10 GB target</span><strong>${!measured || !full ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
+    <div><span>Retention target</span><strong>30 calendar days</strong><small>Expiry not active</small></div>
     <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
     <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
   notes.textContent = [
