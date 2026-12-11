@@ -1,4 +1,6 @@
 import datetime as dt
+import json
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -91,6 +93,21 @@ class ResearchArchiveTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 action("retire", True)
             (run / "desired-state").write_text("stopped")
+            with self.assertRaises(ValueError):
+                action("retire", True)
+            receipts = config / "raw-retirement-certificates/upstox"
+            receipts.mkdir(parents=True)
+            receipt = receipts / (self.day + ".json")
+            data = {"schema": "QNEXT.RAW.RETIREMENT/1", "provider": "upstox",
+                    "utc_day": self.day, "sha256": "0" * 64,
+                    "source_bytes": len(self.payload), "offline_dependencies_verified": True,
+                    "restore_verified": True}
+            receipt.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                action("retire", True)
+            self.assertTrue(source.exists())
+            data["sha256"] = hashlib.sha256(self.payload).hexdigest()
+            receipt.write_text(json.dumps(data))
             action("retire", True)
             self.assertFalse(source.exists())
             action("restore", True)

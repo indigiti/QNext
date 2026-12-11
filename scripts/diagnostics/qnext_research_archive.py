@@ -72,10 +72,29 @@ def raw_paths(root, provider, day, create_archive=False):
     if (not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base
             or not base.is_dir() or base.stat().st_dev == active.stat().st_dev):
         raise ValueError("raw backup must be a separate mounted filesystem")
-    archive = safe_directory(base, ("raw",) + suffix, create=create_archive)
-    if archive.stat().st_dev != base.stat().st_dev:
+    archive = base.joinpath("raw", *suffix)
+    if create_archive or archive.exists() or archive.is_symlink():
+        archive = safe_directory(base, ("raw",) + suffix, create=create_archive)
+    if archive.exists() and archive.stat().st_dev != base.stat().st_dev:
         raise ValueError("unexpected raw backup mount boundary")
     return active / (day + ".jsonl"), archive / (day + ".jsonl.gz"), date
+
+
+def raw_retirement_receipt(root, provider, day, expected):
+    config = safe_directory(Path(root), ("config",))
+    with regular_open(config / "raw-retirement-enabled") as gate:
+        if gate.read(128).strip() != b"RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED":
+            raise ValueError("raw retirement certification required")
+    directory = safe_directory(config, ("raw-retirement-certificates", provider))
+    with regular_open(directory / (day + ".json")) as handle:
+        raw = handle.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("raw retirement certificate exceeds bound")
+    receipt = json.loads(raw)
+    if receipt != {"schema": "QNEXT.RAW.RETIREMENT/1", "provider": provider,
+                   "utc_day": day, "sha256": expected[0], "source_bytes": expected[1],
+                   "offline_dependencies_verified": True, "restore_verified": True}:
+        raise ValueError("raw retirement certificate does not match exact source")
 
 
 def regular_open(path):
@@ -253,12 +272,12 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
                 # Exact source digest was verified above; recheck both files
                 # and the offline gate immediately before retiring.
                 check_offline(Path(root) / "run")
-                with regular_open(Path(root) / "config/raw-retirement-enabled") as gate:
-                    if gate.read(128).strip() != b"RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED":
-                        raise ValueError("raw retirement certification changed")
+                raw_retirement_receipt(root, raw_provider, day, expected)
                 stable(source, original, fingerprint)
                 if manifest_digest(archive) != expected or archive_digest(archive) != expected:
                     raise ValueError("raw backup changed before retirement")
+                check_offline(Path(root) / "run")
+                raw_retirement_receipt(root, raw_provider, day, expected)
                 stable(source, original, fingerprint)
             source.unlink()
             sync_directory(source.parent)

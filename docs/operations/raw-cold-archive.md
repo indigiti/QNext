@@ -17,7 +17,12 @@ by decompression. The original remains in place. Archive never overwrites
 an existing backup. Before retirement, certify all consumers can operate
 without the local raw day, verify restore in staging, stop all writers and
 readers, and set config/raw-retirement-enabled to the exact confirmation
-RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED. Then explicitly run:
+RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED. An independently reviewed
+per-day receipt at config/raw-retirement-certificates/PROVIDER/YYYY-MM-DD.json
+must contain exactly schema QNEXT.RAW.RETIREMENT/1, provider, utc_day, sha256,
+source_bytes, offline_dependencies_verified: true and restore_verified: true.
+Use the exact original digest and size reported by verify. The utility never
+auto-issues these receipts. Then explicitly run:
 
     qnext-research-archive PRIVATE_ROOT retire upstox YYYY-MM-DD --raw --offline-confirmed
     qnext-research-archive PRIVATE_ROOT restore upstox YYYY-MM-DD --raw --offline-confirmed
