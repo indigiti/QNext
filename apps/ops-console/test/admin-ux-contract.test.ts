@@ -89,6 +89,9 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('This is an inventory total, not verified removable bytes.');
     expect(indicatorPage).toContain('Last verified retirement reclaimed');
     expect(storage).toContain('Quarantine hides candles from charts but frees no disk space');
+    expect(storage).toContain('id="recycle-storage"');
+    expect(storage).toContain('id="recycle-storage-status"');
+    expect(indicatorPage).toContain('await api.recycleStorage()');
     expect(indicatorPage).toContain('data.manual_actions_enabled ?? data.actions_enabled');
     expect(indicatorPage).toContain('data-dataset-remove');
     expect(indicatorPage).toContain("key === 'raw' || key === 'options'");
