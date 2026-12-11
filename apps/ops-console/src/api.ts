@@ -546,7 +546,7 @@ export class OpsAPI {
   }
 
   feedStatus(): Promise<FeedStatusResponse> {
-    return this.request<FeedStatusResponse>('/feed-status');
+    return this.request<FeedStatusResponse>('/feed-status', { signal: AbortSignal.timeout(10_000) });
   }
 
   backendPerformanceReport(): Promise<BackendPerformanceReport> {
