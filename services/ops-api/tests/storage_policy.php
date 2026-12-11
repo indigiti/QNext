@@ -17,6 +17,7 @@ mkdir($root . '/config');
 try {
     $policy = new StoragePolicy($root);
     storagePolicyAssert($policy->read()['raw_days'] === null);
+    storagePolicyAssert($policy->status()['research_backup_ready'] === false);
     rejected(fn() => $policy->save(['raw_days' => 7, 'confirm' => 'APPLY STORAGE POLICY'], false));
     rejected(fn() => $policy->save(['archive_enabled' => true], true));
     rejected(fn() => $policy->save(['research_auto_retire' => true, 'confirm' => 'APPLY STORAGE POLICY'], false));
