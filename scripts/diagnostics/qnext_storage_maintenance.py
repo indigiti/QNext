@@ -186,7 +186,8 @@ POST_CLOSE_CERTIFICATE = b"OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITE
 
 
 def post_close_retirement_ready(root, p, now, helpers):
-    if not off_session(now) or not p["research_auto_retire"] or not p["archive_enabled"]:
+    # Explicit external retirement is independent of local archive staging.
+    if not off_session(now) or not p["research_auto_retire"]:
         return False
     if p["option_sampling"] != "off":
         return False
@@ -260,7 +261,7 @@ def candle_day_certificate(root, interval, day, expected, helpers):
 def retire_backed_up_research(root, p, now, helpers, post_close=False):
     # Called under supervisor lifecycle lock. Never stop/restart any feed.
     # Online mode is strictly optional and separately host certified.
-    if not p["archive_enabled"] or not p["research_auto_retire"] or not off_session(now):
+    if not p["research_auto_retire"] or not off_session(now):
         return {"state": "DISABLED_OR_MARKET_WINDOW"}
     if post_close:
         if not post_close_retirement_ready(root, p, now, helpers):
