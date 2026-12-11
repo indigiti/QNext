@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -11,6 +12,13 @@ import (
 
 func TestOneSecondSelectionKeepsSharedCanonicalLanes(t *testing.T) {
 	store := history.New(t.TempDir())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := store.CloseAsync(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	ids := map[string]bool{"OKX:A": true, "OKX:B": true}
 	selection := map[string]bool{"OKX:A": true}
 	p, err := NewWithOneSecondSelection(candle.NewWithUTCInstruments("fixture", ids), store, []string{"1s", "5s", "1m"}, selection)
@@ -30,6 +38,13 @@ func TestOneSecondSelectionKeepsSharedCanonicalLanes(t *testing.T) {
 		if _, err := p.AdvanceClock(start.Add(time.Duration(i)*time.Second), nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Finalization enqueues asynchronous writes. Read back only after the
+	// durability barrier, rather than racing the history writer.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.FlushAsync(ctx); err != nil {
+		t.Fatal(err)
 	}
 	for _, id := range []string{"OKX:A", "OKX:B"} {
 		for _, tf := range []string{"1s", "5s", "1m"} {
