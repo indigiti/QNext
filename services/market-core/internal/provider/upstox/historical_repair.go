@@ -154,12 +154,21 @@ func (r *HistoricalRepairer) Repair(
 	}
 	r.setRunning(result)
 
+	var failures []error
 	for _, market := range selected {
 		if err := ctx.Err(); err != nil {
-			r.finish(result, err)
-			return result, err
+			failures = append(failures, err)
+			break
 		}
 
+		marketResult := HistoricalRepairMarketResult{
+			Symbol:       market.Symbol,
+			InstrumentID: market.Underlying.InstrumentID,
+			ProviderKey:  market.Underlying.ProviderKey,
+			Timeframes:   make(map[string]HistoricalRepairCounts, 3),
+		}
+
+		err := func() error {
 		providerCandles, err := r.Client.FetchRange(
 			ctx,
 			r.AccessToken,
@@ -169,8 +178,7 @@ func (r *HistoricalRepairer) Repair(
 		)
 		if err != nil {
 			wrapped := fmt.Errorf("repair %s 1m source: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
+			return wrapped
 		}
 
 		oneMinute := make([]domain.Bar, 0, len(providerCandles))
@@ -186,18 +194,12 @@ func (r *HistoricalRepairer) Repair(
 			))
 		}
 
-		marketResult := HistoricalRepairMarketResult{
-			Symbol:       market.Symbol,
-			InstrumentID: market.Underlying.InstrumentID,
-			ProviderKey:  market.Underlying.ProviderKey,
-			Timeframes:   make(map[string]HistoricalRepairCounts, 3),
-		}
+
 
 		counts, changed, err := r.repairIndexSourceBars(from, to, oneMinute)
 		if err != nil {
 			wrapped := fmt.Errorf("repair %s 1m: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
+			return wrapped
 		}
 		marketResult.Timeframes["1m"] = counts
 		if changed && r.Resync != nil {
@@ -208,8 +210,7 @@ func (r *HistoricalRepairer) Repair(
 		if r.Ledger != nil {
 			if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
 				market.Underlying.InstrumentID, []string{"1m"}, from, to); reconcileErr != nil {
-				r.finish(result, reconcileErr)
-				return result, reconcileErr
+				return reconcileErr
 			}
 		}
 
@@ -221,15 +222,13 @@ func (r *HistoricalRepairer) Repair(
 		)
 		if err != nil {
 			wrapped := fmt.Errorf("load repaired %s 1m: %w", market.Symbol, err)
-			r.finish(result, wrapped)
-			return result, wrapped
+			return wrapped
 		}
 
 		definition, ok := r.Calendars.Definition(market.CalendarID)
 		if !ok {
 			wrapped := fmt.Errorf("calendar %s is not registered", market.CalendarID)
-			r.finish(result, wrapped)
-			return result, wrapped
+			return wrapped
 		}
 
 		for _, target := range []struct {
@@ -252,14 +251,12 @@ func (r *HistoricalRepairer) Repair(
 			)
 			if err != nil {
 				wrapped := fmt.Errorf("aggregate %s %s: %w", market.Symbol, target.timeframe, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			counts, changed, err := r.repairBars(from, to, rollups)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, target.timeframe, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			marketResult.Timeframes[target.timeframe] = counts
 			if changed && r.Resync != nil {
@@ -276,8 +273,7 @@ func (r *HistoricalRepairer) Repair(
 			counts, changed, err = r.repairBars(from, to, daily)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s 1D: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			marketResult.Timeframes["1D"] = counts
 			if changed && r.Resync != nil {
@@ -295,8 +291,7 @@ func (r *HistoricalRepairer) Repair(
 			)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s weekly source: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			weekly := providerCalendarBars(
 				market.Underlying.InstrumentID,
@@ -307,8 +302,7 @@ func (r *HistoricalRepairer) Repair(
 			counts, changed, err = r.repairIndexSourceBars(from, to, weekly)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s 1W: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			marketResult.Timeframes["1W"] = counts
 			if changed && r.Resync != nil {
@@ -326,15 +320,13 @@ func (r *HistoricalRepairer) Repair(
 			)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s monthly source: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			monthly := providerMonthlyBars(market.Underlying.InstrumentID, monthlySource, to)
 			counts, changed, err = r.repairIndexSourceBars(from, to, monthly)
 			if err != nil {
 				wrapped := fmt.Errorf("repair %s 1M: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			if r.timeframeEnabled("1M") {
 				marketResult.Timeframes["1M"] = counts
@@ -351,8 +343,7 @@ func (r *HistoricalRepairer) Repair(
 			)
 			if err != nil {
 				wrapped := fmt.Errorf("load repaired %s 1M: %w", market.Symbol, err)
-				r.finish(result, wrapped)
-				return result, wrapped
+				return wrapped
 			}
 			for _, timeframe := range []string{"3M", "6M", "12M"} {
 				if !r.timeframeEnabled(timeframe) {
@@ -362,8 +353,7 @@ func (r *HistoricalRepairer) Repair(
 				counts, changed, err := r.repairBars(from, to, rollups)
 				if err != nil {
 					wrapped := fmt.Errorf("repair %s %s: %w", market.Symbol, timeframe, err)
-					r.finish(result, wrapped)
-					return result, wrapped
+					return wrapped
 				}
 				marketResult.Timeframes[timeframe] = counts
 				if changed && r.Resync != nil {
@@ -381,16 +371,21 @@ func (r *HistoricalRepairer) Repair(
 		if r.Ledger != nil {
 			if _, reconcileErr := r.Ledger.Reconcile(r.History, r.Resync,
 				market.Underlying.InstrumentID, []string{"5s", "15s", "30s"}, from, to); reconcileErr != nil {
-				r.finish(result, reconcileErr)
-				return result, reconcileErr
+				return reconcileErr
 			}
 		}
+			return nil
+		}()
 		result.Markets = append(result.Markets, marketResult)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", market.Symbol, err))
+		}
 	}
 
 	result.CompletedAtMS = now().UTC().UnixMilli()
-	r.finish(result, nil)
-	return result, nil
+	err = errors.Join(failures...)
+	r.finish(result, err)
+	return result, err
 }
 
 func (r *HistoricalRepairer) timeframeEnabled(timeframe string) bool {
