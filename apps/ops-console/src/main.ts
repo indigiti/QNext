@@ -1061,10 +1061,12 @@ function updatePolicyButtons(): void {
   policySave.disabled = unavailable;
   policyLean.disabled = unavailable;
   policyStop.disabled = unavailable || savedPolicy?.policy.option_sampling === 'off';
+  policyStop.textContent = savedPolicy?.policy.option_sampling === 'off' ? 'Recording OFF saved' : 'Stop option research recording';
   policyRestart.disabled = unavailable;
   policyRefresh.disabled = policyBusy;
   policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
     || savedPolicy?.maintenance.research_backup_ready !== true;
+  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : savedPolicy.maintenance.research_backup_ready !== true ? 'Separate backup required' : savedPolicy.policy.research_auto_retire ? 'Verified cleanup enabled' : 'Enable verified research cleanup';
   policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
 }
 function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
