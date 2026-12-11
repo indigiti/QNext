@@ -21,7 +21,7 @@ const (
 
 type derivedDayKey struct {
 	id, timeframe, day string
-	current bool
+	current            bool
 }
 
 type derivedDay struct {
