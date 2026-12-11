@@ -18,6 +18,7 @@ try {
     $policy = new StoragePolicy($root);
     storagePolicyAssert($policy->read()['raw_days'] === null);
     storagePolicyAssert($policy->read()['raw_capture'] === 'inherit');
+    storagePolicyAssert($policy->read()['archive_enabled'] === false);
     $job = ['raw_capture' => 'off', 'option_sampling' => 'off', 'chart_cleanup' => 'verify', 'chart_cleanup_run' => '1800000000000', 'confirm' => 'APPLY STORAGE POLICY'];
     $policy->save($job, false);
     storagePolicyAssert($policy->read()['chart_cleanup'] === 'verify');

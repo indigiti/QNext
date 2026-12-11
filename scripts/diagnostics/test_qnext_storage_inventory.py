@@ -61,6 +61,34 @@ class StorageInventoryTests(unittest.TestCase):
             self.assertEqual(sum(row["allocated_bytes"] for row in groups.values()),
                              sum(p.stat().st_blocks * 512 for p in (root / "storage/research").rglob("*.jsonl")))
 
+    def test_date_inventory_counts_blocks_without_authorizing_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = dt.datetime(2026, 12, 12, tzinfo=dt.timezone.utc)
+            paths = {
+                "core": "market/NIFTY/1s/2026/11/2026-11-12.jsonl.gz",
+                "derived": "market/NIFTY/15s/2026/11/2026-11-12.jsonl",
+                "raw": "raw/upstox/2026/11/2026-11-12.jsonl",
+                "options": "research/options/15s/2026/11/2026-11-12.jsonl",
+                "recovery": "research/synthetic/1s/2026/11/2026-11-12.jsonl",
+                "archive": "research-archive/options/15s/2026/11/2026-11-12.jsonl.gz",
+            }
+            expected = {}
+            for kind, relative in paths.items():
+                path = root / "storage" / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * 4096)
+                expected[kind] = path.stat().st_blocks * 512
+            invalid = root / "storage/market/NIFTY/1s/2026/12/2026-11-12.jsonl"
+            invalid.parent.mkdir(parents=True)
+            invalid.write_bytes(b"invalid")
+            report = inventory(root, now=now)
+            self.assertEqual(report["candle_cutoff_30d_utc"], "2026-11-13")
+            self.assertEqual(dict(report["dated_market_data"]), {"2026-11-12": expected})
+            self.assertEqual(report["undated_storage_allocated_bytes"], invalid.stat().st_blocks * 512)
+            self.assertFalse(report["dated_market_data_truncated"])
+            self.assertTrue(all((root / "storage" / name).exists() for name in paths.values()))
+
     def test_atomic_cache_and_refresh_interval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

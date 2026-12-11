@@ -28,6 +28,8 @@ def inventory(root, keep_days=30, now=None):
     categories, details, frames, research = {}, {}, {}, {}
     totals = dict(allocated_bytes=0, apparent_bytes=0, files=0)
     raw = dict(files=0, allocated_bytes=0, apparent_bytes=0)
+    dated = {}
+    undated = 0
     errors = []
     error_count = 0
     skipped_mounts = 0
@@ -50,7 +52,7 @@ def inventory(root, keep_days=30, now=None):
         accumulate(bucket, size, blocks, count)
 
     def scan(path):
-        nonlocal skipped_mounts, skipped_links
+        nonlocal skipped_mounts, skipped_links, undated
         try:
             with os.scandir(path) as entries:
                 for entry in entries:
@@ -84,6 +86,27 @@ def inventory(root, keep_days=30, now=None):
                         group(research, "/".join(parts[2:4]), size, blocks, count)
                     if not directory and len(parts) >= 5 and parts[:2] == ("storage", "market"):
                         group(frames, parts[3], size, blocks, count)
+                    if not directory and parts[:1] == ("storage",):
+                        # Only known partition schemas; never infer dates from mtime.
+                        kind = None
+                        if len(parts) == 7 and parts[1] == "market":
+                            kind = "core" if parts[3] in ("1s", "5s", "1m") else "derived"
+                        elif len(parts) == 6 and parts[1] == "raw":
+                            kind = "raw"
+                        elif len(parts) == 7 and parts[1] in ("research", "research-archive"):
+                            kind = ("archive" if parts[1] == "research-archive" else
+                                    "options" if parts[2:4] in (("options", "1s"), ("options", "15s")) else
+                                    "recovery" if parts[2:4] == ("synthetic", "1s") else None)
+                        match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz|\.ref)?", parts[-1])
+                        try:
+                            day = dt.date.fromisoformat(match[1]) if kind and match else None
+                        except ValueError:
+                            day = None
+                        if day and 2000 <= day.year <= 2100 and parts[-3:-1] == (f"{day.year:04d}", f"{day.month:02d}"):
+                            row = dated.setdefault(day.isoformat(), {})
+                            row[kind] = row.get(kind, 0) + blocks
+                        else:
+                            undated += blocks
                     if directory:
                         scan(child)
                     elif len(parts) == 6 and parts[:2] == ("storage", "raw"):
@@ -122,6 +145,10 @@ def inventory(root, keep_days=30, now=None):
         "depth_two": sorted(details.items(), key=lambda row: -row[1]["allocated_bytes"]),
         "market_timeframes": sorted(frames.items()),
         "research_datasets": sorted(research.items(), key=lambda row: -row[1]["allocated_bytes"]),
+        "dated_market_data": sorted(dated.items(), reverse=True)[:3660],
+        "dated_market_data_truncated": len(dated) > 3660,
+        "undated_storage_allocated_bytes": undated,
+        "candle_cutoff_30d_utc": (now.date() - dt.timedelta(days=29)).isoformat(),
         "expired_raw_preview": {"keep_days": keep_days, "cutoff_utc": cutoff.isoformat(), **raw},
         "notice": "Metadata only; no deletion. Live files may change during scan. "
                   "Directory and file blocks counted once, excluding root, links and other mounts. "

@@ -10,8 +10,8 @@
     },
     "admin": {
       "baseline_bytes": 322463,
-      "max_bytes": 388000,
-      "budget_reason": "Release #225 measured 379850 bytes. Bounded 6150-byte allowance for offline chart verification, explicit cleanup confirmation and progress; total cap unchanged. PR #260 exact-head release verification measured 387592 bytes with the shared Indie source editor, import/export and execution guard UI; allow 2000 additional bytes, leaving 408 bytes measured headroom. No new runtime dependencies; total and workspace limits unchanged."
+      "max_bytes": 390000,
+      "budget_reason": "Release #225 measured 379850 bytes. Bounded 6150-byte allowance for offline chart verification, explicit cleanup confirmation and progress; total cap unchanged. PR #260 exact-head release verification measured 387592 bytes with the shared Indie source editor, import/export and execution guard UI; allow 2000 additional bytes, leaving 408 bytes measured headroom. No new runtime dependencies; total and workspace limits unchanged. PR #261 measured 388958 bytes for the shared allocated date inventory view; allow 2000 additional bytes (1042 bytes measured headroom). Total release and workspace limits unchanged."
     },
     "market-core": {
       "baseline_bytes": 8339723,
