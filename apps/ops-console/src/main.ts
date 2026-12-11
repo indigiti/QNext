@@ -11,6 +11,7 @@ import {
   type CustomIndicator,
 } from './api';
 import { coreRecordingSelection } from './core-recording-profile';
+import { filterStorageDates } from './storage-date-filter';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -89,6 +90,27 @@ root.innerHTML = `
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button>
         </div>
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
+        <details class="storage-advanced" id="storage-candle-details" open><summary>Date-wise chart history</summary>
+        <div class="card-head storage-days-heading">
+          <div>
+            <p class="eyebrow">Canonical market candles only</p>
+            <h2>Manage storage by date</h2>
+            <p class="muted">Keep protects chart history. Quarantine hides candles from charts but frees no disk space. Use automatic cleanup and backed-up data deletion to reclaim space.</p>
+          </div>
+          <label class="storage-symbol-picker">Symbol key
+            <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
+          </label>
+        </div>
+        <p class="muted">Target: retain the latest 30 calendar days of 1s / 5s / 1m candles. Automatic candle expiry is not active. The older-than-30-days filter is a preview only.</p>
+        <div class="status-grid">
+          <label>Period <select id="storage-days-period"><option value="all">All available dates</option><option value="recent">Last 30 calendar days (UTC)</option><option value="older">Older than 30 calendar days (UTC)</option><option value="custom">Custom date range (UTC)</option></select></label>
+          <label>From <input type="date" id="storage-days-from" disabled/></label>
+          <label>To <input type="date" id="storage-days-to" disabled/></label>
+        </div>
+        <p id="storage-days-selection" role="status" aria-live="polite"></p>
+        <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
+        <div id="storage-days-list" class="storage-table-wrap"></div>
+        </details>
         <div class="storage-task">
           <h3>1. Verify saved 1s / 5s / 1m candles</h3>
           <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
@@ -156,20 +178,7 @@ root.innerHTML = `
         </div>
         <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
         </details>
-        <details class="storage-advanced" id="storage-candle-details"><summary>Protected chart history (keep / quarantine)</summary>
-        <div class="card-head storage-days-heading">
-          <div>
-            <p class="eyebrow">Canonical market candles only</p>
-            <h2>Symbol / day retention</h2>
-            <p class="muted">Keep protects chart history. Quarantine hides candles from charts but frees no disk space. Use automatic cleanup and backed-up data deletion to reclaim space.</p>
-          </div>
-          <label class="storage-symbol-picker">Symbol key
-            <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
-          </label>
-        </div>
-        <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
-        <div id="storage-days-list" class="storage-table-wrap"></div>
-        </details>
+
       </section>
 
       <section class="card span-3" id="diagnostics-card">
@@ -1019,7 +1028,13 @@ async function loadStorageHealth(): Promise<void> {
   }
 }
 
-document.querySelector('#refresh-storage')!.addEventListener('click', () => void loadStorageHealth());
+document.querySelector('#refresh-storage')!.addEventListener('click', () => {
+  void loadStorageHealth();
+  void loadStoragePolicy();
+  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) {
+    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+  }
+});
 
 const policyRaw = document.querySelector<HTMLSelectElement>('#policy-raw')!;
 const policyCapture = document.querySelector<HTMLSelectElement>('#policy-capture')!;
@@ -1351,7 +1366,15 @@ function renderStorageDays(data: StorageDayInventory): void {
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
   notes.textContent = `${data.notice} Minimum protected age: ${data.minimum_age_days} days. ${data.actions_enabled ? 'Remove/Restore enabled on this host.' : 'Remove/Restore locked until staging verification.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
-  const body = data.days.map((day) => {
+  const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
+  const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
+  const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
+  from.disabled = to.disabled = period !== 'custom';
+  const { rows: visibleDays, invalidRange } = filterStorageDates(data.days, period, from.value, to.value);
+  const selection = document.querySelector<HTMLElement>('#storage-days-selection')!;
+  selection.textContent = invalidRange ? 'From date must not be later than To date.' :
+    `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
+  const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
       : day.state === 'mixed' ? 'Mixed — review'
       : day.kept ? 'Kept' : day.protected ? 'Protected' : 'Eligible';
@@ -1368,12 +1391,13 @@ function renderStorageDays(data: StorageDayInventory): void {
     </tr>`;
   }).join('');
   document.querySelector<HTMLDivElement>('#storage-days-list')!.innerHTML =
-    `<table class="storage-table"><thead><tr><th>UTC day</th><th>Timeframes</th><th>Files</th><th>Size</th><th>Retention state</th><th>Actions</th></tr></thead><tbody>${body || '<tr><td colspan="6">No canonical history days found for this symbol.</td></tr>'}</tbody></table>`;
+    `<table class="storage-table"><thead><tr><th>UTC day</th><th>Timeframes</th><th>Files</th><th>Size</th><th>Retention state</th><th>Actions</th></tr></thead><tbody>${body || '<tr><td colspan="6">No returned history dates match this selection.</td></tr>'}</tbody></table>`;
 }
 
 async function loadStorageDays(symbol?: string): Promise<void> {
   const generation = ++storageReadGeneration;
   latestStorageInventory = null;
+  document.querySelector<HTMLElement>('#storage-days-selection')!.textContent = '';
   document.querySelector<HTMLDivElement>('#storage-days-list')!.textContent = 'Loading selected symbol…';
   try {
     const data = await api.storageDays(symbol);
@@ -1382,9 +1406,18 @@ async function loadStorageDays(symbol?: string): Promise<void> {
     if (generation !== storageReadGeneration) return;
     document.querySelector<HTMLDivElement>('#storage-days-notes')!.textContent =
       `Day inventory unavailable: ${(error as Error).message}`;
+    document.querySelector<HTMLDivElement>('#storage-days-list')!.textContent = 'No inventory available.';
   }
 }
 
+for (const id of ['storage-days-period', 'storage-days-from', 'storage-days-to']) {
+  document.getElementById(id)!.addEventListener('change', () => {
+    const custom = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value === 'custom';
+    document.querySelector<HTMLInputElement>('#storage-days-from')!.disabled = !custom;
+    document.querySelector<HTMLInputElement>('#storage-days-to')!.disabled = !custom;
+    if (latestStorageInventory) renderStorageDays(latestStorageInventory);
+  });
+}
 document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventListener('change', (event) => {
   void loadStorageDays((event.currentTarget as HTMLSelectElement).value);
 });
@@ -2436,13 +2469,13 @@ function refreshStorageOnEntry(): void {
   if (view === 'storage') {
     void loadStorageHealth();
     void loadStoragePolicy();
-    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays();
+    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
 refreshStorageOnEntry();
 document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventListener('toggle', event => {
-  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays();
+  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
 });
 
 async function bootstrapAuthenticatedAdmin() {
