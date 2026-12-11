@@ -107,6 +107,8 @@ root.innerHTML = `
           <label>From <input type="date" id="storage-days-from" disabled/></label>
           <label>To <input type="date" id="storage-days-to" disabled/></label>
         </div>
+        <div id="storage-dated-datasets" class="storage-table-wrap">Awaiting dated inventory…</div>
+        <h3>Selected symbol history</h3>
         <p id="storage-days-selection" role="status" aria-live="polite"></p>
         <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
         <div id="storage-days-list" class="storage-table-wrap"></div>
@@ -945,6 +947,23 @@ function storageEscape(value: string): string {
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
+let latestFullStorage: StorageHealthSnapshot['full_inventory'];
+function renderDatedDatasets(): void {
+  const target = document.getElementById('storage-dated-datasets')!;
+  const full = latestFullStorage;
+  if (!full?.dated_market_data) { target.textContent = 'Date breakdown unavailable until the next updated inventory.'; return; }
+  const {rows, invalidRange} = filterStorageDates(full.dated_market_data.map(([date, counts]) => ({date, counts})),
+    (document.getElementById('storage-days-period') as HTMLSelectElement).value,
+    (document.getElementById('storage-days-from') as HTMLInputElement).value,
+    (document.getElementById('storage-days-to') as HTMLInputElement).value);
+  const keys = ['core', 'derived', 'raw', 'options', 'recovery', 'archive'];
+  const size = (n: number) => formatStorageBytes(n);
+  const partial = !full.complete || full.stale || full.dated_market_data_truncated;
+  target.innerHTML = `<p class="muted">All symbols · allocated bytes · ${partial ? 'Partial or stale' : 'Fresh inventory'}. Date labels are UTC partitions, not proof of safe deletion. Unclassified/undated storage files: ${size(full.undated_storage_allocated_bytes ?? 0)}.</p>
+    <p>${invalidRange ? 'Invalid date range' : `${rows.length} dates; showing up to 120. Select a narrower date range to see more.`}</p>
+    <table class="storage-table"><thead><tr><th>UTC date</th><th>Core</th><th>Other candles</th><th>Raw</th><th>Options</th><th>SYN+ journal</th><th>Archives</th></tr></thead><tbody>
+    ${rows.slice(0,120).map(row => `<tr><td>${storageEscape(row.date)}</td>${keys.map(key => `<td>${size(row.counts[key] ?? 0)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
 function renderStorageHealth(data: StorageHealthSnapshot): void {
   const summary = document.querySelector<HTMLDivElement>('#storage-health-summary')!;
   const notes = document.querySelector<HTMLDivElement>('#storage-health-notes')!;
@@ -953,6 +972,8 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     ? data.disk_total_bytes - data.disk_free_bytes : null;
   const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
   const full = data.full_inventory;
+  latestFullStorage = full;
+  renderDatedDatasets();
   const measured = Boolean(full?.complete && !full.stale);
   const optional = full?.research_datasets?.filter(([name]) => name === 'options/1s' || name === 'options/15s').reduce((sum, [, count]) => sum + count.allocated_bytes, 0);
   document.getElementById("policy-cleanup-preview")!.textContent = measured && optional !== undefined
@@ -1423,6 +1444,7 @@ for (const id of ['storage-days-period', 'storage-days-from', 'storage-days-to']
     const custom = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value === 'custom';
     document.querySelector<HTMLInputElement>('#storage-days-from')!.disabled = !custom;
     document.querySelector<HTMLInputElement>('#storage-days-to')!.disabled = !custom;
+    renderDatedDatasets();
     if (latestStorageInventory) renderStorageDays(latestStorageInventory);
   });
 }
