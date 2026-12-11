@@ -20,7 +20,7 @@ import (
 // attachSharedResearch is an opt-in staging migration. The existing collector
 // retains only its paper runtime in this mode. The existing research price,
 // canonical history and live volume reconciliation implementations are reused.
-func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store) error {
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store, poolPolicy upstox.PoolPolicy) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
 	found := false
@@ -118,7 +118,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 
 	worker := research.NewSharedResearchSupervisor(func(worker *research.SharedLiveResearch) {
 		worker.ValidateDemand = func(demand map[string]upstox.SubscriptionMode) error {
-			return upstox.ValidateStandardSharedDemand(upstox.SharedSubscriptionDemand{
+			return upstox.ValidateSharedCapacity(poolPolicy, upstox.SharedSubscriptionDemand{
 				Production: subscriptions.ProductionDemand(),
 				Research:   demand,
 			})
@@ -129,6 +129,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	})
 	tracker.SetFlowSource("shared_research", func() any {
 		status := worker.Status()
+		status["configured_connection_budget"] = poolPolicy.MaxConnections
+		status["configured_keys_per_connection"] = poolPolicy.KeysPerConnection
 		status["parallel_boundary_writes"] = parallelWrites
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled

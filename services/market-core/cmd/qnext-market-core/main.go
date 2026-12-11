@@ -849,7 +849,7 @@ func runMarket(
 		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
 			return errors.New("shared Upstox requires the existing stream handler")
 		}
-		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker, store); err != nil {
+		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker, store, poolPolicy); err != nil {
 			return err
 		}
 	}

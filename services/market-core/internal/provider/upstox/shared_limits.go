@@ -13,3 +13,11 @@ func ValidateStandardSharedDemand(demand SharedSubscriptionDemand) error {
 	}
 	return validatePoolCounts(PoolPolicy{}, counts)
 }
+
+// ValidateSharedCapacity admits the complete deduplicated owner union against
+// the same account and local connection limits as the runtime planner. It
+// does not allocate a socket, modify demand, or prove provider entitlement.
+func ValidateSharedCapacity(policy PoolPolicy, demand SharedSubscriptionDemand) error {
+	_, err := PlanSharedPool(policy, demand, nil)
+	return err
+}
