@@ -23,6 +23,9 @@ MAX_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 20000
 CONFIRM = "CANDLE RETIREMENT READERS BACKUP AND ROLLBACK VERIFIED"
 ONE_SECOND_CONFIRM = "1S COLD ARCHIVE AND RESTORE VERIFIED"
+EXPIRY_CONFIRM = "30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED"
+EXPIRY_FRAMES = ("1s", "5s", "10s", "15s", "30s", "45s", "1m", "2m",
+                 "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h")
 
 
 def helpers():
@@ -71,8 +74,17 @@ def kept_days(root, h):
     data = json.loads(read_small(path, h, 1024 * 1024))
     if not isinstance(data, dict) or data.get("schema") != "QNEXT.STORAGE.KEEP/1" or not isinstance(data.get("kept"), list):
         raise ValueError("invalid kept-days manifest")
-    return {(entry["symbol"], entry["date"]) for entry in data["kept"]
-            if isinstance(entry, dict) and isinstance(entry.get("symbol"), str) and isinstance(entry.get("date"), str)}
+    result = set()
+    for entry in data["kept"]:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("symbol"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", entry["symbol"])
+                or entry["symbol"] in (".", "..") or not isinstance(entry.get("date"), str)):
+            raise ValueError("invalid kept-day entry")
+        date = dt.date.fromisoformat(entry["date"])
+        if date.isoformat() != entry["date"]:
+            raise ValueError("invalid kept-day date")
+        result.add((entry["symbol"], entry["date"]))
+    return result
 
 
 def candidates(root, now, h):
@@ -233,10 +245,121 @@ def retire(root, source, before, audit, h):
             "archive_bytes": size, "sha256": sha}
 
 
+def expiry_enabled(root, h):
+    marker = root / "config/candle-expiry-30d-enabled"
+    if marker.parent.is_symlink() or marker.is_symlink():
+        raise ValueError("unsafe expiry marker")
+    return marker.exists() and read_small(marker, h, 128).decode().strip() == EXPIRY_CONFIRM
+
+
+def expiry_sweep(root, now, h):
+    """Called under existing lifecycle + storage-days locks, never online."""
+    if not expiry_enabled(root, h):
+        return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
+    h["check_offline"](root / "run")
+    cutoff = now.date() - dt.timedelta(days=29)
+    market = root / "storage/market"
+    device = root.stat().st_dev
+    pins = kept_days(root, h)
+    rows = {}
+    held = set()
+    entries = 0
+
+    def children(parent):
+        nonlocal entries
+        for path in parent.iterdir():
+            entries += 1
+            if entries > MAX_ENTRIES:
+                raise ValueError("expiry scan exceeds entry budget; no deletion started")
+            yield path
+
+    def dirs(parent, pattern):
+        for path in children(parent):
+            if re.fullmatch(pattern, path.name) and path.name not in (".", ".."):
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode) and info.st_dev == device:
+                    yield path
+                elif stat.S_ISLNK(info.st_mode) or info.st_dev != device:
+                    raise ValueError("unsafe expiry directory")
+
+    if market.is_symlink() or market.parent.is_symlink():
+        raise ValueError("unsafe market root")
+    if not market.is_dir():
+        return {"state": "NO_EXPIRED_DATA", "cutoff_utc": cutoff.isoformat(), "reclaimed_bytes": 0}
+    if market.stat().st_dev != device:
+        raise ValueError("unexpected market mount")
+    for symbol in dirs(market, r"[A-Za-z0-9_.+-]{1,80}"):
+        for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h)"):
+            if lane.name not in EXPIRY_FRAMES:
+                continue
+            for year in dirs(lane, r"\d{4}"):
+                for month in dirs(year, r"\d{2}"):
+                    for source in children(month):
+                        match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz|\.ref)?", source.name)
+                        if not match:
+                            continue
+                        try:
+                            day = dt.date.fromisoformat(match[1])
+                        except ValueError:
+                            continue
+                        if not 2000 <= day.year <= 2100 or day.strftime("%Y/%m") != year.name + "/" + month.name or day >= cutoff:
+                            continue
+                        key = (symbol.name, day.isoformat())
+                        if key in pins:
+                            continue
+                        try:
+                            info = h["eligible"](source, day, now)
+                            if info.st_dev != device or source.resolve(strict=True) != source:
+                                raise ValueError("unsafe expired partition")
+                        except (OSError, ValueError):
+                            held.add(key)
+                            continue
+                        rows.setdefault(key, []).append((source, h["identity"](info), info.st_blocks * 512))
+    eligible = sorted(key for key in rows if key not in held)
+    fs = os.statvfs(root)
+    report = {"state": "NO_EXPIRED_DATA", "cutoff_utc": cutoff.isoformat(),
+              "eligible_days": len(eligible), "held_days": len(held), "kept_days": len(pins),
+              "deleted_files": 0, "deleted_days": 0, "reclaimed_bytes": 0,
+              "before_free_bytes": fs.f_bavail * fs.f_frsize}
+    # Bounded batches. All members of a symbol/day must be eligible before
+    # any are removed. Interrupted passes resume on the next sweep.
+    try:
+        for key in eligible[:32]:
+            h["check_offline"](root / "run")
+            if not expiry_enabled(root, h) or key in kept_days(root, h):
+                break
+            members = rows[key]
+            if any(source.resolve(strict=True) != source or h["identity"](source.lstat()) != fingerprint
+                   for source, fingerprint, _ in members):
+                report["held_days"] += 1
+                continue
+            for source, fingerprint, blocks in members:
+                if h["identity"](source.lstat()) != fingerprint:
+                    raise ValueError("partition changed during expiry")
+                source.unlink()
+                report["deleted_files"] += 1
+                report["reclaimed_bytes"] += blocks
+                h["sync_directory"](source.parent)
+            report["deleted_days"] += 1
+        if report["deleted_files"]:
+            report["state"] = "EXPIRED"
+        elif eligible or held:
+            report["state"] = "EXPIRY_HELD"
+    except (OSError, ValueError) as exc:
+        report.update(state="EXPIRY_FAILED", error=str(exc)[:500])
+    fs = os.statvfs(root)
+    report["after_free_bytes"] = fs.f_bavail * fs.f_frsize
+    return report
+
+
 def sweep(root, binary, now, cursor, h):
     h["check_offline"](root / "run")
     with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if expiry_enabled(root, h):
+            expiry = expiry_sweep(root, now, h)
+            if expiry["state"] != "NO_EXPIRED_DATA":
+                return expiry
         rows = candidates(root, now, h)
         if not rows:
             return {"state": "NO_ELIGIBLE_DATA", "cursor": ""}
