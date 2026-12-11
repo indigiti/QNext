@@ -10,8 +10,8 @@
     },
     "admin": {
       "baseline_bytes": 322463,
-      "max_bytes": 375000,
-      "budget_reason": "Q10 selected-instrument live acceptance evidence; 7000-byte reviewed Admin allowance after reusing existing flow evaluation. Overall runtime and all other component budgets unchanged."
+      "max_bytes": 380000,
+      "budget_reason": "AD/DM scoped repair, cleanup status and explicit lean recording controls; measured prior candidate 376635 bytes. 5000-byte bounded allowance; total runtime cap unchanged."
     },
     "market-core": {
       "baseline_bytes": 8339723,
