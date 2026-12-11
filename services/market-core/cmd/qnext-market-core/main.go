@@ -194,6 +194,7 @@ func main() {
 	}
 
 	store := history.New(storageRoot)
+	store.EnablePersistentSecondIndex(os.Getenv("QNEXT_PERSISTENT_SECOND_INDEX") == "1")
 	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	volumeLedger := volumeledger.New(storageRoot)
 	broker := stream.NewBroker(1024, 128)
