@@ -350,19 +350,21 @@ func main() {
 		ResilienceStatus: func() any {
 			return resilienceMetrics.Snapshot()
 		},
-		HistoricalRepair: func(
+		HistoricalRepairWithOptions: func(
 			ctx context.Context,
 			days int,
 			markets []string,
 			reason string,
+			intradayOnly bool,
 		) (any, error) {
 			if historicalRepairer == nil {
 				return nil, errors.New("historical repair is unavailable without live market configuration")
 			}
 			return historicalRepairer.Repair(ctx, upstox.HistoricalRepairRequest{
-				Days:    days,
-				Markets: markets,
-				Reason:  reason,
+				Days:         days,
+				Markets:      markets,
+				Reason:       reason,
+				IntradayOnly: intradayOnly,
 			})
 		},
 		HistoricalRepairStatus: func() any {
