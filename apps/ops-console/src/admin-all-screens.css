@@ -603,7 +603,7 @@ body.ops-shell-ready #chart-timeframes-card .actions {
  * 1-minute symbols. Do not style both as live feed subscriptions. */
 body.ops-shell-ready #symbol-universes-card .qnext-symbol-universes {
   display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
+  grid-template-columns: 1fr;
   gap: 1.15rem;
 }
 body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe {
@@ -616,12 +616,6 @@ body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe {
 body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-heading {
   padding-bottom: 1rem;
   border-bottom: 1px solid rgba(231,245,224,.12);
-}
-body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-label {
-  color: #c3f052;
-  font-size: .68rem;
-  font-weight: 790;
-  letter-spacing: .09em;
 }
 body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
   margin: .55rem 0 .5rem;
@@ -689,10 +683,7 @@ body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-m
 :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-heading {
   border-color: #d3e1d2;
 }
-:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-label {
-  color: #417b31;
-}
-:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
+:root[data-qnext-theme="light"] :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
   color: #2c4530;
 }
 :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe p,
@@ -710,12 +701,6 @@ body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-m
 }
 :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-minute-status {
   color: #a13f31;
-}
-@media (max-width: 1100px) {
-  body.ops-shell-ready #symbol-universes-card .qnext-symbol-universes { grid-template-columns: 1fr; }
-}
-@media (max-width: 450px) {
-  body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-list { grid-template-columns: 1fr; }
 }
 
 /* Compact operations navigation. Preserve old route-specific card styles. */
@@ -760,6 +745,5 @@ body.ops-shell-ready[data-market-scope="other"] :is(#feed-status-card,#active-ma
 body.ops-shell-ready[data-market-scope="nse-minute"] :is(#feed-status-card,#active-markets-card,#okx-gold-card,#okx-swap-card),
 body.ops-shell-ready #symbol-universes-card [hidden] { display: none !important; }
 body.ops-shell-ready .ops-market-scope { display: flex; align-items: center; gap: .6rem; padding: .3rem .65rem; }
-body.ops-shell-ready #symbol-universes-card .qnext-symbol-universes { grid-template-columns: 1fr; }
 body.ops-shell-ready #market-technical .feed-provider-grid { align-items: start; }
 body.ops-shell-ready #india-market-summary .storage-table th { text-transform: none; }
