@@ -136,22 +136,7 @@ def candidates(root, p, now, helpers):
 
 
 def research_backup_path(root, interval, day, helpers):
-    # Server provisioned, dedicated backup volume. No arbitrary PHP-supplied
-    # destination and no same-filesystem "backup" before source retirement.
-    config = root / "config/research-backup-root"
-    with helpers["regular_open"](config) as handle:
-        raw = handle.read(4097)
-    if len(raw) > 4096:
-        raise ValueError("backup root configuration exceeds limit")
-    base = Path(raw.decode("utf-8").strip())
-    if (not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base
-            or not real_dir(base) or base.stat().st_dev == root.stat().st_dev):
-        raise ValueError("research backup requires a dedicated separate mounted filesystem")
-    date = dt.date.fromisoformat(day)
-    parent = helpers["safe_directory"](base, ("options", interval, date.strftime("%Y"), date.strftime("%m")), create=True)
-    if parent.stat().st_dev != base.stat().st_dev:
-        raise ValueError("unexpected backup mount boundary")
-    return parent / (day + ".jsonl.gz")
+    return helpers["option_backup_path"](root, interval, day, create=True)
 
 
 def backup_verified_archive(root, interval, day, archive, helpers):
@@ -280,31 +265,36 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
     blocked = None
     blocked_count = 0
     for day, interval, info, archive in rows:
-        if not archive.is_file() or archive.is_symlink():
-            continue
         lock = root / "run/research-archive.lock"
         with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            expected = helpers["manifest_digest"](archive)
-            if not candle_day_certificate(root, interval, day, expected, helpers):
-                # Missing certificates must not require a backup or block later days.
+            # An existing local archive can identify a held day even when the
+            # backup mount is not provisioned. Direct external archives need
+            # no local copy; their manifest is the exact-source receipt key.
+            local_expected = helpers["manifest_digest"](archive) if archive.is_file() and not archive.is_symlink() else None
+            if local_expected is not None and not candle_day_certificate(root, interval, day, local_expected, helpers):
                 blocked_count += 1
                 if blocked is None:
-                    blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
-                               "notice": "Verify historical symbol scope, 1s/5s/1m candles, volume and recovery dependencies."}
+                    blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval}
                 continue
             backup = research_backup_path(root, interval, day, helpers)
             try:
-                backup_manifest = helpers["manifest_digest"](backup)
+                expected = helpers["manifest_digest"](backup)
             except FileNotFoundError:
                 blocked_count += 1
                 if blocked is None:
                     blocked = {"state": "BACKUP_REQUIRED", "day": day, "interval": interval}
                 continue
-            if backup_manifest != expected:
-                raise ValueError("verified separate backup required")
-            if helpers["archive_digest"](backup) != expected:
-                raise ValueError("verified separate backup required")
+            if local_expected is not None and expected != local_expected:
+                raise ValueError("external backup differs from staged local archive")
+            if not candle_day_certificate(root, interval, day, expected, helpers):
+                blocked_count += 1
+                if blocked is None:
+                    blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
+                               "notice": "Verify historical scope, 1s/5s/1m candles, volume and recovery dependencies."}
+                continue
+            # operation() verifies the external archive against the still
+            # present original and rechecks its identity before unlink.
             if post_close:
                 if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
                     return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
@@ -313,13 +303,18 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
             def guard():
                 if not candle_day_certificate(root, interval, day, expected, helpers):
                     raise ValueError("candle day certificate missing or changed before unlink")
-                if post_close and not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
-                    raise ValueError("post-close retirement prerequisites changed before unlink")
+                if helpers["manifest_digest"](backup) != expected:
+                    raise ValueError("backup receipt changed before unlink")
+                if post_close:
+                    if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
+                        raise ValueError("post-close retirement prerequisites changed before unlink")
+                else:
+                    helpers["check_offline"](root / "run")
             result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now,
-                                          before_retire=guard)
+                                          before_retire=guard, option_backup=backup)
             return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
                     "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512,
-                    "blocked_days_skipped": blocked_count, **result}
+                    "blocked_days_skipped": blocked_count, "reclaimed_bytes": result["potential_savings_bytes"], **result}
     if blocked is not None:
         blocked["blocked_days"] = blocked_count
         return blocked
@@ -332,10 +327,9 @@ def research_pass(root, p, now, helpers):
     if not off_session(now):
         return {"state": "MARKET_WINDOW"}
     rows = candidates(root, p, now, helpers)
-    # Prioritize certified staged days. An older held archive must not starve
-    # a later certified archive of its backup. Never expand local archive
-    # staging merely because an older day has no certificate.
     if p["research_auto_retire"]:
+        # Make forward progress even when older days are held for certification.
+        # Never create another local compressed copy in automatic mode.
         def staged_priority(row):
             day, interval, _, archive = row
             if not archive.is_file() or archive.is_symlink():
@@ -343,15 +337,49 @@ def research_pass(root, p, now, helpers):
             expected = helpers["manifest_digest"](archive)
             return 0 if candle_day_certificate(root, interval, day, expected, helpers) else 1
         rows = sorted(rows, key=staged_priority)
+        if not rows:
+            return {"state": "NO_ELIGIBLE_DATA"}
+        lock = root / "run/research-archive.lock"
+        with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"state": "BUSY"}
+            backed_up = 0
+            for day, interval, info, archive in rows:
+                backup = research_backup_path(root, interval, day, helpers)
+                manifest = helpers["manifest_path"](backup)
+                if backup.is_symlink() or manifest.is_symlink():
+                    raise ValueError("unsafe external option archive")
+                if backup.is_file() and manifest.is_file():
+                    # Metadata only here; full digest checked by retirement.
+                    helpers["manifest_digest"](backup)
+                    backed_up += 1
+                    continue
+                if archive.is_file() and not archive.is_symlink():
+                    backup_verified_archive(root, interval, day, archive, helpers)
+                elif os.path.lexists(backup):
+                    # Recover an interrupted archive publication without
+                    # replacing any existing file or trusting its name.
+                    source, _, _ = helpers["paths"](root, interval, day)
+                    with helpers["regular_open"](source) as original:
+                        fingerprint = helpers["identity"](os.fstat(original.fileno()))
+                        if fingerprint != helpers["identity"](info):
+                            raise ValueError("source changed before archive recovery")
+                        expected = helpers["digest"](original)
+                        if helpers["archive_digest"](backup) != expected:
+                            raise ValueError("interrupted backup differs from source")
+                        helpers["stable"](source, original, fingerprint)
+                        helpers["publish_manifest"](backup, expected)
+                else:
+                    if os.path.lexists(manifest):
+                        raise ValueError("external option manifest without archive")
+                    helpers["operation"](root, interval, day, "archive", now=now, option_backup=backup)
+                return {"state": "BACKED_UP_AWAITING_OFFLINE", "day": day, "interval": interval,
+                        "external_only": not archive.is_file(), "reclaimed_bytes": 0}
+            return {"state": "BACKED_UP_AWAITING_OFFLINE", "backed_up_days": backed_up, "reclaimed_bytes": 0}
     for day, interval, info, archive in rows:
         if archive.exists() or archive.is_symlink():
-            # Do not accumulate extra copies until this staged day is resolved.
-            if p["research_auto_retire"]:
-                lock = root / "run/research-archive.lock"
-                with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    backup_verified_archive(root, interval, day, archive, helpers)
-                return {"state": "BACKED_UP_AWAITING_OFFLINE", "day": day, "interval": interval}
             return {"state": "AWAITING_RETIREMENT", "day": day, "interval": interval,
                     "source_bytes": info.st_size, "notice": "Original retained; verify/retire offline with archive utility."}
     if not rows:

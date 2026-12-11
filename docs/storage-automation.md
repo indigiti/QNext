@@ -10,7 +10,7 @@ In Admin > Storage policy & automation, enable retention actions only after stag
 
 Before enabling research_auto_retire, verify all readers can consume archived option research or restore it, and suspend external readers/writers during the offline maintenance window. Provision a dedicated mounted backup filesystem and put its absolute, canonical directory path in the private root config/research-backup-root file (one line, not a symlink). The mount must have a different filesystem device from the QNeXT root; it must remain available and have sufficient free capacity. A separate device is a minimum requirement, not proof of independent disaster recovery. Keep a tested external/offsite backup too.
 
-The independent worker stages one eligible archive and verifies it, copies it to the backup filesystem, verifies both compressed payloads and SHA-256 manifests, and waits for an existing offline maintenance window. The supervisor processes at most one verified source retirement under its lifecycle lock with a bounded timeout; it does not stop or restart QNeXT for storage management. A missing/unverified backup prevents retirement. Status is available under storage policy maintenance; the last retirement report identifies the day, interval and potential savings. Local archive restore continues to use the existing research archive utility. SYN+ recovery journals and canonical candles are not part of research retirement.
+The independent worker in automatic retirement mode writes each eligible option day directly to the separate backup filesystem, or copies a previously staged local archive. It verifies decoded bytes and SHA-256 manifests, then waits for the existing certified retirement window. It skips already backed-up days rather than repeatedly staging the oldest held day. The supervisor processes at most one verified source retirement under its lifecycle lock with a bounded timeout; it does not stop or restart QNeXT for storage management. A missing/unverified backup prevents retirement. Status is available under storage policy maintenance; the last retirement report identifies the day, interval and potential savings. Restore a directly backed-up day with the existing research archive utility and `--external-options`. SYN+ recovery journals and canonical candles are not part of research retirement.
 
 ## Not yet authorized for automatic deletion
 
@@ -126,3 +126,25 @@ before issuing the existing host certificate. Missing subminute candles must
 not be fabricated. Certified staged archives receive backup priority over held
 archives; uncertified days do not require a backup before being skipped by the
 retirement loop. Existing local staging and disk reserve limits remain.
+
+## Clean unnecessary research (direct backup)
+
+The existing Admin action now shows the optional-research inventory and the
+last measured retirement bytes. The action enables the same authenticated
+policy, not a new unrestricted delete endpoint. The PHP host action gate,
+separate backup device, closed-day eligibility, per-source candle certificate
+and offline/after-close reader guards remain mandatory. No host marker is
+created by the release. Automatic mode no longer stages new local gzip files;
+previous local archives remain for compatibility and are not counted as reclaimed.
+Backup staging advances past already backed-up sources even if they lack a
+candle certificate. A missing or corrupt backup or certificate retains originals.
+
+To restore a directly backed-up day, stop all dependent writers/readers and
+suspend automation, then use the existing packaged helper:
+
+    python3 "$PAYLOAD/deploy/qnext-research-archive" "$ROOT" restore 1s 2026-10-01 --external-options --offline-confirmed
+
+The original bytes are verified before atomic no-clobber restoration. The
+external archive is retained. The CLI cannot retire external option sources;
+only the existing certified worker can. This is optional option-snapshot cleanup,
+not raw-frame cleanup or arbitrary deletion. No canonical candle is touched.
