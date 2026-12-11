@@ -80,3 +80,26 @@ retirement. Remove the marker to disable the online path. Existing stopped
 retirement remains available. Local compressed archives are intentionally
 retained; no canonical candles, SYN+ recovery journal or volume ledger are
 retired by this path.
+
+### Day-specific research retirement gate
+
+Both automatic retirement modes require a host-produced, per-source receipt
+at config/research-candle-certificates/YYYY-MM-DD-INTERVAL.json (INTERVAL
+is 1s or 15s). The receipt is **not** generated merely because a file exists
+or the current 5s health panel is green. The certifier must determine the
+historical symbol scope for that UTC day, verify the persisted 1s, 5s and 1m
+sessions (including actual expiry/calendar boundaries), verify OHLC and volume
+against the source/authority, and check recovery and reader dependencies.
+Missing 1s history or any unresolved gap blocks certification.
+
+Receipt schema: QNEXT.RESEARCH.CANDLE_CERTIFICATE/1, fields day, interval,
+source_sha256 and source_bytes matching the verified archive manifest;
+historical_scope_verified, volume_authority_verified and
+recovery_dependencies_verified must be true. instruments maps each historically
+affected supported SYN/SYN+ instrument ID to exactly 1s, 5s and 1m, each with
+value VERIFIED. Only NIFTY has SYN+. This is an external verification
+attestation, not a built-in automated OHLC/volume auditor. Do not populate
+receipts without evidence. A missing or mismatched receipt retains the source
+and reports CANDLE_CERTIFICATION_REQUIRED. The final unlink guard rechecks
+the receipt. Automatic receipt generation and permanent 1s recording
+certification remain outstanding. No actual candle is removed by this worker.
