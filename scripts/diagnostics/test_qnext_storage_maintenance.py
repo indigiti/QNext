@@ -75,7 +75,7 @@ class MaintenanceTests(unittest.TestCase):
         os.utime(source, (self.now.timestamp()-172800,)*2)
         p = {**maintenance.DEFAULT, "archive_enabled": True, "research_auto_retire": True}
         with patch.object(maintenance, "MIN_FREE", 0):
-            report = maintenance.research_pass(self.root, p, self.now, self.helpers)
+            report = maintenance.research_pass(self.root, {**p, "research_auto_retire": False}, self.now, self.helpers)
         self.assertEqual(report["state"], "ARCHIVED_ORIGINAL_RETAINED")
         self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)["state"],
                          "CANDLE_CERTIFICATION_REQUIRED")
@@ -140,11 +140,42 @@ class MaintenanceTests(unittest.TestCase):
             os.utime(source, (self.now.timestamp()-172800,)*2)
             self.helpers["operation"](self.root, "1s", source.stem, "archive", now=self.now)
         self.certify_candles(sources[1])
-        with patch.object(maintenance, "backup_verified_archive") as backup:
+        with patch.object(maintenance, "backup_verified_archive") as backup, patch.object(maintenance, "research_backup_path", return_value=self.root / "backup.gz"):
             report = maintenance.research_pass(self.root, p, self.now, self.helpers)
         self.assertEqual(report["day"], sources[1].stem)
         self.assertEqual(backup.call_args.args[2], sources[1].stem)
         self.assertTrue(all(source.exists() for source in sources))
+
+    def test_direct_external_backup_progress_and_restore(self):
+        lane = self.root / "storage/research/options/1s/2026/10"
+        sources = [lane / ("2026-10-" + day + ".jsonl") for day in ("01", "02")]
+        for source in sources:
+            source.write_bytes(b'{"sample":123}\n' * 10000)
+            os.utime(source, (self.now.timestamp()-172800,)*2)
+        payload = sources[1].read_bytes()
+        backup_dir = self.root / "backup"
+        backup_dir.mkdir()
+        p = {**maintenance.DEFAULT, "research_auto_retire": True}
+        with patch.object(maintenance, "research_backup_path",
+                          side_effect=lambda root, interval, day, helpers: backup_dir / (day + ".gz")):
+            first = maintenance.research_pass(self.root, p, self.now, self.helpers)
+            second = maintenance.research_pass(self.root, p, self.now, self.helpers)
+            self.assertEqual(first["day"], sources[0].stem)
+            self.assertEqual(second["day"], sources[1].stem)
+            self.assertTrue(first["external_only"] and second["external_only"])
+            self.assertFalse((self.root / "storage/research-archive").exists())
+            self.assertTrue(all(source.exists() for source in sources))
+            self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)["state"],
+                             "CANDLE_CERTIFICATION_REQUIRED")
+            self.certify_candles(sources[1])
+            report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+            self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+            self.assertGreater(report["reclaimed_bytes"], 0)
+            self.assertTrue(sources[0].exists())
+            self.assertFalse(sources[1].exists())
+            self.helpers["operation"](self.root, "1s", sources[1].stem, "restore", confirmed=True,
+                                      option_backup=backup_dir / (sources[1].stem + ".gz"))
+            self.assertEqual(sources[1].read_bytes(), payload)
 
     def test_readonly_research_preflight_pass_and_missing_lane(self):
         source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
@@ -203,7 +234,7 @@ class MaintenanceTests(unittest.TestCase):
         os.utime(source, (self.now.timestamp()-172800,)*2)
         p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
         with patch.object(maintenance, "MIN_FREE", 0):
-            maintenance.research_pass(self.root, p, self.now, self.helpers)
+            maintenance.research_pass(self.root, {**p, "research_auto_retire": False}, self.now, self.helpers)
         backup = self.root / "backup.gz"
         with patch.object(maintenance, "research_backup_path", return_value=backup):
             maintenance.research_pass(self.root, p, self.now, self.helpers)

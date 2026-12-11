@@ -101,13 +101,14 @@ root.innerHTML = `
           <p class="muted">Preserves live SYN/SYN+, candles and recovery journals. Raw age scanning does not delete files.</p>
         </div>
         <div class="storage-task">
-          <h3>2. Reclaim existing research storage</h3>
+          <h3>2. Clean unnecessary research</h3>
+          <p id="policy-cleanup-preview" class="muted">Checking optional research inventory…</p>
           <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
           <div class="actions">
-            <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
+            <button id="policy-reclaim" type="button" disabled>Clean unnecessary research</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available. Unverified candle days are retained.</p>
+          <p class="muted">Only optional 1s/15s option snapshots are targeted. Automatic cleanup writes directly to the separate backup, verifies the original and preserves all chart candles, recovery journals and volume data. Uncertified days stay on disk.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -678,7 +679,10 @@ function renderFeedStatus(response: FeedStatusResponse) {
   const providers = document.querySelector<HTMLDivElement>('#feed-providers')!;
 
   if (!response.ok || !response.body) {
-    summary.innerHTML = `
+    document.getElementById("policy-cleanup-preview")!.textContent = measured && optional !== undefined
+    ? `Optional research in local storage: ${formatStorageBytes(optional)}. This is an inventory total, not verified removable bytes.`
+    : "Fresh complete cleanup inventory unavailable.";
+  summary.innerHTML = `
       <div><span>Status</span>${badge(false, 'UNAVAILABLE')}</div>
       <div><span>Reason</span><strong>${response.error ?? 'Market Core feed status unavailable'}</strong></div>
     `;
@@ -1049,7 +1053,7 @@ function updatePolicyButtons(): void {
   policyRefresh.disabled = policyBusy;
   policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
     || savedPolicy?.maintenance.research_backup_ready !== true;
-  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : savedPolicy.maintenance.research_backup_ready !== true ? 'Separate backup required' : savedPolicy.policy.research_auto_retire ? 'Verified cleanup enabled' : 'Enable verified research cleanup';
+  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : savedPolicy.maintenance.research_backup_ready !== true ? 'Separate backup required' : savedPolicy.policy.research_auto_retire ? 'Verified cleanup enabled' : 'Clean unnecessary research';
   policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
 }
 function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
@@ -1083,7 +1087,9 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
     const detail = report?.error ? ': ' + String(report.error) : '';
     return state + detail;
   }).join(' · ');
-  document.getElementById('policy-cleanup-state')!.textContent = reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '');
+  const reclaimed = retirement?.state === 'RETIRED_WITH_VERIFIED_BACKUP' && typeof retirement.reclaimed_bytes === 'number'
+    ? ' Last verified retirement reclaimed ' + formatStorageBytes(retirement.reclaimed_bytes) + '.' : '';
+  document.getElementById('policy-cleanup-state')!.textContent = reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '') + reclaimed;
   policyOutput.textContent = JSON.stringify(maintenance, null, 2);
   updatePolicyButtons();
 }
@@ -1132,8 +1138,8 @@ policyLean.addEventListener('click', () => {
 });
 policyReclaim.addEventListener('click', () => {
   if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
-  if (window.prompt('Confirm separate backup restore and historical reader compatibility. Running after-close cleanup additionally requires host certification that closed option files have no conflicting readers/writers. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
-  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each backup. Certified after-close or stopped retirement applies. No deletion confirmed yet.');
+  if (!window.confirm('Clean eligible optional option research using the verified separate backup? Only certified closed files can be removed. All saved chart candles, recovery journals and volume ledgers remain protected. Confirm that backup restore and dependent readers were verified.')) return;
+  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Cleanup enabled. The existing worker will archive directly to the backup and retire certified originals. No deletion confirmed yet; refresh cleanup status for measured results.');
 });
 policyRestart.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;

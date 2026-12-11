@@ -52,6 +52,29 @@ def paths(root, interval, day, create_archive=False):
     return active / (day + ".jsonl"), archive / (day + ".jsonl.gz"), date
 
 
+def option_backup_path(root, interval, day, create=False):
+    if interval not in ("1s", "15s"):
+        raise ValueError("only optional option research is supported")
+    date = dt.date.fromisoformat(day)
+    if date.isoformat() != day or not 2000 <= date.year <= 2100:
+        raise ValueError("invalid UTC date")
+    root = Path(root)
+    config = safe_directory(root, ("config",))
+    with regular_open(config / "research-backup-root") as handle:
+        raw = handle.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("backup path exceeds bound")
+    base = Path(raw.decode().strip())
+    if (not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base
+            or not base.is_dir() or base.stat().st_dev == root.stat().st_dev):
+        raise ValueError("research backup requires a dedicated separate mounted filesystem")
+    parts = ("options", interval, date.strftime("%Y"), date.strftime("%m"))
+    parent = safe_directory(base, parts, create=create)
+    if parent.stat().st_dev != base.stat().st_dev:
+        raise ValueError("unexpected backup mount boundary")
+    return parent / (day + ".jsonl.gz")
+
+
 def raw_paths(root, provider, day, create_archive=False):
     if not re.fullmatch(r"[a-z0-9_-]{1,80}", provider):
         raise ValueError("invalid raw provider")
@@ -187,10 +210,17 @@ def publish_no_replace(temp, dest):
     sync_directory(dest.parent)
 
 
-def operation(root, interval, day, action, confirmed=False, now=None, before_retire=None, raw_provider=None):
+def operation(root, interval, day, action, confirmed=False, now=None, before_retire=None,
+              raw_provider=None, option_backup=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    source, archive, date = (paths(root, interval, day, create_archive=action == "archive")
+    if raw_provider is not None and option_backup is not None:
+        raise ValueError("ambiguous archive target")
+    source, archive, date = (paths(root, interval, day, create_archive=action == "archive" and option_backup is None)
                              if raw_provider is None else raw_paths(root, raw_provider, day, action == "archive"))
+    if option_backup is not None:
+        archive = option_backup
+        if action == "retire" and before_retire is None:
+            raise ValueError("external option retirement requires the certified worker guard")
     if raw_provider is not None and action in ("retire", "restore"):
         check_offline(Path(root) / "run")
     if raw_provider is not None and action == "retire":
@@ -232,10 +262,10 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
         if fingerprint != identity(before):
             raise ValueError("source changed before opening")
         if action == "archive":
-            if raw_provider is not None:
+            if raw_provider is not None or option_backup is not None:
                 fs = os.statvfs(archive.parent)
                 if fs.f_bavail * fs.f_frsize < before.st_size + 1024**3:
-                    raise ValueError("insufficient raw backup reserve")
+                    raise ValueError("insufficient external backup reserve")
             fd, name = tempfile.mkstemp(prefix=".archive-", dir=archive.parent)
             temp = Path(name)
             try:
@@ -254,11 +284,15 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
             finally:
                 temp.unlink(missing_ok=True)
         else:
+            if option_backup is not None:
+                backup_identity = identity(archive.lstat())
+                manifest_identity = identity(manifest_path(archive).lstat())
             expected = digest(original)
             if manifest_digest(archive) != expected or archive_digest(archive) != expected:
                 raise ValueError("archive differs from original; no retirement")
             stable(source, original, fingerprint)
-        saved = before.st_blocks * 512 if raw_provider is not None else before.st_blocks * 512 - archive.stat().st_blocks * 512 - manifest_path(archive).stat().st_blocks * 512
+        saved = (before.st_blocks * 512 if raw_provider is not None or option_backup is not None
+                 else before.st_blocks * 512 - archive.stat().st_blocks * 512 - manifest_path(archive).stat().st_blocks * 512)
         if action == "retire":
             if saved <= 0:
                 raise ValueError("archive does not reduce allocated space")
@@ -278,6 +312,12 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
                     raise ValueError("raw backup changed before retirement")
                 check_offline(Path(root) / "run")
                 raw_retirement_receipt(root, raw_provider, day, expected)
+                stable(source, original, fingerprint)
+            if option_backup is not None:
+                if (identity(archive.lstat()) != backup_identity
+                        or identity(manifest_path(archive).lstat()) != manifest_identity
+                        or manifest_digest(archive) != expected):
+                    raise ValueError("external option backup changed before retirement")
                 stable(source, original, fingerprint)
             source.unlink()
             sync_directory(source.parent)
@@ -310,7 +350,9 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("action", choices=("plan", "archive", "verify", "retire", "restore"))
     parser.add_argument("interval", help="research interval (1s/15s), or provider when --raw is selected")
-    parser.add_argument("--raw", action="store_true", help="operate on raw provider-day files using separate backup")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--raw", action="store_true", help="operate on raw provider-day files using separate backup")
+    group.add_argument("--external-options", action="store_true", help="use the configured separate option backup; retirement is worker-only")
     parser.add_argument("utc_day")
     parser.add_argument("--offline-confirmed", action="store_true",
                         help="all writers/readers stopped; archive compatibility checked")
@@ -319,9 +361,13 @@ def main():
         root = args.root.resolve(strict=True)
         if args.root.is_symlink() or root == Path("/"):
             raise ValueError("invalid private root")
+        if args.external_options and args.action == "retire":
+            raise ValueError("external option retirement is restricted to the certified maintenance worker")
+        # Archive/restore/verify all use the same host-provisioned destination.
+        backup = option_backup_path(root, args.interval, args.utc_day, create=args.action == "archive") if args.external_options else None
         if args.action == "plan":
             report = operation(root, args.interval, args.utc_day, args.action,
-                               raw_provider=args.interval if args.raw else None)
+                               raw_provider=args.interval if args.raw else None, option_backup=backup)
         else:
             run = safe_directory(root, ("run",))
             fd = os.open(run / "research-archive.lock",
@@ -333,7 +379,7 @@ def main():
                         raise ValueError("offline maintenance confirmation required")
                     check_offline(run)
                 report = operation(root, args.interval, args.utc_day, args.action,
-                                   args.offline_confirmed, raw_provider=args.interval if args.raw else None)
+                                   args.offline_confirmed, raw_provider=args.interval if args.raw else None, option_backup=backup)
         print(json.dumps(report, indent=2))
     except (OSError, ValueError, EOFError) as exc:
         print(str(exc), file=sys.stderr)
