@@ -46,6 +46,7 @@ type Pipeline struct {
 	direct           []string
 	subminuteDerived []string
 	derived          []string
+	hasCanonical1s   bool
 	hasCanonical5s   bool
 	lastTicks        map[string]domain.Tick
 	stats            SubminuteSnapshot
@@ -59,6 +60,7 @@ func New(candles *candle.Engine, history HistoryWriter, timeframes []string) (*P
 		return nil, errors.New("at least one timeframe is required")
 	}
 
+	hasOneSecond := false
 	hasOneMinute := false
 	hasFiveSeconds := false
 	var direct []string
@@ -69,6 +71,9 @@ func New(candles *candle.Engine, history HistoryWriter, timeframes []string) (*P
 			return nil, err
 		}
 		switch {
+		case timeframe == "1s":
+			hasOneSecond = true
+			direct = append(direct, timeframe)
 		case timeframe == "5s":
 			hasFiveSeconds = true
 			direct = append(direct, timeframe)
@@ -108,6 +113,7 @@ func New(candles *candle.Engine, history HistoryWriter, timeframes []string) (*P
 		direct:           append([]string(nil), direct...),
 		subminuteDerived: append([]string(nil), subminuteDerived...),
 		derived:          append([]string(nil), derived...),
+		hasCanonical1s:   hasOneSecond,
 		hasCanonical5s:   hasFiveSeconds,
 		lastTicks:        make(map[string]domain.Tick),
 		stats:            stats,
@@ -123,7 +129,7 @@ func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 	// invalid 5s/15s buckets or turn a healthy provider connection into a
 	// reconnect/recovery loop.
 	p.candles.ObserveSourceExpiry(tick)
-	if p.hasCanonical5s && !tick.EventTime.IsZero() && !p.candles.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
+	if (p.hasCanonical1s || p.hasCanonical5s) && !tick.EventTime.IsZero() && !p.candles.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
 		p.stats.OutOfSessionTicks++
 		return nil, nil
 	}
@@ -166,7 +172,7 @@ func (p *Pipeline) ApplyVolume(tick domain.Tick) ([]domain.Bar, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.hasCanonical5s && !tick.EventTime.IsZero() && !p.candles.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
+	if (p.hasCanonical1s || p.hasCanonical5s) && !tick.EventTime.IsZero() && !p.candles.InInstrumentSession(tick.InstrumentID, tick.EventTime) {
 		p.stats.OutOfSessionVolume++
 		return nil, nil
 	}
@@ -202,7 +208,7 @@ func (p *Pipeline) ApplyVolume(tick domain.Tick) ([]domain.Bar, error) {
 	return updates, nil
 }
 
-// AdvanceClock closes canonical 5s buckets from an independent process clock.
+// AdvanceClock closes configured canonical 1s and 5s buckets using the same clock.
 // Carry bars require an explicit health predicate in production. When health
 // is false, empty expected 5s buckets remain absent and are recorded MISSING
 // rather than fabricating flat market data.
@@ -210,7 +216,7 @@ func (p *Pipeline) AdvanceClock(at time.Time, healthy CarryHealth) ([]domain.Bar
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if !p.hasCanonical5s || at.IsZero() {
+	if (!p.hasCanonical1s && !p.hasCanonical5s) || at.IsZero() {
 		return nil, nil
 	}
 	at = at.UTC()
@@ -224,6 +230,22 @@ func (p *Pipeline) AdvanceClock(at time.Time, healthy CarryHealth) ([]domain.Bar
 		}
 		if !p.candles.InInstrumentSession(instrumentID, at) {
 			carry = false
+		}
+		if p.hasCanonical1s {
+			bars, err := p.candles.Advance(instrumentID, "1s", at, carry)
+			if err != nil {
+				return nil, fmt.Errorf("advance 1s candle for %s: %w", instrumentID, err)
+			}
+			for _, bar := range bars {
+				if err := p.persistFinal(bar); err != nil {
+					return nil, err
+				}
+				p.observeFinal(bar)
+				updates = append(updates, bar)
+			}
+		}
+		if !p.hasCanonical5s {
+			continue
 		}
 		bars, err := p.candles.Advance(instrumentID, "5s", at, carry)
 		if err != nil {
@@ -345,7 +367,7 @@ func (p *Pipeline) observeFinal(bar domain.Bar) {
 		p.integrity.observeBar(bar)
 		return
 	}
-	if bar.Timeframe == "15s" || bar.Timeframe == "30s" || bar.Timeframe == "1m" {
+	if bar.Timeframe == "1s" || bar.Timeframe == "15s" || bar.Timeframe == "30s" || bar.Timeframe == "1m" {
 		p.stats.FinalizedByInterval[bar.Timeframe]++
 	}
 }
