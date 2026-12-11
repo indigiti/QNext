@@ -216,6 +216,8 @@ export interface NSEMinuteFeedSnapshot {
 }
 
 export interface FeedStatusBody {
+  markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
+  option_recording?: 'off' | '15s' | '1s+15s';
   nse_1m?: NSEMinuteFeedSnapshot;
   raw_retention?: RawRetentionStatus;
   live_configured: boolean;
@@ -225,6 +227,8 @@ export interface FeedStatusBody {
   telemetry: {
     providers: Record<string, FeedProviderSnapshot>;
     instruments: Record<string, FeedInstrumentSnapshot>;
+    synthetics?: Record<string, { value?: number; snapshot_at_ms?: number; quality?: string }>;
+    system_flow?: { market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string } };
     synthetic?: {
       atm?: number;
       expiry?: string;
