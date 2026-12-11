@@ -13,10 +13,11 @@ export const providerCandidates = [
   'Alpaca', 'Massive', 'Twelve Data', 'OANDA',
 ];
 
-export type DirectoryRow = { name: string; family: string; detail: string; state: 'Observed' | 'Configured' | 'Candidate' | 'Registered'; route?: 'market' | 'settings' };
-export function filterRows(rows: readonly DirectoryRow[], search: string, family: string): DirectoryRow[] {
+export type MarketScope = 'india' | 'other' | 'nse-minute';
+export type DirectoryRow = { name: string; family: string; detail: string; state: 'Observed' | 'Configured' | 'Candidate' | 'Registered'; route?: 'market' | 'settings' | 'candles'; scope?: MarketScope };
+export function filterRows(rows: readonly DirectoryRow[], search: string, family: string, includeCandidates = true): DirectoryRow[] {
   const q = search.trim().toLowerCase();
-  return rows.filter(row => (family === 'All' || family === row.family) &&
+  return rows.filter(row => (includeCandidates || row.state !== 'Candidate') && (family === 'All' || family === row.family) &&
     [row.name, row.family, row.detail, row.state].some(value => value.toLowerCase().includes(q)));
 }
 
@@ -25,4 +26,11 @@ export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: re
   for (const row of evidence) rows.set(row.name.toLowerCase(), row);
   return Array.from(rows.values()).sort((a,b) =>
     Number(a.state === 'Candidate') - Number(b.state === 'Candidate') || a.name.localeCompare(b.name));
+}
+
+// Route historical-only symbols to the existing minute watchlist and keep
+// independently managed direct feeds separate from Indian core subscriptions.
+export function marketScopeFor(exchange: string, mode?: string): MarketScope {
+  if (mode === 'historical_1m' || mode === 'history_1m') return 'nse-minute';
+  return ['NSE','BSE','QNEXT'].includes(exchange.toUpperCase()) ? 'india' : 'other';
 }
