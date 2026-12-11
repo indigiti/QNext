@@ -19,7 +19,7 @@ import time
 import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit",
-           "option_sampling": "inherit", "archive_enabled": True,
+           "option_sampling": "inherit", "archive_enabled": False,
            "archive_after_days": 7, "research_auto_retire": False, "chart_cleanup": "off", "chart_cleanup_run": "", "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
            "warning_percent": 80, "critical_percent": 90}
@@ -328,7 +328,7 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
 
 
 def research_pass(root, p, now, helpers):
-    if not p["archive_enabled"]:
+    if not p["archive_enabled"] and not p["research_auto_retire"]:
         return {"state": "DISABLED"}
     if not off_session(now):
         return {"state": "MARKET_WINDOW"}
