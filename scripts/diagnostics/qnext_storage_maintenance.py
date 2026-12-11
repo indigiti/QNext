@@ -288,8 +288,7 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
             if helpers["manifest_digest"](backup) != expected:
                 raise ValueError("verified separate backup required")
             if not candle_day_certificate(root, interval, day, expected, helpers):
-                # A missing day receipt must not block a different, verified day.
-                # Do not decompress large backups until a receipt is present.
+                # Skip uncertified days before decompressing backups.
                 blocked_count += 1
                 if blocked is None:
                     blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
