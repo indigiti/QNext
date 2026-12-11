@@ -79,6 +79,10 @@ foreach (($catalog['indicators'] ?? []) as $indicator) {
     $id = $indicator['id'] ?? null;
     $name = $indicator['name'] ?? null;
     $kind = $indicator['kind'] ?? null;
+    // Source-only Indie entries never belong in the public execution manifest.
+    if ($kind === 'indie-v5') {
+        continue;
+    }
     if (!is_string($id) || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/', $id)) {
         continue;
     }

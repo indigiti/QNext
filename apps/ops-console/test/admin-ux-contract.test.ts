@@ -46,6 +46,17 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorStyles).toContain('@media (max-width: 960px)');
   });
 
+  it('manages Indie source in the shared library without offering execution', () => {
+    expect(indicatorPage).toContain('id="add-indie-indicator"');
+    expect(indicatorPage).toContain('id="indie-source-import"');
+    expect(indicatorPage).toContain('id="indie-source-export"');
+    expect(indicatorPage).toContain("language: 'indie', enabled: false");
+    expect(indicatorPage).toContain('enabled.disabled = indie');
+    expect(indicatorPage).toContain("if (indicator.kind === 'indie-v5') return;");
+    const manifest = readFileSync(new URL('../../workspace/public/api/v1/indicators/index.php', import.meta.url), 'utf8');
+    expect(manifest).toContain("if ($kind === 'indie-v5') {");
+  });
+
   it('maintains every administrative view and clear grouped navigation', () => {
     for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
       expect(shell).toContain(`view: '${view}'`);

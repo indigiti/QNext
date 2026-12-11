@@ -565,6 +565,39 @@ try {
 } catch (RuntimeException) {
 }
 
+$indieSource = "# indie:lang_version = 5\n# source-only test\n";
+$indieIndicator = $flatController->createCustomIndicator([
+    'id' => 'indie-example',
+    'name' => 'Indie example',
+    'kind' => 'indie-v5',
+    'enabled' => false,
+    'script' => $indieSource,
+]);
+expect(
+    ($indieIndicator['indicator']['language'] ?? '') === 'indie'
+    && ($indieIndicator['indicator']['enabled'] ?? true) === false
+    && ($indieIndicator['indicator']['script'] ?? '') === $indieSource,
+    'Indie source must persist disabled and unchanged'
+);
+$indieUpdated = $flatController->updateCustomIndicator('indie-example', ['script' => $indieSource . "# edited\n"]);
+expect(($indieUpdated['indicator']['script'] ?? '') === $indieSource . "# edited\n", 'Indie source edit persists');
+$rejected = false;
+try {
+    $flatController->updateCustomIndicator('indie-example', ['enabled' => true]);
+} catch (RuntimeException) { $rejected = true; }
+expect($rejected, 'Indie execution must be rejected by the server');
+foreach (["//@version=6\n", "# indie:lang_version = 4\n", $indieSource . str_repeat('x', 262144)] as $invalidIndie) {
+    $rejected = false;
+    try {
+        $flatController->updateCustomIndicator('indie-example', ['script' => $invalidIndie]);
+    } catch (RuntimeException) { $rejected = true; }
+    expect($rejected, 'Invalid Indie source envelope must be rejected');
+}
+$indieCatalog = $flatController->customIndicators();
+$indieItems = array_values(array_filter($indieCatalog['indicators'], static fn ($item) => $item['id'] === 'indie-example'));
+expect(count($indieItems) === 1 && $indieItems[0]['enabled'] === false && $indieItems[0]['script'] === $indieSource . "# edited\n", 'Rejected updates leave stored Indie source unchanged');
+expect(($flatController->deleteCustomIndicator('indie-example')['deleted'] ?? false) === true, 'Indie source can be deleted');
+
 mkdir($flatRoot . '/logs', 0750, true);
 mkdir($flatRoot . '/bin', 0750, true);
 file_put_contents($flatRoot . '/bin/qnext-market-core', 'legacy-binary');

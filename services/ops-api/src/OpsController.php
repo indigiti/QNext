@@ -679,6 +679,10 @@ final class OpsController
                     'label' => 'Pine Script v6',
                 ],
                 [
+                    'id' => 'indie-v5',
+                    'label' => 'Indie Script v5 (source only)',
+                ],
+                [
                     'id' => 'adaptive-ema-qalg',
                     'label' => 'Adaptive EMA [QALG]',
                 ],
@@ -1163,7 +1167,7 @@ final class OpsController
         if (!is_string($name) || trim($name) === '' || strlen(trim($name)) > 120) {
             throw new RuntimeException('custom indicator name is required and must be 120 characters or fewer');
         }
-        if (!in_array($kind, ['adaptive-ema-qalg', 'pine-v6'], true)) {
+        if (!in_array($kind, ['adaptive-ema-qalg', 'pine-v6', 'indie-v5'], true)) {
             throw new RuntimeException('unsupported custom indicator kind');
         }
 
@@ -1186,6 +1190,26 @@ final class OpsController
                 ? substr(trim((string) $payload['licenseUrl']), 0, 300)
                 : '',
         ];
+
+        // Indie is an inert, administrator-managed source artifact until an
+        // independently certified runtime exists. Never enable or publish it.
+        if ($kind === 'indie-v5') {
+            $script = $payload['script'] ?? null;
+            if (!is_string($script) || trim($script) === '' || strlen($script) > 262144) {
+                throw new RuntimeException('Indie source is required and must be 256 KiB or smaller');
+            }
+            if (!preg_match('/\\A(?:\\xEF\\xBB\\xBF)?[ \\t]*#[ \\t]*indie:lang_version[ \\t]*=[ \\t]*5[ \\t]*\\r?(?:\\n|$)/', $script)) {
+                throw new RuntimeException('Indie source must begin with # indie:lang_version = 5');
+            }
+            if (!empty($payload['enabled'])) {
+                throw new RuntimeException('Indie runtime is unavailable; source-only scripts cannot be enabled');
+            }
+            $common['enabled'] = false;
+            return $common + [
+                'language' => 'indie',
+                'script' => str_replace("\r\n", "\n", $script),
+            ];
+        }
 
         if ($kind === 'pine-v6') {
             $script = $payload['script'] ?? null;
