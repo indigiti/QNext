@@ -17,7 +17,7 @@ final class StoragePolicy
             'raw_days' => null,
             'raw_capture' => 'inherit',
             'option_sampling' => 'inherit',
-            'archive_enabled' => true,
+            'archive_enabled' => false,
             'archive_after_days' => 7,
             'research_auto_retire' => false,
             'chart_cleanup' => 'off',
