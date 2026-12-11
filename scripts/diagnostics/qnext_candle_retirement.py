@@ -252,12 +252,12 @@ def expiry_enabled(root, h):
     return marker.exists() and read_small(marker, h, 128).decode().strip() == EXPIRY_CONFIRM
 
 
-def expiry_sweep(root, now, h, selected=None):
+def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None):
     """Called under existing lifecycle + storage-days locks, never online."""
-    if selected is None and not expiry_enabled(root, h):
+    if selected is None and bulk_cutoff is None and not expiry_enabled(root, h):
         return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
     h["check_offline"](root / "run")
-    cutoff = now.date() - dt.timedelta(days=10 if selected else 29)
+    cutoff = bulk_cutoff or (now.date() - dt.timedelta(days=10 if selected else 29))
     market = root / "storage/market"
     device = root.stat().st_dev
     pins = kept_days(root, h)
@@ -334,7 +334,7 @@ def expiry_sweep(root, now, h, selected=None):
     try:
         for key in eligible[:32]:
             h["check_offline"](root / "run")
-            if (selected is None and not expiry_enabled(root, h)) or key in kept_days(root, h):
+            if (selected is None and bulk_cutoff is None and not expiry_enabled(root, h)) or key in kept_days(root, h):
                 break
             members = rows[key]
             if any(source.resolve(strict=True) != source or h["identity"](source.lstat()) != fingerprint
@@ -442,6 +442,120 @@ def remove_optional_day(root, scope, day, now, h):
         return report
 
 
+def expired_optional_days(root, cutoff, h):
+    """Bounded metadata walk of known active dataset layouts only."""
+    device = root.stat().st_dev
+    pins = {day for _, day in kept_days(root, h)}
+    entries = 0
+    result = set()
+
+    def children(parent):
+        nonlocal entries
+        for child in parent.iterdir():
+            entries += 1
+            if entries > MAX_ENTRIES:
+                raise ValueError("optional recycle scan exceeds entry budget")
+            yield child
+
+    def directory(path):
+        if not os.path.lexists(path):
+            return False
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_dev != device:
+            raise ValueError("unsafe optional dataset directory")
+        return True
+
+    for scope, parts in (("raw", ("storage", "raw")), ("options", ("storage", "research", "options"))):
+        base = root
+        for part in parts:
+            base = base / part
+            if not directory(base):
+                break
+        else:
+            for lane in children(base):
+                if (scope == "raw" and not re.fullmatch(r"[a-z0-9_-]{1,80}", lane.name)
+                        or scope == "options" and lane.name not in ("1s", "15s")):
+                    continue
+                if not directory(lane):
+                    continue
+                for year in children(lane):
+                    if not re.fullmatch(r"20\d{2}", year.name) or int(year.name) > cutoff.year or not directory(year):
+                        continue
+                    for month in children(year):
+                        if not re.fullmatch(r"0[1-9]|1[0-2]", month.name) or not directory(month):
+                            continue
+                        for path in children(month):
+                            match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz)?", path.name)
+                            if not match:
+                                continue
+                            try:
+                                day = dt.date.fromisoformat(match[1])
+                            except ValueError:
+                                continue
+                            if day < cutoff and day.strftime("%Y/%m") == year.name + "/" + month.name and match[1] not in pins:
+                                result.add((scope, match[1]))
+    return sorted(result)
+
+
+def recycle_pass(root, request, now, h):
+    """One bounded pass; retain cumulative counters for the same request."""
+    cutoff = dt.date.fromisoformat(request["date"])
+    stamp = dt.datetime.fromisoformat(request["requested_at"])
+    if cutoff != stamp.astimezone(dt.timezone.utc).date() - dt.timedelta(days=29):
+        raise ValueError("invalid recycle cutoff")
+    if not 0 <= (now - stamp).total_seconds() <= 86400:
+        raise ValueError("recycle request expired; submit again")
+    h["check_offline"](root / "run")
+    report = {"state": "RUNNING", "reclaimed_bytes": int(request.get("reclaimed_bytes", 0)),
+              "deleted_files": int(request.get("deleted_files", 0))}
+    fs = os.statvfs(root)
+    report["before_free_bytes"] = request.get("before_free_bytes", fs.f_bavail * fs.f_frsize)
+    def accumulate(result):
+        report["reclaimed_bytes"] += result.get("reclaimed_bytes", 0)
+        report["deleted_files"] += result.get("deleted_files", 0)
+
+    # Process optional snapshots first: they normally dominate storage.
+    # A held date is skipped for this request; never starve other dates.
+    held = set(request.get("held_optional", []))
+    try:
+        optional = [row for row in expired_optional_days(root, cutoff, h)
+                    if ":".join(row) not in held]
+        for scope, day in optional[:12]:
+            try:
+                result = remove_optional_day(root, scope, day, now, h)
+                accumulate(result)
+                if result["state"] == "EXPIRY_FAILED":
+                    report.update(state="FAILED", error=result.get("error", "optional deletion failed"))
+                    break
+            except (OSError, ValueError) as exc:
+                held.add(scope + ":" + day)
+                report["error"] = str(exc)[:300]
+                if len(held) >= 100:
+                    report.update(state="FAILED", error="Too many held optional dates; inspect storage.")
+                    break
+        if report["state"] != "FAILED":
+            if len(optional) > 12:
+                report["state"] = "QUEUED"
+            else:
+                result = expiry_sweep(root, now, h, bulk_cutoff=cutoff)
+                accumulate(result)
+                report["held_candle_days"] = result.get("held_days", 0)
+                if result["state"] == "EXPIRY_FAILED":
+                    report.update(state="FAILED", error=result.get("error", "candle deletion failed"))
+                elif result.get("eligible_days", 0) > result.get("deleted_days", 0) and result.get("deleted_days", 0) > 0:
+                    report["state"] = "QUEUED"
+                elif held or result.get("held_days", 0) or result["state"] == "EXPIRY_HELD":
+                    report["state"] = "COMPLETED_WITH_HELD"
+                else:
+                    report["state"] = "COMPLETED"
+    except (OSError, ValueError) as exc:
+        report.update(state="FAILED", error=str(exc)[:500])
+    report["held_optional"] = sorted(held)
+    fs = os.statvfs(root)
+    report["after_free_bytes"] = fs.f_bavail * fs.f_frsize
+    return report
+
+
 def manual_remove_pass(root, now, h):
     # Supervisor already holds lifecycle lock. Reuse storage-days lock and
     # the same bounded expiry engine, restricted to exactly one selected day.
@@ -457,6 +571,15 @@ def manual_remove_pass(root, now, h):
             return False
         symbol, day = request.get("symbol"), request.get("date")
         scope = request.get("scope", "candles")
+        if scope == "recycle":
+            try:
+                h["check_offline"](root / "run")
+                write_manual_report(path, {**request, "state": "RUNNING"})
+                result = recycle_pass(root, request, now, h)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                result = {"state": "FAILED", "error": str(exc)[:500]}
+            write_manual_report(path, {**request, **result, "checked_at": now.isoformat()})
+            return True
         try:
             if not isinstance(symbol, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", symbol) or symbol in (".", ".."):
                 raise ValueError("invalid symbol")
