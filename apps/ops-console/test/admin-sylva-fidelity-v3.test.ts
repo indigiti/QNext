@@ -69,9 +69,11 @@ describe('QNext sidebar and dashboard screenshot fidelity without copied CRM cod
   });
 
   it('preserves genuine API-derived data and does not add heavy card filters', () => {
-    expect(shell).toContain("textFrom('#observability-health'");
-    expect(shell).toContain("summaryValue('#runtime-status'");
-    expect(shell).toContain('marketHealthSummary()');
+    const dashboard = readFileSync(new URL('../src/system-flow-dashboard.ts', import.meta.url), 'utf8');
+    expect(dashboard).toContain('readLiveFeed<FlowFeed>()');
+    expect(dashboard).toContain('certificationAPI.storageHealth()');
+    expect(dashboard).toContain('certificationAPI.storagePolicy()');
+    expect(shell).not.toContain('dashboardMarkup()');
     expect(prior).toContain('.ops-health-track');
     expect(styling).not.toContain('@import');
     expect(styling).not.toContain('url(http');

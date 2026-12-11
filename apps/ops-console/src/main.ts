@@ -83,13 +83,13 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">File-backed persistence</p>
             <h2>Storage &amp; cleanup</h2>
-            <p class="muted">Review disk usage, reclaim eligible data and protect chart history.</p>
+            <p class="muted"></p>
           </div>
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button>
         </div>
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
         <div class="storage-task">
-          <h3>1. Stop unnecessary recording</h3>
+          <h3>Recording</h3>
           <p>Active option recording: <strong id="active-option-recording">Checking</strong></p>
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
@@ -97,16 +97,16 @@ root.innerHTML = `
             <button type="button" id="policy-lean" class="secondary" disabled>Apply Lean Mode</button>
             <button type="button" id="policy-restart" class="secondary" disabled>Restart to activate</button>
           </div>
-          <p class="muted">SYN, SYN+, live option processing, candles and recovery journals are preserved. Lean Mode also selects 7-day raw/log retention when cleanup is unlocked.</p>
+          <p class="muted">Lean Mode: optional recording OFF, raw/log retention 7 days when permitted. SYN/SYN+ and canonical history are protected.</p>
         </div>
         <div class="storage-task">
-          <h3>2. Reclaim existing research storage</h3>
+          <h3>Cleanup</h3>
           <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
           <div class="actions">
             <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available. Unverified candle days are retained.</p>
+          <p class="muted">After 17:00 IST: retire eligible verified research. Local archives remain available. Unverified candle days are retained.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -129,7 +129,7 @@ root.innerHTML = `
         <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
         <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
         </details>
-        <details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
+        <details class="storage-advanced" open><summary>Storage breakdown by dataset and timeframe</summary>
           <div id="storage-health-notes" class="muted"></div>
           <div id="storage-health-categories"></div>
         </details>
@@ -931,7 +931,7 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
   summary.innerHTML = `
     <div><span>QNeXT local storage</span><strong>${full ? formatStorageBytes(full.total.allocated_bytes) : 'Awaiting inventory'}</strong><small>${measured ? 'Fresh complete inventory' : 'Not certified (partial, stale or missing)'}</small></div>
     <div><span>10 GB target</span><strong>${!measured || !full ? 'Unverified' : full.total.allocated_bytes <= 10_000_000_000 ? 'Met' : formatStorageBytes(full.total.allocated_bytes - 10_000_000_000) + ' above target'}</strong></div>
-    <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
+    <div><span>Optional research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Candidate data, not verified reclaimable space</small></div>
     <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
   notes.textContent = [
     ...data.warnings,
@@ -1058,11 +1058,11 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyCritical.value = String(p.critical_percent);
   document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
     + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
-    + '. Restart required after policy changes; saved configuration is not proof of active runtime settings.';
+    + '. Restart only to apply changes.';
   const maintenance = response.maintenance;
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
-  const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
+  const reason = !response.actions_enabled ? 'Host cleanup is disabled (QNEXT_STORAGE_ACTIONS_ENABLED). Existing files remain.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
     : p.research_auto_retire ? maintenance.research_post_close_certified === true && p.option_sampling === 'off' ? 'Cleanup enabled: after 17:00 IST, subject to active recording OFF and verified backups.' : 'Cleanup enabled: requires stopped window until after-close certification and recording OFF.'
     : 'Backup mount detected. Verify backup/restore and readers before enabling cleanup. After-close mode requires host certification.';

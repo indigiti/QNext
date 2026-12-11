@@ -14,9 +14,11 @@ describe('QNeXT admin UX contract', () => {
   });
 
   it('does not replace the live overview or scroll during background telemetry refreshes', () => {
-    const render = shell.split('function renderDashboard(): void {')[1]?.split('function queueDashboardRender(): void {')[0] ?? '';
-    expect(render).not.toContain('replaceWith(');
-    expect(render).toContain('data-ops-stat');
+    const dashboard = readFileSync(new URL('../src/system-flow-dashboard.ts', import.meta.url), 'utf8');
+    expect(dashboard).not.toContain('replaceWith(');
+    expect(dashboard).toContain('function renderOverview(');
+    expect(dashboard).toContain('if (!diagnosticsOpen()) return;');
+    expect(shell).not.toContain('function dashboardMarkup()');
     const apply = shell.split('function applyView(view: View, updateHash: boolean): void {')[1]?.split('function viewFromHash(): View {')[0] ?? '';
     expect(apply).toContain('if (changed)');
     expect(apply).not.toContain('if (changed || updateHash)');
@@ -24,7 +26,7 @@ describe('QNeXT admin UX contract', () => {
     const observer = shell.split('function installMutationSync(grid: HTMLElement): void {')[1] ?? '';
     expect(observer).not.toContain('applyView(');
     expect(observer).toContain('cardObserver.observe(grid, { childList: true })');
-    expect(observer).toContain('document.body.dataset.opsView === \'dashboard\'');
+    expect(observer).not.toContain('subtree: true');
     expect(observer).not.toContain('characterData: true });\n  // Reclassify every card');
   });
 
@@ -85,6 +87,16 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('body.markets ?? []');
     expect(observability).toContain('if (technicalOpen()) void refreshObservability()');
     expect(indicatorPage).toContain('id="active-option-recording"');
+  });
+
+  it('shows market prices and cleanup status before diagnostic disclosure', () => {
+    const dashboard = readFileSync(new URL('../src/system-flow-dashboard.ts', import.meta.url), 'utf8');
+    expect(dashboard.indexOf('id="overview-storage"')).toBeLessThan(dashboard.indexOf('id="flow-advanced"'));
+    expect(dashboard.indexOf('id="overview-market-rows"')).toBeLessThan(dashboard.indexOf('id="flow-advanced"'));
+    expect(dashboard).toContain("m.symbol === 'NIFTY'");
+    expect(dashboard).toContain("!storagePolicy.actions_enabled ? 'Host locked'");
+    expect(dashboard).toContain('certificationAPI.storageHealth()');
+    expect(dashboard).toContain('if (diagnosticsOpen() && (force');
   });
 
   it('supports search visibility, keyboard focus and both themes', () => {
