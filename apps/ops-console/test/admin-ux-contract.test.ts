@@ -67,12 +67,24 @@ describe('QNeXT admin UX contract', () => {
       expect(storage.indexOf('id="' + control + '"')).toBeGreaterThan(0);
       expect(storage.indexOf('id="' + control + '"')).toBeLessThan(storage.indexOf('id="storage-policy-details"'));
     }
-    expect(storage).toContain('does not immediately delete files');
+    expect(storage).toContain('Local archives remain available.');
     expect(storage).toContain('Quarantine hides candles from charts but frees no disk space');
     expect(indicatorPage).toContain('maintenance.research_backup_ready !== true');
     expect(indicatorPage).toContain("option_sampling: 'off'");
     expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, confirm:');
     expect(indicatorPage).toContain("api.service('restart')");
+  });
+
+  it('defaults to Indian markets and loads other exchanges and detailed telemetry on selection', () => {
+    const screens = readFileSync(new URL('../src/admin-screens.ts', import.meta.url), 'utf8');
+    const observability = readFileSync(new URL('../src/observability.ts', import.meta.url), 'utf8');
+    expect(screens).toContain("document.body.dataset.marketScope = 'india'");
+    expect(screens).toContain('id="ops-market-scope"');
+    expect(indicatorPage).toContain('id="india-market-summary"');
+    expect(indicatorPage).toContain('id="market-technical"');
+    expect(indicatorPage).toContain('body.markets ?? []');
+    expect(observability).toContain('if (technicalOpen()) void refreshObservability()');
+    expect(indicatorPage).toContain('id="active-option-recording"');
   });
 
   it('supports search visibility, keyboard focus and both themes', () => {

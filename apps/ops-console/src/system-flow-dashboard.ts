@@ -30,20 +30,24 @@ const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
     <header class="flow-heading">
-      <div><p class="eyebrow">QNeXT / Operations</p><h2 tabindex="-1">Live system flow</h2>
-      <p>Trace a market symbol from the provider to persisted candles and chart delivery.</p></div>
+      <div><h2 tabindex="-1">NSE / BSE overview</h2><p>Choose an enabled index or synthetic to inspect its candle health.</p></div>
       <button type="button" id="flow-refresh" class="secondary">Refresh</button>
     </header>
     <div class="flow-toolbar">
       <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="QNEXT:NIFTY-SYN+">NIFTY-SYN+</option></select></label>
+      <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
+      <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
+      <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
+    </div>
+    <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
+    <details id="flow-advanced" class="storage-advanced"><summary>System flow &amp; acceptance evidence</summary>
+    <div class="flow-toolbar">
       <div><small>Transport ownership</small><strong id="flow-mode">Checking</strong></div>
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
-      <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
       <div><small>Loaded market policy</small><strong id="flow-policy">Not observed</strong></div>
       <div><small>SYN+ candle authority</small><strong id="flow-canonical">Not observed</strong></div>
       <div><small>Research persistence</small><strong id="flow-research-writes">Not observed</strong></div>
     </div>
-    <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
     <section class="flow-certification" aria-label="Live acceptance evidence">
       <h3>Live acceptance · selected instrument</h3>
       <p id="flow-cert-summary" class="flow-incident" role="status" data-state="unknown">Waiting for evidence.</p>
@@ -64,8 +68,6 @@ export function systemFlowMarkup(): string {
         </button>`).join('')}
     </div>
     <div class="flow-sideband">
-      <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
-      <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
       <div><small>Research queue</small><strong id="flow-queue">—</strong></div>
       <div><small>Upstox sockets</small><strong id="flow-upstox-sockets">—</strong></div>
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
@@ -82,6 +84,7 @@ export function systemFlowMarkup(): string {
       <button type="button" data-flow-route="runtime">Services</button>
       <button type="button" data-flow-route="releases">Deploy &amp; rollback</button>
     </div>
+    </details>
   </section>`;
 }
 
@@ -186,7 +189,7 @@ function render(): void {
 }
 async function loadSymbols(): Promise<void> {
   const result = await json<Catalog>(new URL(root + 'symbols/', location.origin));
-  symbols = (result.symbols ?? []).filter(s => s.synthetic || String(s.type).toLowerCase().includes('index') || s.ticker.includes('SYN'));
+  symbols = (result.symbols ?? []).filter(s => /^(NIFTY|BANKNIFTY|MIDCPNIFTY|FINNIFTY|SENSEX|BANKEX)(-SYN\+?)?$/.test(s.ticker) && /^(NSE|BSE|QNEXT):/.test(s.instrument_id));
   if (!symbols.length) return;
   const control = document.querySelector<HTMLSelectElement>('#flow-symbol');
   if (!control) return;

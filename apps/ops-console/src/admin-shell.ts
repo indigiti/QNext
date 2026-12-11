@@ -34,7 +34,7 @@ const views: Record<View, ViewMeta> = {
     description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
   },
   market: {
-    title: 'Market Data',
+    title: 'Markets',
     description: 'Live feed, browser transport, active markets and current-day canonical 5s health.',
   },
   candles: {
@@ -66,7 +66,7 @@ const views: Record<View, ViewMeta> = {
     description: 'Activate a release or roll back to the previous deployment.',
   },
   storage: {
-    title: 'Data Storage',
+    title: 'Storage & Cleanup',
     description: 'Stop optional recording, reclaim backed-up research and inspect protected history.',
   },
   diagnostics: {
@@ -91,7 +91,7 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
   { label: 'Market & Data Manager', items: [
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
     { view: 'candles', label: 'Repair & History', icon: '▥' },
-    { view: 'market', label: 'Live Market & 5s', icon: '◉' },
+    { view: 'market', label: 'Markets & symbols', icon: '◉' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
   { label: 'Research', items: [
@@ -601,6 +601,7 @@ function applyView(view: View, updateHash: boolean): void {
     else button.removeAttribute('aria-current');
   });
 
+  if (changed && view === 'market') document.dispatchEvent(new Event('qnext-market-scope'));
   syncWorkspaceNavigation();
   const heading = document.querySelector<HTMLElement>('.ops-page-heading');
   if (heading) {

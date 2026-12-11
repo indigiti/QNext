@@ -135,7 +135,7 @@ function patchMarketClockLabel(): void {
 }
 
 function ensurePanel(): HTMLDivElement | null {
-  const card = document.querySelector<HTMLElement>('#feed-status-card');
+  const card = document.querySelector<HTMLElement>('#market-candle-health');
   if (!card) return null;
   let panel = card.querySelector<HTMLDivElement>('#canonical-5s-telemetry');
   if (panel) return panel;
@@ -261,6 +261,9 @@ if (candleGrid) {
   new MutationObserver(() => ensureCanonicalFormationRow()).observe(candleGrid, { childList: true });
 }
 
-void refresh();
-window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void refresh(); }, 5_000);
+const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
+ensureCanonicalFormationRow();
+patchChartNote();
+document.querySelector('#market-candle-health')?.addEventListener('toggle', () => { if (candleDetailsOpen()) void refresh(); });
+window.setInterval(() => { if (candleDetailsOpen()) void refresh(); }, 5_000);
 window.setInterval(patchMarketClockLabel, 1_000);

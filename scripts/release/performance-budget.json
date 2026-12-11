@@ -41,8 +41,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 118000,
-      "budget_reason": "Closed-day parity certification and verified remote archive reference retirement; total cap unchanged."
+      "max_bytes": 120500,
+      "budget_reason": "Closed-day parity, verified remote archive retirement and per-day research candle certificate guards. Measured candidate 119990 bytes; bounded 2500-byte allowance for deployment safety code. Total and all runtime component caps unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,

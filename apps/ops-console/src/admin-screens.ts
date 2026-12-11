@@ -61,11 +61,19 @@ function createFrame(plan: ScreenPlan): HTMLElement {
 
   section.innerHTML = `
     <h2 class="ops-compact-title" id="${section.id}-title" tabindex="-1">${textSafe(plan.title)}</h2>
+    ${plan.route === 'market' ? `<label class="ops-market-scope">Market <select id="ops-market-scope"><option value="india">India · NSE / BSE</option><option value="other">Other exchanges · OKX</option><option value="nse-minute">Other NSE symbols · 1m</option></select></label>` : ''}
     <div class="ops-screen-toolbar">
       <nav class="ops-screen-sections" aria-label="${textSafe(plan.route)} page sections" hidden></nav>
     </div>
   `;
 
+  if (plan.route === 'market') {
+    document.body.dataset.marketScope = 'india';
+    section.querySelector<HTMLSelectElement>('#ops-market-scope')?.addEventListener('change', event => {
+      document.body.dataset.marketScope = (event.target as HTMLSelectElement).value;
+      document.dispatchEvent(new Event('qnext-market-scope'));
+    });
+  }
   section.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
     const jump = event.target.closest<HTMLButtonElement>('[data-ops-jump]');
@@ -127,6 +135,6 @@ export function syncScreenPageSections(grid: HTMLElement): void {
       button.append(label);
       nav.append(button);
     }
-    nav.hidden = summary.length <= 1;
+    nav.hidden = summary.length <= 1 || plan.route === 'market';
   }
 }

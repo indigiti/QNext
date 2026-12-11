@@ -21,6 +21,21 @@ class MaintenanceTests(unittest.TestCase):
         self.now = dt.datetime(2026, 12, 8, 16, tzinfo=dt.timezone.utc)
         self.helpers = maintenance.archive_helpers()
 
+    def certify_candles(self, source, interval="1s"):
+        import hashlib
+        directory = self.root / "config/research-candle-certificates"
+        directory.mkdir(exist_ok=True)
+        payload = source.read_bytes()
+        receipt = {"schema": "QNEXT.RESEARCH.CANDLE_CERTIFICATE/1", "day": source.stem,
+                   "interval": interval, "source_sha256": hashlib.sha256(payload).hexdigest(),
+                   "source_bytes": len(payload), "historical_scope_verified": True,
+                   "volume_authority_verified": True, "recovery_dependencies_verified": True,
+                   "instruments": {"QNEXT:NIFTY-SYN": {"1s": "VERIFIED", "5s": "VERIFIED", "1m": "VERIFIED"},
+                                   "QNEXT:NIFTY-SYN+": {"1s": "VERIFIED", "5s": "VERIFIED", "1m": "VERIFIED"}}}
+        path = directory / (source.stem + "-" + interval + ".json")
+        path.write_text(json.dumps(receipt))
+        return path
+
     def test_policy_defaults_and_invalid_values(self):
         self.assertIsNone(maintenance.policy(self.root)["raw_days"])
         path = self.root / "config/storage-policy.json"
@@ -79,9 +94,64 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(report["state"], "BACKED_UP_AWAITING_OFFLINE")
             self.assertTrue(source.exists())
             report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
+            self.assertEqual(report["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.assertTrue(source.exists())
+            receipt = self.certify_candles(source)
+            data = json.loads(receipt.read_text())
+            data["instruments"]["QNEXT:NIFTY-SYN"]["1s"] = "MISSING"
+            receipt.write_text(json.dumps(data))
+            self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.assertTrue(source.exists())
+            self.certify_candles(source)
+            report = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers)
             self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
         self.assertFalse(source.exists())
         self.assertTrue(backup.exists())
+
+    def test_post_close_requires_certified_calendar_and_active_off(self):
+        p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
+        marker = self.root / "config/research-post-close-certified"
+        self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+        marker.write_bytes(maintenance.POST_CLOSE_CERTIFICATE + b"\n")
+        local_day = self.now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()
+        feed = {"option_recording": "off", "telemetry": {"system_flow": {"market_session": {
+            "date_ist": local_day, "cash_phase": "OUTSIDE_SESSION", "certified_until": "2027-01-01"}}}}
+        with patch.object(maintenance.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertTrue(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            feed["option_recording"] = "15s"
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            feed["option_recording"] = "off"
+            feed["telemetry"]["system_flow"]["market_session"]["cash_phase"] = "CALENDAR_UNVERIFIED"
+            response.read.return_value = json.dumps(feed).encode()
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, p, self.now, self.helpers))
+            self.assertFalse(maintenance.post_close_retirement_ready(self.root, {**p, "option_sampling": "15s"}, self.now, self.helpers))
+
+    def test_post_close_retirement_preserves_original_when_guard_fails(self):
+        source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
+        source.write_bytes(b'{"sample":123}\n' * 10000)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p = {**maintenance.DEFAULT, "research_auto_retire": True, "option_sampling": "off"}
+        with patch.object(maintenance, "MIN_FREE", 0):
+            maintenance.research_pass(self.root, p, self.now, self.helpers)
+        backup = self.root / "backup.gz"
+        with patch.object(maintenance, "research_backup_path", return_value=backup):
+            maintenance.research_pass(self.root, p, self.now, self.helpers)
+            with patch.object(maintenance, "post_close_retirement_ready", return_value=True):
+                self.assertEqual(maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)["state"], "CANDLE_CERTIFICATION_REQUIRED")
+            self.certify_candles(source)
+            with patch.object(maintenance, "post_close_retirement_ready", side_effect=[True, True, False]):
+                with self.assertRaises(ValueError):
+                    maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)
+            self.assertTrue(source.exists())
+            with patch.object(maintenance, "post_close_retirement_ready", return_value=True):
+                result = maintenance.retire_backed_up_research(self.root, p, self.now, self.helpers, post_close=True)
+            self.assertEqual(result["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+            self.assertTrue(result["post_close"])
+            self.assertFalse(source.exists())
 
     def test_closed_log_compression(self):
         log = self.root / "logs/rotated"

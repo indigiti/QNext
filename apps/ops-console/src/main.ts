@@ -90,6 +90,7 @@ root.innerHTML = `
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
         <div class="storage-task">
           <h3>1. Stop unnecessary recording</h3>
+          <p>Active option recording: <strong id="active-option-recording">Checking</strong></p>
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
             <button type="button" id="policy-stop-recording" disabled>Stop option research recording</button>
@@ -105,7 +106,7 @@ root.innerHTML = `
             <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Requires a verified separate backup and an existing stopped maintenance window. This enables the bounded retirement worker; it does not immediately delete files or stop services. Unneeded local archives may still occupy space.</p>
+          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available. Unverified candle days are retained.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -186,10 +187,13 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Market feed</p>
-            <h2>Live feed status</h2>
+            <h2>NSE / BSE market status</h2>
           </div>
           <button id="refresh-feed" class="secondary">Refresh feed</button>
         </div>
+        <p id="india-session" role="status">Waiting for market session…</p>
+        <div id="india-market-summary" aria-live="polite"></div>
+        <details id="market-technical" class="storage-advanced"><summary>Technical feed details</summary>
         <div id="feed-summary" class="status-grid feed-summary"></div>
         <div id="feed-providers" class="feed-provider-grid"></div>
         <div class="actions feed-actions">
@@ -200,13 +204,15 @@ root.innerHTML = `
           <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
           <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
         </div>
+        </details>
+        <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
       </section>
 
       <section class="card span-3" id="active-markets-card">
         <div class="card-head">
           <div>
             <p class="eyebrow">Subscriptions</p>
-            <h2>Active markets</h2>
+            <h2>Enable / disable NSE &amp; BSE markets</h2>
             <p class="muted">Enable only the index + synthetic pairs you need. Disabled pairs create no live index subscription, option basket, or synthetic calculation.</p>
           </div>
           <button id="reload-active-markets" class="secondary">Reload</button>
@@ -276,23 +282,15 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Symbol directory</p>
-            <h2>Market symbol sections</h2>
-            <p class="muted">Core index/SYN instruments retain their existing live engine. Additional NSE symbols use completed Upstox 1-minute historical candles only.</p>
+            <h2>Other NSE symbols (1m)</h2>
+            <p class="muted">Additional NSE stocks and indices use completed 1m history. Manage the configured watchlist in Settings.</p>
           </div>
           <button id="refresh-symbol-universes" class="secondary" type="button">Refresh</button>
         </div>
         <div class="qnext-symbol-universes">
-          <section class="qnext-symbol-universe" aria-labelledby="qnext-core-universe-title">
-            <div class="qnext-symbol-universe-heading">
-              <span class="qnext-symbol-universe-label">SECTION 01</span>
-              <h3 id="qnext-core-universe-title">Indices &amp; SYN / SYN+</h3>
-              <p>Requested catalog order. Visibility and feed activity depend on Market Core configuration; this list is not a feed-health claim.</p>
-            </div>
-            <ol id="qnext-core-universe-list" class="qnext-symbol-universe-list"></ol>
-          </section>
           <section class="qnext-symbol-universe" aria-labelledby="qnext-nse-minute-universe-title">
             <div class="qnext-symbol-universe-heading">
-              <span class="qnext-symbol-universe-label">SECTION 02</span>
+              
               <h3 id="qnext-nse-minute-universe-title">Other NSE Symbols · 1m</h3>
               <p>Only explicitly enabled NSE stocks and additional indices. Historical updates every five minutes when the collector is enabled—no live tick subscriptions.</p>
             </div>
@@ -597,26 +595,6 @@ function formatPrice(value?: number) {
   return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-const requestedCoreSymbolOrder = [
-  'NIFTY', 'NIFTY-SYN', 'NIFTY-SYN+',
-  'BANKNIFTY', 'BANKNIFTY-SYN',
-  'MIDCPNIFTY', 'MIDCPNIFTY-SYN',
-  'FINNIFTY', 'FINNIFTY-SYN',
-  'SENSEX', 'SENSEX-SYN', 'BANKEX', 'BANKEX-SYN',
-] as const;
-
-function renderCoreSymbolUniverse(): void {
-  const list = document.querySelector<HTMLOListElement>('#qnext-core-universe-list');
-  if (!list || list.childElementCount > 0) return;
-  for (const ticker of requestedCoreSymbolOrder) {
-    const item = document.createElement('li');
-    const label = document.createElement('span');
-    label.textContent = ticker;
-    item.append(label);
-    list.append(item);
-  }
-}
-
 function renderNSEMinuteUniverse(feed?: FeedStatusResponse['body']): void {
   const status = document.querySelector<HTMLElement>('#qnext-nse-minute-universe-status');
   const list = document.querySelector<HTMLUListElement>('#qnext-nse-minute-universe-list');
@@ -658,7 +636,39 @@ function renderNSEMinuteUniverse(feed?: FeedStatusResponse['body']): void {
   }
 }
 
+function renderIndiaMarketStatus(response: FeedStatusResponse): void {
+  const target = document.getElementById('india-market-summary')!;
+  const session = document.getElementById('india-session')!;
+  const body = response.ok ? response.body : undefined;
+  if (!body) {
+    session.textContent = 'Market feed unavailable';
+    target.textContent = response.error ?? 'No runtime observation';
+    return;
+  }
+  const marketSession = body.telemetry?.system_flow?.market_session;
+  session.textContent = marketSession ? 'Cash session (IST): ' + (marketSession.cash_phase ?? 'Unknown') + ' · ' + (marketSession.date_ist ?? 'Unknown') + ' · Derivative close: ' + (marketSession.derivative_close ?? 'Unknown') : 'Exchange session not reported';
+  const instruments = body.telemetry?.instruments ?? {};
+  const synthetics = body.telemetry?.synthetics ?? {};
+  const rows: string[] = [];
+  for (const market of body.markets ?? []) {
+    if (!['NSE', 'BSE'].includes(market.exchange)) continue;
+    const ids = [[market.symbol, market.underlying_instrument_id], [market.symbol + '-SYN', market.synthetic_instrument_id]];
+    if (market.symbol === 'NIFTY') ids.push(['NIFTY-SYN+', 'QNEXT:NIFTY-SYN+']);
+    for (const [symbol, id] of ids) {
+      const tick = instruments[id];
+      const synthetic = synthetics[id];
+      const at = tick?.last_event_time_ms ?? synthetic?.snapshot_at_ms;
+      const price = tick?.price ?? synthetic?.value;
+      const quality = tick?.quality ?? synthetic?.quality;
+      const observed = typeof at === 'number' && at > 0;
+      rows.push(`<tr><td>${storageEscape(market.exchange)}</td><td><strong>${storageEscape(symbol)}</strong></td><td>${formatPrice(price)}</td><td>${observed ? storageEscape(new Date(at).toLocaleTimeString('en-IN', {timeZone:'Asia/Kolkata'})) + ' IST' : '—'}</td><td>${storageEscape(quality ?? (observed ? 'Observed' : 'Not observed'))}</td></tr>`);
+    }
+  }
+  target.innerHTML = rows.length ? `<div class="storage-table-wrap"><table class="storage-table"><thead><tr><th>Exchange</th><th>Symbol</th><th>Price</th><th>Last observation</th><th>Quality</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="muted">No enabled NSE/BSE markets reported by the runtime. Check market configuration.</p>';
+}
+
 function renderFeedStatus(response: FeedStatusResponse) {
+  renderIndiaMarketStatus(response);
   const summary = document.querySelector<HTMLDivElement>('#feed-summary')!;
   const providers = document.querySelector<HTMLDivElement>('#feed-providers')!;
 
@@ -895,11 +905,11 @@ async function loadDiagnostics() {
 
 function formatStorageBytes(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return 'Unavailable';
-  if (value < 1024) return `${value} B`;
+  if (value < 1000) return `${value} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let amount = value;
   let index = -1;
-  do { amount /= 1024; index++; } while (amount >= 1024 && index < units.length - 1);
+  do { amount /= 1000; index++; } while (amount >= 1000 && index < units.length - 1);
   return `${amount.toFixed(1)} ${units[index]}`;
 }
 
@@ -960,6 +970,8 @@ async function loadRawRetentionStatus(): Promise<void> {
   const target = document.querySelector<HTMLDivElement>('#storage-raw-retention')!;
   try {
     const response = await api.feedStatus();
+    const activeRecording = document.getElementById('active-option-recording');
+    if (activeRecording) activeRecording.textContent = response.ok && response.body?.option_recording ? response.body.option_recording.toUpperCase() : 'Not reported';
     const state = response.body?.raw_retention;
     if (!response.ok || !state) {
       target.textContent = 'Raw capture retention status is unavailable while Market Core is offline.';
@@ -977,13 +989,14 @@ async function loadRawRetentionStatus(): Promise<void> {
     target.textContent = `Raw capture retention: ${state.keep_days} UTC calendar days (automatic hourly sweep). Last run: ${lastRun}. ${summary}${last?.incomplete ? ' Sweep bounded; remaining old files will be checked later.' : ''}${state.last_error ? ' Error: ' + state.last_error : ''}`;
   } catch (error) {
     target.textContent = `Raw cleanup status unavailable: ${(error as Error).message}`;
+    document.getElementById('active-option-recording')!.textContent = 'Not reported';
   }
 }
 
 async function loadStorageHealth(): Promise<void> {
+  void loadRawRetentionStatus();
   try {
     renderStorageHealth(await api.storageHealth());
-    void loadRawRetentionStatus();
   } catch (error) {
     document.querySelector<HTMLDivElement>('#storage-health-summary')!.textContent = `Storage monitoring unavailable: ${(error as Error).message}`;
   }
@@ -1020,10 +1033,12 @@ function updatePolicyButtons(): void {
   policySave.disabled = unavailable;
   policyLean.disabled = unavailable;
   policyStop.disabled = unavailable || savedPolicy?.policy.option_sampling === 'off';
+  policyStop.textContent = savedPolicy?.policy.option_sampling === 'off' ? 'Recording OFF saved' : 'Stop option research recording';
   policyRestart.disabled = unavailable;
   policyRefresh.disabled = policyBusy;
   policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
     || savedPolicy?.maintenance.research_backup_ready !== true;
+  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : savedPolicy.maintenance.research_backup_ready !== true ? 'Separate backup required' : savedPolicy.policy.research_auto_retire ? 'Verified cleanup enabled' : 'Enable verified research cleanup';
   policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
 }
 function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
@@ -1047,10 +1062,10 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
-  const reason = !response.actions_enabled ? 'Locked: hosting administrator must enable certified storage actions (QNEXT_STORAGE_ACTIONS_ENABLED).'
+  const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
-    : p.research_auto_retire ? 'Cleanup enabled: requires an off-session, stopped maintenance window.'
-    : 'Backup mount detected. Verify backup/restore and research readers before enabling cleanup.';
+    : p.research_auto_retire ? maintenance.research_post_close_certified === true && p.option_sampling === 'off' ? 'Cleanup enabled: after 17:00 IST, subject to active recording OFF and verified backups.' : 'Cleanup enabled: requires stopped window until after-close certification and recording OFF.'
+    : 'Backup mount detected. Verify backup/restore and readers before enabling cleanup. After-close mode requires host certification.';
   const stateText = [research, retirement].filter(Boolean).map(report => {
     const state = String(report?.state ?? 'NOT_RUN').replaceAll('_', ' ');
     const detail = report?.error ? ': ' + String(report.error) : '';
@@ -1105,8 +1120,8 @@ policyLean.addEventListener('click', () => {
 });
 policyReclaim.addEventListener('click', () => {
   if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
-  if (window.prompt('Confirm separate backup restore is tested, historical option readers are compatible, and all external readers/writers will be suspended during maintenance. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
-  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each archive; originals are retired only while stopped. No deletion confirmed yet.');
+  if (window.prompt('Confirm separate backup restore and historical reader compatibility. Running after-close cleanup additionally requires host certification that closed option files have no conflicting readers/writers. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
+  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each backup. Certified after-close or stopped retirement applies. No deletion confirmed yet.');
 });
 policyRestart.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;
@@ -1383,7 +1398,7 @@ async function refresh() {
 }
 
 const marketLabels: Record<string, string> = {
-  NIFTY: 'NIFTY + NIFTY-SYN',
+  NIFTY: 'NIFTY · SYN · SYN+',
   BANKNIFTY: 'BANKNIFTY + BANKNIFTY-SYN',
   MIDCPNIFTY: 'MIDCPNIFTY + MIDCPNIFTY-SYN',
   FINNIFTY: 'FINNIFTY + FINNIFTY-SYN',
@@ -1402,7 +1417,7 @@ function renderActiveMarkets(available: string[], active: string[]) {
     <label class="market-toggle">
       <input type="checkbox" name="active-market" value="${symbol}" ${activeSet.has(symbol) ? 'checked' : ''} />
       <span>
-        <strong>${marketLabels[symbol] ?? symbol}</strong>
+        <strong>${storageEscape(marketLabels[symbol] ?? symbol)}</strong><small>${['SENSEX','BANKEX'].includes(symbol) ? 'BSE' : 'NSE'}</small>
         <small>${activeSet.has(symbol) ? 'ACTIVE' : 'DISABLED'}</small>
       </span>
     </label>
@@ -1411,8 +1426,8 @@ function renderActiveMarkets(available: string[], active: string[]) {
   grid.querySelectorAll<HTMLInputElement>('input[name="active-market"]').forEach((input) => {
     input.addEventListener('change', () => {
       const label = input.closest<HTMLLabelElement>('.market-toggle');
-      const small = label?.querySelector('small');
-      if (small) small.textContent = input.checked ? 'ACTIVE' : 'DISABLED';
+      const small = label?.querySelector('small:last-child');
+      if (small) small.textContent = input.checked ? 'SELECTED' : 'DISABLED';
     });
   });
 }
@@ -2060,7 +2075,6 @@ document.querySelector('#save-okx-swap')!.addEventListener('click', async () => 
   }
 });
 
-renderCoreSymbolUniverse();
 document.querySelector('#probe-stream')!.addEventListener('click', () => void probeBrowserStream());
 document.querySelector('#verify-dhan')!.addEventListener('click', async () => {
   const resultEl = document.querySelector<HTMLSpanElement>('#dhan-standby-result')!;
@@ -2356,14 +2370,23 @@ async function bootstrapAuthenticatedAdmin() {
   await loadConfig();
   await loadSessionPolicy();
   await loadActiveMarkets();
-  await loadOKXGold();
-  await loadOKXSwap();
   await loadCandleTimeframes();
   await loadChartTimeframes();
   await loadHistoricalRepairStatus();
   await loadCustomIndicators();
   await probeBrowserStream();
 }
+
+let marketOverviewPending = false;
+window.setInterval(async () => {
+  if (marketOverviewPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'market' || document.body.dataset.marketScope !== 'india') return;
+  marketOverviewPending = true;
+  try { await loadFeedStatus(); } finally { marketOverviewPending = false; }
+}, 5_000);
+document.addEventListener('qnext-market-scope', () => {
+  if (document.body.dataset.marketScope === 'other') { void loadOKXGold(); void loadOKXSwap(); }
+  else void loadFeedStatus();
+});
 
 void bootstrapAuthenticatedAdmin().catch((error) => {
   toast((error as Error).message, true);
