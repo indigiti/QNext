@@ -92,6 +92,57 @@ class CandleRetirementTests(unittest.TestCase):
             retirement.sweep(self.root, "fixture", self.now, "", self.h)
         self.assertTrue(self.source.exists())
 
+    def test_rolling_expiry_scope_pins_and_active_writers(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        expired = self.now.date() - dt.timedelta(days=30)
+        def put(symbol, tf, day, suffix=".jsonl", fresh=False):
+            path = self.root / "storage/market" / symbol / tf / day.strftime("%Y/%m") / (day.isoformat() + suffix)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            if not fresh:
+                os.utime(path, (self.now.timestamp()-172800,)*2)
+            else:
+                os.utime(path, (self.now.timestamp(),)*2)
+            return path
+
+        expired_files = [
+            put("NSE_NIFTY50", "1s", expired),
+            put("NSE_NIFTY50", "5s", expired, ".jsonl.gz"),
+            put("NSE_NIFTY50", "1m", expired),
+            put("NSE_NIFTY50", "15s", expired, ".jsonl.ref"),
+            put("OKX_BTC-USDT", "5s", expired),
+            self.source,
+        ]
+        recent = put("NSE_NIFTY50", "1s", cutoff)
+        calendar = put("NSE_NIFTY50", "1M", expired)
+        pinned = put("BSE_SENSEX", "1s", expired)
+        held = put("QNEXT_NIFTY-SYN+", "1s", expired)
+        fresh = put("QNEXT_NIFTY-SYN+", "5s", expired, fresh=True)
+        unknown = put("NSE_NIFTY50", "other", expired)
+        recovery = self.root / "storage/research/synthetic/1s/2026/10/2026-10-01.jsonl"
+        recovery.parent.mkdir(parents=True)
+        recovery.write_bytes(b"protected")
+        (self.root / "config/storage-kept-days.json").write_text(json.dumps({
+            "schema": "QNEXT.STORAGE.KEEP/1", "kept": [{"symbol": "BSE_SENSEX", "date": expired.isoformat()}]
+        }))
+        self.assertEqual(retirement.expiry_sweep(self.root, self.now, self.h)["state"], "EXPIRY_DISABLED")
+        (self.root / "config/candle-expiry-30d-enabled").write_text(retirement.EXPIRY_CONFIRM)
+        (self.root / "run/desired-state").write_text("running")
+        with self.assertRaises(ValueError):
+            retirement.expiry_sweep(self.root, self.now, self.h)
+        self.assertTrue(all(path.exists() for path in expired_files))
+        (self.root / "run/desired-state").write_text("stopped")
+        expected = sum(path.stat().st_blocks * 512 for path in expired_files)
+        report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+        self.assertEqual(report["state"], "EXPIRED")
+        self.assertEqual(report["deleted_files"], len(expired_files))
+        self.assertEqual(report["reclaimed_bytes"], expected)
+        self.assertEqual(report["cutoff_utc"], cutoff.isoformat())
+        self.assertTrue(all(not path.exists() for path in expired_files))
+        self.assertTrue(all(path.exists() for path in (recent, calendar, pinned, held, fresh, unknown, recovery)))
+        self.assertEqual(retirement.expiry_sweep(self.root, self.now, self.h)["state"], "EXPIRY_HELD")
+
+
 
 if __name__ == "__main__":
     unittest.main()

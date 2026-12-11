@@ -13,7 +13,7 @@ import (
 // Calendar buckets need separate exchange-calendar and provider parity gates.
 func HistoricalSourceTimeframe(target string) (string, bool) {
 	switch target {
-	case "10s", "15s", "30s":
+	case "10s", "15s", "30s", "45s":
 		return "5s", true
 	case "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h":
 		return "1m", true

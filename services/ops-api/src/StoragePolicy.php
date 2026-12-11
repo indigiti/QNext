@@ -121,6 +121,9 @@ final class StoragePolicy
             && trim((string) @file_get_contents($marker, false, null, 0, 256)) === 'OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED';
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
         $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
+        $expiry = $this->root . '/config/candle-expiry-30d-enabled';
+        $result['candle_expiry_configured'] = !is_link(dirname($expiry)) && !is_link($expiry) && is_file($expiry)
+            && trim((string) @file_get_contents($expiry, false, null, 0, 128)) === '30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED';
         $result['chart_cleanup'] = $this->readStatus('chart-cleanup.json');
         return $result;
     }

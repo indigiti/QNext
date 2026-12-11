@@ -51,6 +51,34 @@ class CandleCompressionTests(unittest.TestCase):
                 os.utime(source, (now.timestamp()-172800,)*2)
             self.assertEqual(compression.eligible_days(root, now, compression.helpers()), [])
 
+    def test_one_second_requires_independent_certification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "run").mkdir()
+            (root / "run/desired-state").write_text("stopped")
+            source = root / "storage/market/NSE_NIFTY50/1s/2026/10/2026-10-01.jsonl"
+            source.parent.mkdir(parents=True)
+            raw = b'{"fixture":123}\n' * 10000
+            source.write_bytes(raw)
+            now = dt.datetime(2026, 12, 8, 16, tzinfo=dt.timezone.utc)
+            os.utime(source, (now.timestamp()-172800,)*2)
+            h = compression.helpers()
+            (root / "config/candle-compression-enabled").write_text(compression.CONFIRM)
+            self.assertEqual(compression.sweep(root, now, h)["state"], "NO_ELIGIBLE_DATA")
+            (root / "config/candle-1s-compression-enabled").write_text(compression.ONE_SECOND_CONFIRM)
+            ref = source.with_name(source.name + ".ref")
+            ref.write_text("protected reference")
+            self.assertEqual(compression.sweep(root, now, h)["state"], "NO_ELIGIBLE_DATA")
+            ref.unlink()
+            report = compression.sweep(root, now, h)
+            self.assertEqual(report["state"], "COMPRESSED")
+            self.assertGreater(report["reclaimed_bytes"], 0)
+            import gzip
+            self.assertEqual(gzip.decompress(source.with_name(source.name + ".gz").read_bytes()), raw)
+            self.assertFalse(source.exists())
+
+
 
 if __name__ == "__main__":
     unittest.main()

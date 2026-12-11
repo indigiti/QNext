@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	derivedMaxDays        = 7
+	derivedMaxDays        = 30
 	derivedMaxEntries     = 16
 	derivedMaxSourceBytes = 32 * 1024 * 1024
 	derivedCacheTTL       = time.Minute
@@ -21,6 +21,7 @@ const (
 
 type derivedDayKey struct {
 	id, timeframe, day string
+	current            bool
 }
 
 type derivedDay struct {
@@ -34,7 +35,8 @@ type HistoricalSourceResolver func(string) (string, bool)
 type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) ([]domain.Bar, int, error)
 
 // DerivedReader is an optional chart-only read adapter. It never replaces
-// persisted bars, repairs sources, writes history or serves a forming day.
+// persisted bars, repairs sources or writes history. Current-session fallback
+// reconstructs only complete finalized buckets from a contiguous source prefix.
 // All other readers (including recovery and parity audits) use Store directly.
 type DerivedReader struct {
 	store       *Store
@@ -81,19 +83,25 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	from, to = from.UTC(), to.UTC()
 	day := from.Truncate(24 * time.Hour)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	// Large historical requests retain the original fast path. Clients can
-	// page shorter windows; do not multiply a large request into source scans.
-	if to.After(day.AddDate(0, 0, derivedMaxDays)) {
-		return stored, nil
+	// A chart may request a much larger range than the local retention
+	// window (e.g. an hourly chart). Keep existing stored history, but bound
+	// reconstruction to the latest 30 requested UTC partitions.
+	lastDay := to.Add(-time.Nanosecond).Truncate(24 * time.Hour)
+	if lastDay.After(today) {
+		lastDay = today
+	}
+	firstDerived := lastDay.AddDate(0, 0, 1-derivedMaxDays)
+	if day.Before(firstDerived) {
+		day = firstDerived
 	}
 	var extra []domain.Bar
-	for ; day.Before(to) && day.Before(today); day = day.AddDate(0, 0, 1) {
+	for ; day.Before(to) && !day.After(today); day = day.AddDate(0, 0, 1) {
 		// An existing (even empty) target file is authoritative. Never mask
 		// corruption, partial days or revisions with reconstructed records.
 		if !r.targetAbsent(id, target, day) {
 			continue
 		}
-		bars := r.loadDerivedDay(id, sourceTF, target, day)
+		bars := r.loadDerivedDay(id, sourceTF, target, day, day.Equal(today))
 		for _, bar := range bars {
 			if !bar.OpenTime.Before(from) && bar.OpenTime.Before(to) {
 				extra = append(extra, bar)
@@ -169,7 +177,11 @@ func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, no
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.cache[key]
-	if !ok || now.Sub(entry.at) >= derivedCacheTTL || !entry.info.equal(info) {
+	ttl := derivedCacheTTL
+	if key.current {
+		ttl = 5 * time.Second
+	}
+	if !ok || now.Sub(entry.at) >= ttl || !entry.info.equal(info) {
 		delete(r.cache, key)
 		return nil, false
 	}
@@ -177,13 +189,13 @@ func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, no
 	return entry.bars, true
 }
 
-func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time) []domain.Bar {
+func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time, current bool) []domain.Bar {
 	path := r.store.dayPath(id, sourceTF, day)
 	info, ok := derivedSourceFiles(path)
 	if !ok {
 		return nil
 	}
-	key := derivedDayKey{id, target, day.Format("2006-01-02")}
+	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current}
 	now := time.Now()
 	if bars, ok := r.cached(key, info, now); ok {
 		if r.targetAbsent(id, target, day) {
@@ -244,14 +256,34 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	start, end := policy.InstrumentSessionBounds(id, source[0].OpenTime)
 	step, err := candle.ParseTimeframe(sourceTF)
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
-		len(source) != int(end.Sub(start)/step) {
+		len(source) > int(end.Sub(start)/step) || (!current && len(source) != int(end.Sub(start)/step)) ||
+		!start.UTC().Truncate(24*time.Hour).Equal(day) {
 		return nil
 	}
 	for i, bar := range source {
-		if !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
+		if !bar.Final || !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
-			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") {
+			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") ||
+			(current && bar.CloseTime.After(now)) {
+			return nil
+		}
+	}
+	// A live prefix may end partway through one target bucket. Exclude
+	// only that unfinished suffix; never fill a gap or synthesize a child.
+	if current {
+		last := source[len(source)-1]
+		open, closeAt, bucketErr := policy.BucketForInstrument(id, last.OpenTime, target)
+		if bucketErr != nil {
+			return nil
+		}
+		if last.CloseTime.Before(closeAt) {
+			n := sort.Search(len(source), func(i int) bool {
+				return !source[i].OpenTime.Before(open)
+			})
+			source = source[:n]
+		}
+		if len(source) == 0 {
 			return nil
 		}
 	}

@@ -24,6 +24,47 @@ symbols, trading sessions, measured encoding and actual filesystem overhead.
 - SP07: UTC cutoff is today minus 29 days, matching Admin preview. No
   canonical candle expiry is activated in this increment.
 
+## Retained-window implementation increment
+
+- SP05: use existing canonical reconstruction for up to 30 requested UTC
+  partitions, including the latest 30 partitions within longer queries.
+  For the existing Indian session family, a missing current-day target
+  may be reconstructed from a contiguous finalized source prefix; omit
+  the unfinished target bucket. Stored targets remain authoritative.
+  The existing bounded shared cache separates current and closed days
+  (5-second versus one-minute TTL). Add 45s reconstruction from 5s.
+- SP07: existing stopped-runtime candle retirement worker now supports
+  bounded intentional expiry of known intraday symbol/day partitions.
+  The 30-day inclusive UTC cutoff is shared with the Go history Store
+  write guard. Expiry protects kept days, recent modifications, hardlinks,
+  symlinks, foreign mounts, unknown lanes, calendar bars, recovery data,
+  and external backup files. It reports actual removed allocated blocks
+  and filesystem free space before/after. At most 32 symbol/day groups
+  per pass; exceeding scan bounds fails closed. A partial unlink failure
+  reports the completed file removals; retries continue remaining files.
+- SP08: lossless 1s gzip compression uses the existing offline compressor,
+  with a separate independent reader/index/rollback gate and roundtrip
+  checks. No new storage format or dependency.
+- SP12: Admin reports the actual expiry configuration marker and last
+  retirement-worker evidence, not a simulated success.
+
+Activation is **not automatic on deploy**. The existing supervisor must
+own its lifecycle lock and the runtime/collector must already be stopped.
+Only after verifying every writer (including legacy collector and repair
+paths), readers, kept-day handling and recovery, provision
+`config/candle-expiry-30d-enabled` containing exactly
+`30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED`.
+The shared Go Store loads this at creation and rejects old intraday writes
+with an explicit error; retained pins are read-only. A restart is required
+to load or remove this policy. Do not certify while any writer bypasses
+the shared Store. The worker does not stop feeds or purge calendar bars,
+raw/research files, recovery or external backups. Continuous online crypto
+maintenance and repair/backfill range clamping remain outstanding.
+Do not enable the 1s gzip marker until the 1s readers/index and rollback
+are certified; exact marker `config/candle-1s-compression-enabled` with
+`1S GZIP READERS INDEX AND ROLLBACK VERIFIED`, in addition to the existing
+compression gate.
+
 ## Acceptance outstanding
 SP01: live physical inventory and complete active-writer audit.
 SP02: live latency and queue isolation certification.
@@ -32,9 +73,9 @@ SP04: verify running policy and eliminate derived writes only after SP05.
 SP05: shared live/full-range/calendar reconstruction, including other
 providers and correction/volume parity. Existing reader is limited.
 SP06: verified raw/research/derived removal and actual reclaimed bytes.
-SP07: centralized cutoff enforcement across writes, reads, repairs,
-backfill, archive references, keep pins and active writers; exchange-aware
-scheduler. Test restart recovery and prove expired data is not recreated.
+SP07: certify the new offline expiry and shared Store guard; audit all
+non-Store writers, clamp repair/backfill requests, certify exchange-aware
+online scheduling and restart recovery. Prove expired data is not recreated.
 SP08: measure compact encoding and safe historical compression.
 SP09: verify async persistence, durability, saturation and recovery.
 SP10: concurrent multi-application cache/subscription certification.
@@ -45,5 +86,5 @@ SP14: exchange, SYN/SYN+, Vela, Pine and Indie tests (Indie source only
 until a supported compiler/runtime is certified).
 SP15: exact-head CI, merge, verified DigiOps artifact, staging acceptance.
 
-No destructive storage operation is performed by this PR. Do not report
+No destructive storage operation is performed on the live host by this PR. Do not report
 disk savings or successful expiry based on inventory, fixture tests or CI.

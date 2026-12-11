@@ -101,7 +101,7 @@ root.innerHTML = `
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
           </label>
         </div>
-        <p class="muted">Target: retain the latest 30 calendar days of 1s / 5s / 1m candles. Automatic candle expiry is not active. The older-than-30-days filter is a preview only.</p>
+        <p class="muted" id="candle-expiry-state">30-day intraday expiry requires certified activation. Date filtering is a preview.</p>
         <div class="status-grid">
           <label>Period <select id="storage-days-period"><option value="all">All available dates</option><option value="recent">Last 30 calendar days (UTC)</option><option value="older">Older than 30 calendar days (UTC)</option><option value="custom">Custom date range (UTC)</option></select></label>
           <label>From <input type="date" id="storage-days-from" disabled/></label>
@@ -981,7 +981,7 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     : "Fresh complete cleanup inventory unavailable.";
   summary.innerHTML = `
     <div><span>QNeXT local storage</span><strong>${full ? formatStorageBytes(full.total.allocated_bytes) : 'Awaiting inventory'}</strong><small>${measured ? 'Fresh complete inventory' : 'Not certified (partial, stale or missing)'}</small></div>
-    <div><span>Retention target</span><strong>30 calendar days</strong><small>Expiry not active</small></div>
+    <div><span>Retention target</span><strong>30 calendar days</strong><small>See expiry status below</small></div>
     <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
     <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
   notes.textContent = [
@@ -1134,6 +1134,11 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
     + '. Raw capture: ' + (p.raw_capture ?? 'inherit').toUpperCase() + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
     + '. Restart required after policy changes; saved configuration is not proof of active runtime settings.';
   const maintenance = response.maintenance;
+  const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
+  document.getElementById('candle-expiry-state')!.textContent =
+    maintenance.candle_expiry_configured === true
+      ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
+      : '30-day intraday expiry not enabled. Date filtering is a preview.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
   const job = maintenance.chart_cleanup as Record<string, unknown> | undefined;

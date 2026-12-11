@@ -87,3 +87,11 @@ func TestHistoricalMinuteRollupAndUnsupportedTargets(t *testing.T) {
 		t.Fatal("mixed expiry bucket reconstructed")
 	}
 }
+
+func TestHistorical45SecondRollup(t *testing.T) {
+	source := historyFixture("5s", 5*time.Second, 9)
+	bars, incomplete, err := ReconstructClosedIntraday("QNEXT:NIFTY-SYN+", "45s", source, candle.New("fixture"))
+	if err != nil || incomplete != 0 || len(bars) != 1 || bars[0].Volume != 90 || !bars[0].Final {
+		t.Fatalf("45s reconstruction: %+v, incomplete=%d err=%v", bars, incomplete, err)
+	}
+}

@@ -78,7 +78,7 @@ func TestDerivedReaderClosedDayAndCacheInvalidation(t *testing.T) {
 	}
 }
 
-func TestDerivedReaderRefusesIncompleteAndCurrentDay(t *testing.T) {
+func TestDerivedReaderRefusesIncompleteClosedDay(t *testing.T) {
 	store := New(t.TempDir())
 	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
@@ -87,18 +87,13 @@ func TestDerivedReaderRefusesIncompleteAndCurrentDay(t *testing.T) {
 	if err != nil || len(bars) != 0 {
 		t.Fatal("incomplete source day must not be reconstructed")
 	}
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	derivedFixture(t, store, today, -1)
-	bars, err = reader.LoadRange(derivedFixtureID, "5m", today, today.AddDate(0, 0, 1))
-	if err != nil || len(bars) != 0 {
-		t.Fatal("current day must not be reconstructed")
-	}
+
 }
 
 func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 	store := New(t.TempDir())
 	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
-	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	derivedFixture(t, store, day, -1)
 	path := store.dayPath(derivedFixtureID, "5m", day)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -114,9 +109,9 @@ func TestDerivedReaderExistingEmptyFileAndRangeBound(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	bars, err = reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 8))
+	bars, err = reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 31))
 	if err != nil || len(bars) != 0 || reader.Stats().Loads != 0 {
-		t.Fatal("large range must preserve existing history read path")
+		t.Fatal("derived work outside the latest 30 requested partitions must remain bounded")
 	}
 }
 
@@ -156,5 +151,65 @@ func TestDerivedReaderCoalescesIdenticalConcurrentRequest(t *testing.T) {
 	}
 	if stats := reader.Stats(); stats.Loads != 1 || stats.Joined != 1 {
 		t.Fatalf("expected single shared reconstruction: %+v", stats)
+	}
+}
+
+func TestDerivedReaderRetainedWindow(t *testing.T) {
+	store := New(t.TempDir())
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	last := day.AddDate(0, 0, 28)
+	derivedFixture(t, store, day, -1)
+	derivedFixture(t, store, last, -1)
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 30))
+	if err != nil || len(bars) != 150 || reader.Stats().Loads != 2 {
+		t.Fatalf("30-day read: count=%d err=%v stats=%+v", len(bars), err, reader.Stats())
+	}
+	longRange, err := reader.LoadRange(derivedFixtureID, "5m", day.AddDate(0, 0, -60), day.AddDate(0, 0, 30))
+	if err != nil || len(longRange) != 150 {
+		t.Fatalf("long query must include the retained window: count=%d err=%v", len(longRange), err)
+	}
+	for _, date := range []time.Time{day, last} {
+		if !reader.targetAbsent(derivedFixtureID, "5m", date) {
+			t.Fatal("read persisted a derived file")
+		}
+	}
+}
+
+func TestDerivedReaderCurrentPrefix(t *testing.T) {
+	// Directly exercise the current-prefix path with fixed, already elapsed
+	// timestamps so the test is independent of trading hours and wall clock.
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	for _, omit := range []int{-1, 2} {
+		store := New(t.TempDir())
+		reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+		open, _ := candle.InstrumentSessionBounds(derivedFixtureID, day.Add(10*time.Hour))
+		var source []domain.Bar
+		for i := 0; i < 12; i++ {
+			if i == omit {
+				continue
+			}
+			at := open.Add(time.Duration(i) * time.Minute)
+			source = append(source, domain.Bar{InstrumentID: derivedFixtureID, Timeframe: "1m", OpenTime: at,
+				CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+				Volume: 5, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED",
+				Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture", CreatedAt: at.Add(time.Minute)})
+		}
+		if err := store.appendSameFileBatch(source); err != nil {
+			t.Fatal(err)
+		}
+		bars := reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+		if omit >= 0 {
+			if len(bars) != 0 {
+				t.Fatal("gap in prefix accepted")
+			}
+			continue
+		}
+		if len(bars) != 2 || bars[0].Volume != 25 || !bars[1].Final {
+			t.Fatalf("expected two complete buckets, got %+v", bars)
+		}
+		if !reader.targetAbsent(derivedFixtureID, "5m", day) {
+			t.Fatal("derived prefix was persisted")
+		}
 	}
 }
