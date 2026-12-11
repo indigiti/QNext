@@ -24,22 +24,23 @@ type LiveBarReader interface {
 }
 
 type Options struct {
-	DerivedHistory         HistoryReader
-	OrderFlow              *orderflow.Recent
-	Version                string
-	Commit                 string
-	StartedAt              time.Time
-	StreamHandler          http.Handler
-	LiveBars               LiveBarReader
-	Symbols                *symbol.Registry
-	Calendars              *marketcalendar.Registry
-	ResilienceStatus       func() any
-	FeedStatus             func() any
-	HistoricalRepair       func(context.Context, int, []string, string) (any, error)
-	HistoricalRepairStatus func() any
-	Readiness              func() (bool, []string)
-	ChartTimeframes        []string
-	VolumeAliases          map[string]string
+	DerivedHistory              HistoryReader
+	OrderFlow                   *orderflow.Recent
+	Version                     string
+	Commit                      string
+	StartedAt                   time.Time
+	StreamHandler               http.Handler
+	LiveBars                    LiveBarReader
+	Symbols                     *symbol.Registry
+	Calendars                   *marketcalendar.Registry
+	ResilienceStatus            func() any
+	FeedStatus                  func() any
+	HistoricalRepair            func(context.Context, int, []string, string) (any, error)
+	HistoricalRepairWithOptions func(context.Context, int, []string, string, bool) (any, error)
+	HistoricalRepairStatus      func() any
+	Readiness                   func() (bool, []string)
+	ChartTimeframes             []string
+	VolumeAliases               map[string]string
 }
 
 type Server struct {
@@ -130,7 +131,7 @@ func (s *Server) routes() {
 	if s.options.FeedStatus != nil {
 		s.mux.HandleFunc("/api/v1/feed-status", s.feedStatus)
 	}
-	if s.options.HistoricalRepair != nil || s.options.HistoricalRepairStatus != nil {
+	if s.options.HistoricalRepair != nil || s.options.HistoricalRepairWithOptions != nil || s.options.HistoricalRepairStatus != nil {
 		s.mux.HandleFunc("/api/v1/history-repair", s.historyRepair)
 	}
 	if s.options.StreamHandler != nil {
@@ -206,26 +207,31 @@ func (s *Server) historyRepair(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, s.options.HistoricalRepairStatus())
 	case http.MethodPost:
-		if s.options.HistoricalRepair == nil {
+		if s.options.HistoricalRepair == nil && s.options.HistoricalRepairWithOptions == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "historical_repair_unavailable"})
 			return
 		}
 		var request struct {
-			Days    int      `json:"days"`
-			Markets []string `json:"markets,omitempty"`
-			Reason  string   `json:"reason,omitempty"`
+			Days         int      `json:"days"`
+			Markets      []string `json:"markets,omitempty"`
+			Reason       string   `json:"reason,omitempty"`
+			IntradayOnly bool     `json:"intraday_only,omitempty"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		if err := decoder.Decode(&request); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json"})
 			return
 		}
-		result, err := s.options.HistoricalRepair(
-			r.Context(),
-			request.Days,
-			request.Markets,
-			request.Reason,
-		)
+		var result any
+		var err error
+		if s.options.HistoricalRepairWithOptions != nil {
+			result, err = s.options.HistoricalRepairWithOptions(r.Context(), request.Days, request.Markets, request.Reason, request.IntradayOnly)
+		} else if request.IntradayOnly {
+			writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "intraday_repair_unavailable"})
+			return
+		} else {
+			result, err = s.options.HistoricalRepair(r.Context(), request.Days, request.Markets, request.Reason)
+		}
 		if err != nil {
 			status := http.StatusUnprocessableEntity
 			if strings.Contains(err.Error(), "already running") {
