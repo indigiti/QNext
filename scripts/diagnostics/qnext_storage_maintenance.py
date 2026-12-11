@@ -15,7 +15,7 @@ import sys
 import tempfile
 import uuid
 
-DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
+DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit",
            "option_sampling": "inherit", "archive_enabled": True,
            "archive_after_days": 7, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
@@ -43,6 +43,7 @@ def policy(root):
     p = {**DEFAULT, **data}
     if (p["schema"] != DEFAULT["schema"]
             or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
+            or p["raw_capture"] not in ("inherit", "off", "on")
             or p["option_sampling"] not in ("inherit", "1s+15s", "15s", "off")
             or type(p["archive_enabled"]) is not bool
             or type(p["research_auto_retire"]) is not bool
@@ -515,7 +516,7 @@ def main():
         p = policy(root)
         now = dt.datetime.now(dt.timezone.utc)
         if args.action == "runtime-env":
-            print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"])
+            print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"], p["raw_capture"])
         elif args.action == "rotate-closed-logs":
             rotate_closed_logs(root, p, now, archive_helpers())
         elif args.action in ("retire-backed-up-research", "retire-after-close"):

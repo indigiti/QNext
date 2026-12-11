@@ -1,6 +1,6 @@
 # Storage automation and recovery contract
 
-The supervisor runs metadata inventory and independent low-priority maintenance periodically. Existing explicitly configured storage policy values are preserved. Default option research persistence is 15s (the underlying live feed and synthetic recovery journal are unchanged); secrets and explicit policy overrides take precedence. The guarded historical reconstruction fallback and weekday 17:15 IST intraday provider reconciliation are enabled by default. Set QNEXT_DERIVED_HISTORY_READS=0 or QNEXT_DAILY_HISTORY_REPAIR=0 to roll back their respective behavior.
+The supervisor runs metadata inventory and independent low-priority maintenance periodically. Existing explicitly configured storage policy values are preserved. Packaged defaults disable optional raw frame capture and option research persistence (the underlying live feed and synthetic recovery journal are unchanged); secrets and explicit policy overrides take precedence. The guarded historical reconstruction fallback and weekday 17:15 IST intraday provider reconciliation are enabled by default. Set QNEXT_DERIVED_HISTORY_READS=0 or QNEXT_DAILY_HISTORY_REPAIR=0 to roll back their respective behavior.
 
 ## One-time policy configuration
 
@@ -21,11 +21,16 @@ The canonical candle read adapter only reconstructs a missing, closed target day
 The optional option recording setting now accepts `off`, `15s` and
 `1s+15s`. OFF skips optional collector state, encoding and writes; it
 does not disable the shared live option state, SYN/SYN+ calculations or
-the independent synthetic journal. The Admin preset prepares OFF and,
-only if retention actions are enabled, seven-day raw and log retention.
+the independent synthetic journal. The Admin preset explicitly disables optional option and raw capture and,
+only if retention actions are enabled, selects seven-day verified closed-log
+retention. Raw age scanning remains non-destructive.
 Review and save explicitly, back up older raw captures before shortening
-retention, and restart deliberately. Existing configurations are not
-silently migrated. Raw retention 0 means disabled cleanup, NOT zero days
+retention, and restart deliberately. Existing explicit configuration remains authoritative. The new raw_capture
+policy accepts inherit/off/on. OFF overrides both Market Core and legacy
+collector capture; ON enables Market Core capture for diagnostic work.
+Market Core feed status reports its loaded raw capture configuration.
+Raw capture OFF prevents future diagnostic frame replay and raw-based live
+integrity certification; deliberately opt in during a controlled audit. Raw retention 0 means disabled cleanup, NOT zero days
 of storage or recording OFF.
 
 Use the complete fresh private-root inventory to assess the 10 GB decimal
