@@ -2,12 +2,9 @@ import { Vela } from '@luxalgo/vela';
 import { readFileSync } from 'node:fs';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const expected = {
-  '@luxalgo/vela': '0.10.14',
-  '@luxalgo/vela-pinets': '0.3.4',
-  pinets: '0.13.1',
-  'lightweight-charts': '5.3.0',
-};
+const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+const names = ['@luxalgo/vela', '@luxalgo/vela-pinets', 'pinets', 'lightweight-charts'];
+const expected = Object.fromEntries(names.map(name => [name, manifest.dependencies?.[name]]));
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { PineEngine, PineWorkerEngine } from '@luxalgo/vela-pinets';
 import { registerIcon, registerWidgetAction } from '@luxalgo/vela/plugin';
@@ -21,7 +18,9 @@ const checks = [
 
   ...Object.entries(expected).map(([name, version]) => [
     `pinned ${name}@${version}`,
-    manifest.dependencies?.[name] === version,
+    typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version)
+      && lock.packages?.['']?.dependencies?.[name] === version
+      && lock.packages?.[`node_modules/${name}`]?.version === version,
   ]),
   ['Vela constructor', typeof Vela === 'function'],
   ['in-place setMarket for bounded history and tab resume', typeof Vela.prototype.setMarket === 'function'],
