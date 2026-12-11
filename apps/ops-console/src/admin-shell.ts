@@ -3,6 +3,8 @@ import './admin-sylva.css';
 import './admin-sylva-v2.css';
 import './admin-sylva-v3.css';
 import './admin-all-screens.css';
+import { installMarketDirectory, refreshMarketDirectory } from './universal-market-directory';
+import './universal-console.css';
 import { installScreenPages, syncScreenPageSections } from './admin-screens';
 import { startSystemFlow, systemFlowMarkup } from './system-flow-dashboard';
 
@@ -11,6 +13,7 @@ export {};
 type View =
   | 'dashboard'
   | 'market'
+  | 'directory'
   | 'candles'
   | 'synthetic'
   | 'indicators'
@@ -32,6 +35,10 @@ const views: Record<View, ViewMeta> = {
   dashboard: {
     title: 'Control Centre',
     description: 'Trace live market data through the system, inspect failing layers, and verify persisted candles.',
+  },
+  directory: {
+    title: 'Market directory',
+    description: 'Exchange and provider catalog, registered instruments and available configuration routes.',
   },
   market: {
     title: 'Markets',
@@ -91,6 +98,7 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
   { label: 'Market & Data Manager', items: [
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
     { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'directory', label: 'Exchange & provider directory', icon: '◎' },
     { view: 'market', label: 'Markets & symbols', icon: '◉' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
@@ -180,6 +188,7 @@ function classifyCards(): void {
 // platforms without loading a font CDN or additional icon runtime.
 const navIconPaths: Record<View, string> = {
   dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  directory: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',
   market: '<path d="M3 12h3l3-7 4 14 3-7h5"/><path d="M3 4v2M21 18v2"/>',
   candles: '<path d="M6 3v18M18 3v18"/><rect x="3" y="7" width="6" height="9" rx="1"/><rect x="15" y="5" width="6" height="13" rx="1"/>',
   synthetic: '<path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>',
@@ -310,6 +319,7 @@ function installShell(): void {
   heading?.insertAdjacentElement('afterend', commandButton);
 
   installDashboard(grid);
+  installMarketDirectory(grid);
   installScreenPages(grid, (view) => applyView(view, true));
   installNavigation(sidebar, topbar, grid);
   syncScreenPageSections(grid);
@@ -601,6 +611,7 @@ function applyView(view: View, updateHash: boolean): void {
     else button.removeAttribute('aria-current');
   });
 
+  if (view === 'directory') void refreshMarketDirectory();
   if (changed && view === 'market') document.dispatchEvent(new Event('qnext-market-scope'));
   syncWorkspaceNavigation();
   const heading = document.querySelector<HTMLElement>('.ops-page-heading');

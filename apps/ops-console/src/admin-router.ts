@@ -6,6 +6,7 @@ export {};
 type OpsView =
   | 'dashboard'
   | 'market'
+  | 'directory'
   | 'candles'
   | 'synthetic'
   | 'indicators'
@@ -21,6 +22,7 @@ type OpsView =
 const routeByView: Record<OpsView, string> = {
   dashboard: 'dashboard',
   market: 'market-data',
+  directory: 'market-directory',
   candles: 'candles-history',
   synthetic: 'synthetic',
   indicators: 'indicators',

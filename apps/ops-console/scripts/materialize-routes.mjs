@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 const routes = [
   'dashboard',
   'market-data',
+  'market-directory',
   'candles-history',
   'synthetic',
   'indicators',
