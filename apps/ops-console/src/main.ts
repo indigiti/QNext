@@ -95,7 +95,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Canonical market candles only</p>
             <h2>Manage storage by date</h2>
-            <p class="muted">Keep protects chart history. Quarantine hides candles from charts but frees no disk space. Use automatic cleanup and backed-up data deletion to reclaim space.</p>
+            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Stop QNext first. Quarantine hides candles from charts but frees no disk space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
@@ -1401,7 +1401,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Minimum protected age: ${data.minimum_age_days} days. ${data.actions_enabled ? 'Remove/Restore enabled on this host.' : 'Remove/Restore locked until staging verification.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${data.actions_enabled ? 'Removal enabled on this host.' : 'Removal locked by host safety gate.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
   const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
@@ -1410,6 +1410,8 @@ function renderStorageDays(data: StorageDayInventory): void {
   const selection = document.querySelector<HTMLElement>('#storage-days-selection')!;
   selection.textContent = invalidRange ? 'From date must not be later than To date.' :
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
+  const report = data.manual_remove;
+  if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
       : day.state === 'mixed' ? 'Mixed — review'
@@ -1420,10 +1422,11 @@ function renderStorageDays(data: StorageDayInventory): void {
     const move = day.state === 'quarantined' && data.actions_enabled
       ? `<button type="button" class="secondary compact" data-storage-action="restore" data-day="${day.date}">Restore</button>`
       : day.removal_eligible && data.actions_enabled ? `<button type="button" class="danger compact" data-storage-action="quarantine" data-day="${day.date}">Quarantine</button>` : '';
+    const remove = day.manual_remove_eligible ? `<button type="button" class="danger compact" data-storage-action="remove" data-day="${day.date}" ${data.actions_enabled ? '' : 'disabled title="Host storage safety gate is disabled"'}>Remove</button>` : '';
     return `<tr>
       <td>${storageEscape(day.date)}</td><td>${storageEscape(day.timeframes.join(', '))}</td>
       <td>${day.files.toLocaleString()}</td><td>${formatStorageBytes(day.bytes)}</td>
-      <td>${storageEscape(state)}</td><td><div class="storage-day-actions">${toggle}${move}</div></td>
+      <td>${storageEscape(state)}</td><td><div class="storage-day-actions">${toggle}${remove}${move}</div></td>
     </tr>`;
   }).join('');
   document.querySelector<HTMLDivElement>('#storage-days-list')!.innerHTML =
@@ -1470,6 +1473,10 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   let confirmed = false;
   if (action === 'keep') {
     confirmed = true;
+  } else if (action === 'remove') {
+    confirmed = window.confirm(
+      `Permanently delete all eligible intraday candles (including 1s, 5s and 1m) for ${symbol} on ${date}? This is irreversible locally and charts/backtests may lose this date. QNext must already be stopped. Calendar candles and external backups are excluded.`,
+    );
   } else if (action === 'quarantine') {
     confirmed = window.confirm(
       `Remove ${symbol} on ${date} from active history? All its stored candle timeframes will be moved to quarantine. Charts/backtests may lose this day. Market Core must already be stopped. This does not free disk space.`,
@@ -1487,11 +1494,13 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   try {
     if (action === 'keep') {
       await api.keepStorageDay(symbol, date, button.dataset.keep === 'true');
+    } else if (action === 'remove') {
+      await api.removeStorageDay(symbol, date);
     } else if (action === 'quarantine' || action === 'restore') {
       await api.moveStorageDay(symbol, date, action);
     }
     await Promise.all([loadStorageDays(symbol), loadStorageHealth()]);
-    toast(`Storage retention updated for ${symbol} on ${date}.`);
+    toast(action === 'remove' ? `Removal requested for ${symbol} on ${date}. Refresh after the stopped maintenance pass to verify the result.` : `Storage retention updated for ${symbol} on ${date}.`);
   } catch (error) {
     button.disabled = false;
     toast((error as Error).message, true);

@@ -295,6 +295,24 @@ try {
         }
         respond(200, $storageDays->keep($symbol, $date, $keep));
     }
+    if ($method === 'POST' && $path === '/storage-days/remove') {
+        $body = request_body();
+        $symbol = $body['symbol'] ?? null;
+        $date = $body['date'] ?? null;
+        if (!is_string($symbol) || !is_string($date) || ($body['confirm'] ?? null) !== 'PERMANENTLY REMOVE') {
+            respond(400, ['error' => 'symbol, date and permanent deletion confirmation required']);
+        }
+        if (!$storageActionsEnabled) {
+            respond(409, ['error' => 'Manual removal is disabled by the host storage safety gate.']);
+        }
+        $core = $controller->status();
+        $diagnostics = $controller->diagnostics();
+        $stopped = ($core['service']['state'] ?? null) === 'stopped'
+            && ($core['marketCore']['health']['ok'] ?? true) === false
+            && ($diagnostics['pidAlive'] ?? true) === false
+            && ($diagnostics['desiredState'] ?? null) === 'stopped';
+        respond(202, $storageDays->queueManualRemove($symbol, $date, $stopped));
+    }
     if ($method === 'POST' && in_array($path, ['/storage-days/quarantine', '/storage-days/restore'], true)) {
         $body = request_body();
         $symbol = $body['symbol'] ?? null;

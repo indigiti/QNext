@@ -252,12 +252,12 @@ def expiry_enabled(root, h):
     return marker.exists() and read_small(marker, h, 128).decode().strip() == EXPIRY_CONFIRM
 
 
-def expiry_sweep(root, now, h):
+def expiry_sweep(root, now, h, selected=None):
     """Called under existing lifecycle + storage-days locks, never online."""
-    if not expiry_enabled(root, h):
+    if selected is None and not expiry_enabled(root, h):
         return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
     h["check_offline"](root / "run")
-    cutoff = now.date() - dt.timedelta(days=29)
+    cutoff = now.date() - dt.timedelta(days=10 if selected else 29)
     market = root / "storage/market"
     device = root.stat().st_dev
     pins = kept_days(root, h)
@@ -289,11 +289,17 @@ def expiry_sweep(root, now, h):
     if market.stat().st_dev != device:
         raise ValueError("unexpected market mount")
     for symbol in dirs(market, r"[A-Za-z0-9_.+-]{1,80}"):
+        if selected and symbol.name != selected[0]:
+            continue
         for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h)"):
             if lane.name not in EXPIRY_FRAMES:
                 continue
             for year in dirs(lane, r"\d{4}"):
+                if selected and year.name != selected[1][:4]:
+                    continue
                 for month in dirs(year, r"\d{2}"):
+                    if selected and month.name != selected[1][5:7]:
+                        continue
                     for source in children(month):
                         match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz|\.ref)?", source.name)
                         if not match:
@@ -305,6 +311,8 @@ def expiry_sweep(root, now, h):
                         if not 2000 <= day.year <= 2100 or day.strftime("%Y/%m") != year.name + "/" + month.name or day >= cutoff:
                             continue
                         key = (symbol.name, day.isoformat())
+                        if selected and key != selected:
+                            continue
                         if key in pins:
                             continue
                         try:
@@ -326,7 +334,7 @@ def expiry_sweep(root, now, h):
     try:
         for key in eligible[:32]:
             h["check_offline"](root / "run")
-            if not expiry_enabled(root, h) or key in kept_days(root, h):
+            if (selected is None and not expiry_enabled(root, h)) or key in kept_days(root, h):
                 break
             members = rows[key]
             if any(source.resolve(strict=True) != source or h["identity"](source.lstat()) != fingerprint
@@ -350,6 +358,55 @@ def expiry_sweep(root, now, h):
     fs = os.statvfs(root)
     report["after_free_bytes"] = fs.f_bavail * fs.f_frsize
     return report
+
+
+def write_manual_report(path, report):
+    fd, name = tempfile.mkstemp(prefix=".manual-remove-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(report, output)
+            output.flush()
+            os.fchmod(output.fileno(), 0o640)
+            os.fsync(output.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def manual_remove_pass(root, now, h):
+    # Supervisor already holds lifecycle lock. Reuse storage-days lock and
+    # the same bounded expiry engine, restricted to exactly one selected day.
+    path = root / "run/storage-manual-remove.json"
+    if not os.path.lexists(path):
+        return False
+    with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        request = json.loads(read_small(path, h, 8192))
+        if not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1":
+            raise ValueError("invalid manual removal request")
+        if request.get("state") != "QUEUED":
+            return False
+        symbol, day = request.get("symbol"), request.get("date")
+        try:
+            if not isinstance(symbol, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", symbol) or symbol in (".", ".."):
+                raise ValueError("invalid symbol")
+            date = dt.date.fromisoformat(day)
+            if date.isoformat() != day or not 2000 <= date.year <= 2100 or date >= now.date() - dt.timedelta(days=10):
+                raise ValueError("manual removal requires a day older than 10 UTC days")
+            stamp = dt.datetime.fromisoformat(request["requested_at"])
+            if not 0 <= (now - stamp).total_seconds() <= 1800:
+                raise ValueError("manual request expired; submit again")
+            if (symbol, day) in kept_days(root, h):
+                raise ValueError("day is marked Keep")
+            h["check_offline"](root / "run")
+            # Mark running before unlink; an interrupted operation is never
+            # silently replayed. User must inspect and submit again.
+            write_manual_report(path, {**request, "state": "RUNNING"})
+            result = expiry_sweep(root, now, h, (symbol, day))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            result = {"state": "FAILED", "error": str(exc)[:500], "reclaimed_bytes": 0}
+        write_manual_report(path, {**request, **result, "checked_at": now.isoformat()})
+        return True
 
 
 def sweep(root, binary, now, cursor, h):
@@ -479,6 +536,8 @@ def main():
     if status.is_symlink():
         raise ValueError("unsafe status file")
     now = dt.datetime.now(dt.timezone.utc)
+    if manual_remove_pass(root, now, h):
+        return
     previous = {}
     if status.exists():
         if now.timestamp() - status.stat().st_mtime < 900:
