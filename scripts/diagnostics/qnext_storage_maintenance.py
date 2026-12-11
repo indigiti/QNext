@@ -275,6 +275,8 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
     else:
         helpers["check_offline"](root / "run")
     rows = candidates(root, p, now, helpers)
+    blocked = None
+    blocked_count = 0
     for day, interval, info, archive in rows:
         if not archive.is_file() or archive.is_symlink():
             continue
@@ -283,11 +285,18 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             backup = research_backup_path(root, interval, day, helpers)
             expected = helpers["manifest_digest"](archive)
-            if helpers["manifest_digest"](backup) != expected or helpers["archive_digest"](backup) != expected:
+            if helpers["manifest_digest"](backup) != expected:
                 raise ValueError("verified separate backup required")
             if not candle_day_certificate(root, interval, day, expected, helpers):
-                return {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
-                        "notice": "Verify complete historical symbol scope, 1s/5s/1m candles, volume and recovery dependencies."}
+                # A missing day receipt must not block a different, verified day.
+                # Do not decompress large backups until a receipt is present.
+                blocked_count += 1
+                if blocked is None:
+                    blocked = {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
+                               "notice": "Verify historical symbol scope, 1s/5s/1m candles, volume and recovery dependencies."}
+                continue
+            if helpers["archive_digest"](backup) != expected:
+                raise ValueError("verified separate backup required")
             if post_close:
                 if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
                     return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
@@ -301,7 +310,11 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
             result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now,
                                           before_retire=guard)
             return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
-                    "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512, **result}
+                    "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512,
+                    "reclaimed_bytes": info.st_blocks * 512, "blocked_days_skipped": blocked_count, **result}
+    if blocked is not None:
+        blocked["blocked_days"] = blocked_count
+        return blocked
     return {"state": "NO_STAGED_ARCHIVE"}
 
 
