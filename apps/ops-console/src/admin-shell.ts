@@ -67,7 +67,7 @@ const views: Record<View, ViewMeta> = {
   },
   storage: {
     title: 'Data Storage',
-    description: 'Read-only disk usage, file persistence and bounded storage metadata checks.',
+    description: 'Stop optional recording, reclaim backed-up research and inspect protected history.',
   },
   diagnostics: {
     title: 'Diagnostics',
@@ -83,16 +83,15 @@ const views: Record<View, ViewMeta> = {
   },
 };
 
-// Keep the specialist route identities for deep links, module ownership and
-// route-scoped polling. Expose only five primary workspaces.
+// One visible navigation list; keep stable routes and route-scoped polling.
 const navGroups: Array<{ label: string; items: Array<{ view: View; label: string; icon: string }> }> = [
   { label: 'Control Centre', items: [
     { view: 'dashboard', label: 'Dashboard', icon: '▦' },
   ] },
   { label: 'Market & Data Manager', items: [
-    { view: 'market', label: 'Live Market & 5s', icon: '◉' },
-    { view: 'candles', label: 'Repair & History', icon: '▥' },
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
+    { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'market', label: 'Live Market & 5s', icon: '◉' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
   { label: 'Research', items: [
@@ -110,10 +109,6 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
     { view: 'security', label: 'Security', icon: '◆' },
   ] },
 ];
-
-function workspaceFor(view: View): View {
-  return navGroups.find(group => group.items.some(item => item.view === view))?.items[0].view ?? 'dashboard';
-}
 
 function html(value: unknown): string {
   return String(value ?? '')
@@ -206,32 +201,12 @@ function navIcon(view: View): string {
     focusable="false" aria-hidden="true">${navIconPaths[view]}</svg>`;
 }
 
-const opsAreas: Array<{ view: View; label: string; detail: string; glyph: string; tone: string }> = [
-  { view: 'dashboard', label: 'Control Centre', detail: 'Live system health', glyph: '▦', tone: 'sky' },
-  { view: 'market', label: 'Market Data', detail: 'Data manager, repair & cleanup', glyph: '◉', tone: 'sky' },
-  { view: 'indicators', label: 'Research', detail: 'Pine & intelligence', glyph: '⌁', tone: 'lime' },
-  { view: 'runtime', label: 'Operations', detail: 'Services, logs & releases', glyph: '↗', tone: 'coral' },
-  { view: 'settings', label: 'Settings', detail: 'Configuration & security', glyph: '⚙', tone: 'sky' },
-];
-
-// These are navigation shortcuts, not separate accounts/workspaces.
-// Selecting an area never changes the enabled-symbol or broker feed state.
-function areaMarkup(): string {
-  return opsAreas.map((area) => `
-    <button type="button" class="ops-area-item" data-ops-area="${area.view}"
-      aria-label="Open ${html(area.label)}" title="${html(area.detail)}" aria-pressed="false">
-      <span class="ops-area-icon ops-area-${area.tone}" aria-hidden="true">${navIcon(area.view)}</span>
-      <span class="ops-area-copy"><strong>${html(area.label)}</strong><small>${html(area.detail)}</small></span>
-    </button>
-  `).join('');
-}
-
 function navMarkup(): string {
   return navGroups.map((group) => `
     <div class="ops-nav-group" data-ops-group="${group.items[0].view}">
       <div class="ops-nav-label">${html(group.label)}</div>
       ${group.items.map((item) => `
-        <button type="button" class="ops-nav-item" data-ops-nav="${item.view}" data-search="${html(`${group.label} ${item.label}`.toLowerCase())}" title="${html(item.label)}" aria-label="${html(item.label)}">
+        <button type="button" class="ops-nav-item" data-ops-nav="${item.view}" data-search="${html(`${group.label} ${item.label} ${views[item.view].description}`.toLowerCase())}" title="${html(item.label)}" aria-label="${html(item.label)}">
           <span class="ops-nav-icon" aria-hidden="true">${navIcon(item.view)}</span>
           <span>${html(item.label)}</span>
         </button>
@@ -251,6 +226,10 @@ function installShell(): void {
   }
 
   classifyCards();
+  // Put repair before configuration, without recreating any control nodes.
+  const repair = document.getElementById('historical-repair-card');
+  const formation = document.getElementById('candle-timeframes-card');
+  if (repair && formation) grid.insertBefore(repair, formation);
   document.body.classList.add('ops-shell-ready');
   shell.classList.add('ops-shell');
   grid.id = 'ops-content-grid';
@@ -267,10 +246,6 @@ function installShell(): void {
       </div>
       <button type="button" id="ops-dock-toggle" class="ops-dock-toggle" aria-label="Collapse navigation" aria-expanded="true" aria-controls="ops-nav-region" title="Collapse navigation (Ctrl/⌘ B)">‹</button>
       <button type="button" id="ops-sidebar-close" class="ops-sidebar-close" aria-label="Close navigation">×</button>
-    </div>
-    <div class="ops-area-switcher" aria-label="QNeXT areas">
-      <p class="ops-area-label">WORKSPACES</p>
-      ${areaMarkup()}
     </div>
     <label class="ops-search" for="ops-nav-search">
       <span aria-hidden="true">⌕</span>
@@ -571,7 +546,13 @@ function installDashboard(grid: HTMLElement): void {
   if (document.querySelector('#ops-dashboard-card')) return;
   const wrapper = document.createElement('div');
   wrapper.innerHTML = (systemFlowMarkup() || dashboardMarkup()).trim();
-  grid.prepend(wrapper.firstElementChild as HTMLElement);
+  const dashboard = wrapper.firstElementChild as HTMLElement;
+  grid.prepend(dashboard);
+  dashboard.insertAdjacentHTML('afterbegin', `<div class="actions ops-task-links">
+    <button type="button" data-dashboard-view="storage">Storage &amp; cleanup</button>
+    <button type="button" data-dashboard-view="candles" class="secondary">Repair history</button>
+    <button type="button" data-dashboard-view="market" class="secondary">Market health</button>
+  </div>`);
   startSystemFlow();
   wireDashboardButtons();
 }
@@ -618,14 +599,6 @@ function applyView(view: View, updateHash: boolean): void {
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
-  });
-
-  // The area switcher represents navigation groups, not tenant selection.
-  const currentArea = workspaceFor(view);
-  document.querySelectorAll<HTMLButtonElement>('[data-ops-area]').forEach((button) => {
-    const selected = button.dataset.opsArea === currentArea;
-    button.classList.toggle('active', selected);
-    button.setAttribute('aria-pressed', String(selected));
   });
 
   syncWorkspaceNavigation();
@@ -699,16 +672,14 @@ function syncWorkspaceNavigation(): void {
   const sidebar = document.getElementById('ops-sidebar');
   if (!sidebar) return;
   const query = (sidebar.querySelector<HTMLInputElement>('#ops-nav-search')?.value ?? '').trim().toLowerCase();
-  const active = workspaceFor((document.body.dataset.opsView as View) || 'dashboard');
   let visible = 0;
   sidebar.querySelectorAll<HTMLElement>('.ops-nav-group').forEach(group => {
-    const contextual = active !== 'dashboard' && group.dataset.opsGroup === active;
     let matching = 0;
     group.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach(button => {
       button.hidden = Boolean(query) && !(button.dataset.search ?? '').includes(query);
       if (!button.hidden) matching++;
     });
-    group.hidden = query ? matching === 0 : !contextual;
+    group.hidden = matching === 0;
     if (!group.hidden) visible += matching;
   });
   const feedback = sidebar.querySelector<HTMLElement>('#ops-nav-search-feedback');
@@ -729,16 +700,6 @@ function installNavigation(sidebar: HTMLElement, topbar: HTMLElement, grid: HTML
       title?.focus({ preventScroll: true });
     }
   };
-  sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-area]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const view = button.dataset.opsArea as View;
-      if (views[view]) {
-        const filter = sidebar.querySelector<HTMLInputElement>('#ops-nav-search');
-        if (filter) filter.value = '';
-        activateFromSidebar(view);
-      }
-    });
-  });
   sidebar.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach((button) => {
     button.addEventListener('click', () => {
       const view = button.dataset.opsNav as View;
