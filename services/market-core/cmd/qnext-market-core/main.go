@@ -33,6 +33,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/provider/directfeed"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/okx"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
+	"github.com/indigiti/QNext/services/market-core/internal/research"
 	"github.com/indigiti/QNext/services/market-core/internal/resilience"
 	qruntime "github.com/indigiti/QNext/services/market-core/internal/runtime"
 	"github.com/indigiti/QNext/services/market-core/internal/stream"
@@ -63,6 +64,13 @@ func main() {
 	addr := env("QNEXT_HTTP_ADDR", "127.0.0.1:18080")
 	storageRoot := env("QNEXT_STORAGE_ROOT", "./storage")
 	started := time.Now().UTC()
+	optionRecording := "1s+15s"
+	switch len(research.OptionSnapshotIntervals()) {
+	case 0:
+		optionRecording = "off"
+	case 1:
+		optionRecording = "15s"
+	}
 
 	// Raw frame retention is independent of candle formation and history replay.
 	// 0 disables cleanup; malformed values fail closed without stopping Market Core.
@@ -406,6 +414,7 @@ func main() {
 				"nifty_instrument_id":     niftyID,
 				"synthetic_instrument_id": syntheticID,
 				"markets":                 marketStatus,
+				"option_recording":        optionRecording,
 				"telemetry":               snapshot,
 				"resilience":              resilienceMetrics.Snapshot(),
 				"gap_recovery":            gapRecoveryTracker.Snapshot(),
