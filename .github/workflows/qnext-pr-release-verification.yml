@@ -10,6 +10,7 @@ on:
       - "services/ops-api/**"
       - "services/strategy-lab/**"
       - "scripts/release/**"
+      - "scripts/diagnostics/**"
       - "tests/certification/**"
       - "config/**"
       - "services/market-core/**"

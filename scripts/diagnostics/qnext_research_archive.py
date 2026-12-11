@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Offline, reversible archive of closed option snapshot day files.
-
-Never touches synthetic recovery, canonical candles, volume ledgers or raw data.
-No source deletion unless an operator explicitly runs retire after verification.
+"""Offline reversible archive of option snapshots or explicitly selected raw days.
+Never touches canonical candles, synthetic recovery or volume ledgers.
+Retirement requires verified archive and explicit offline confirmation.
 """
 import argparse
 import datetime as dt
@@ -11,6 +10,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -50,6 +50,51 @@ def paths(root, interval, day, create_archive=False):
     if create_archive or archive.exists():
         archive = safe_directory(root, archive_parts, create=create_archive)
     return active / (day + ".jsonl"), archive / (day + ".jsonl.gz"), date
+
+
+def raw_paths(root, provider, day, create_archive=False):
+    if not re.fullmatch(r"[a-z0-9_-]{1,80}", provider):
+        raise ValueError("invalid raw provider")
+    date = dt.date.fromisoformat(day)
+    if day != date.isoformat() or not 2000 <= date.year <= 2100:
+        raise ValueError("invalid UTC date")
+    root = Path(root).absolute()
+    if root.resolve(strict=True) != root or root == Path("/"):
+        raise ValueError("unsafe private root")
+    suffix = (provider, date.strftime("%Y"), date.strftime("%m"))
+    active = safe_directory(root, ("storage", "raw") + suffix)
+    config = safe_directory(root, ("config",))
+    with regular_open(config / "raw-backup-root") as handle:
+        raw = handle.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("backup path exceeds bound")
+    base = Path(raw.decode().strip())
+    if (not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base
+            or not base.is_dir() or base.stat().st_dev == active.stat().st_dev):
+        raise ValueError("raw backup must be a separate mounted filesystem")
+    archive = base.joinpath("raw", *suffix)
+    if create_archive or archive.exists() or archive.is_symlink():
+        archive = safe_directory(base, ("raw",) + suffix, create=create_archive)
+    if archive.exists() and archive.stat().st_dev != base.stat().st_dev:
+        raise ValueError("unexpected raw backup mount boundary")
+    return active / (day + ".jsonl"), archive / (day + ".jsonl.gz"), date
+
+
+def raw_retirement_receipt(root, provider, day, expected):
+    config = safe_directory(Path(root), ("config",))
+    with regular_open(config / "raw-retirement-enabled") as gate:
+        if gate.read(128).strip() != b"RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED":
+            raise ValueError("raw retirement certification required")
+    directory = safe_directory(config, ("raw-retirement-certificates", provider))
+    with regular_open(directory / (day + ".json")) as handle:
+        raw = handle.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("raw retirement certificate exceeds bound")
+    receipt = json.loads(raw)
+    if receipt != {"schema": "QNEXT.RAW.RETIREMENT/1", "provider": provider,
+                   "utc_day": day, "sha256": expected[0], "source_bytes": expected[1],
+                   "offline_dependencies_verified": True, "restore_verified": True}:
+        raise ValueError("raw retirement certificate does not match exact source")
 
 
 def regular_open(path):
@@ -142,9 +187,18 @@ def publish_no_replace(temp, dest):
     sync_directory(dest.parent)
 
 
-def operation(root, interval, day, action, confirmed=False, now=None, before_retire=None):
+def operation(root, interval, day, action, confirmed=False, now=None, before_retire=None, raw_provider=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    source, archive, date = paths(root, interval, day, create_archive=action == "archive")
+    source, archive, date = (paths(root, interval, day, create_archive=action == "archive")
+                             if raw_provider is None else raw_paths(root, raw_provider, day, action == "archive"))
+    if raw_provider is not None and action in ("retire", "restore"):
+        check_offline(Path(root) / "run")
+    if raw_provider is not None and action == "retire":
+        if (now.date() - date).days < 30:
+            raise ValueError("raw retirement requires at least 30 UTC days")
+        with regular_open(Path(root) / "config/raw-retirement-enabled") as gate:
+            if gate.read(128).strip() != b"RAW RESTORE AND OFFLINE DEPENDENCIES VERIFIED":
+                raise ValueError("raw retirement certification required")
     if action in ("retire", "restore") and not confirmed:
         raise ValueError("offline maintenance confirmation required")
     if action == "restore":
@@ -178,6 +232,10 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
         if fingerprint != identity(before):
             raise ValueError("source changed before opening")
         if action == "archive":
+            if raw_provider is not None:
+                fs = os.statvfs(archive.parent)
+                if fs.f_bavail * fs.f_frsize < before.st_size + 1024**3:
+                    raise ValueError("insufficient raw backup reserve")
             fd, name = tempfile.mkstemp(prefix=".archive-", dir=archive.parent)
             temp = Path(name)
             try:
@@ -200,7 +258,7 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
             if manifest_digest(archive) != expected or archive_digest(archive) != expected:
                 raise ValueError("archive differs from original; no retirement")
             stable(source, original, fingerprint)
-        saved = before.st_blocks * 512 - archive.stat().st_blocks * 512 - manifest_path(archive).stat().st_blocks * 512
+        saved = before.st_blocks * 512 if raw_provider is not None else before.st_blocks * 512 - archive.stat().st_blocks * 512 - manifest_path(archive).stat().st_blocks * 512
         if action == "retire":
             if saved <= 0:
                 raise ValueError("archive does not reduce allocated space")
@@ -209,6 +267,17 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
             if before_retire is not None:
                 before_retire()
                 # Recheck the closed source after the final runtime guard.
+                stable(source, original, fingerprint)
+            if raw_provider is not None:
+                # Exact source digest was verified above; recheck both files
+                # and the offline gate immediately before retiring.
+                check_offline(Path(root) / "run")
+                raw_retirement_receipt(root, raw_provider, day, expected)
+                stable(source, original, fingerprint)
+                if manifest_digest(archive) != expected or archive_digest(archive) != expected:
+                    raise ValueError("raw backup changed before retirement")
+                check_offline(Path(root) / "run")
+                raw_retirement_receipt(root, raw_provider, day, expected)
                 stable(source, original, fingerprint)
             source.unlink()
             sync_directory(source.parent)
@@ -240,7 +309,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("action", choices=("plan", "archive", "verify", "retire", "restore"))
-    parser.add_argument("interval", choices=("1s", "15s"))
+    parser.add_argument("interval", help="research interval (1s/15s), or provider when --raw is selected")
+    parser.add_argument("--raw", action="store_true", help="operate on raw provider-day files using separate backup")
     parser.add_argument("utc_day")
     parser.add_argument("--offline-confirmed", action="store_true",
                         help="all writers/readers stopped; archive compatibility checked")
@@ -250,7 +320,8 @@ def main():
         if args.root.is_symlink() or root == Path("/"):
             raise ValueError("invalid private root")
         if args.action == "plan":
-            report = operation(root, args.interval, args.utc_day, args.action)
+            report = operation(root, args.interval, args.utc_day, args.action,
+                               raw_provider=args.interval if args.raw else None)
         else:
             run = safe_directory(root, ("run",))
             fd = os.open(run / "research-archive.lock",
@@ -262,7 +333,7 @@ def main():
                         raise ValueError("offline maintenance confirmation required")
                     check_offline(run)
                 report = operation(root, args.interval, args.utc_day, args.action,
-                                   args.offline_confirmed)
+                                   args.offline_confirmed, raw_provider=args.interval if args.raw else None)
         print(json.dumps(report, indent=2))
     except (OSError, ValueError, EOFError) as exc:
         print(str(exc), file=sys.stderr)
