@@ -1005,72 +1005,152 @@ const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning'
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
 const policyOutput = document.querySelector<HTMLPreElement>('#policy-output')!;
-let policyActionsEnabled = false;
+type SavedStoragePolicy = Awaited<ReturnType<typeof api.storagePolicy>>;
+let savedPolicy: SavedStoragePolicy | null = null;
+let policyBusy = false;
 const policyLean = document.querySelector<HTMLButtonElement>('#policy-lean')!;
-policyLean.addEventListener('click', () => {
-  if (policySave.disabled) return;
-  policySampling.value = 'off';
-  if (policyActionsEnabled) {
-    policyRaw.value = '7';
-    policyLogDays.value = '7';
-    policyLogs.checked = true;
-    policyLogExpiry.checked = true;
-  }
-  policyOutput.textContent = 'Lean policy prepared only. ' + (policyActionsEnabled ? 'Review 7-day raw/log retention before saving; back up older raw data first.' : 'Cleanup is locked; only optional snapshot recording was changed.') + ' Existing research retirement and backup settings are unchanged.';
-});
+const policyStop = document.querySelector<HTMLButtonElement>('#policy-stop-recording')!;
+const policyRestart = document.querySelector<HTMLButtonElement>('#policy-restart')!;
+const policyReclaim = document.querySelector<HTMLButtonElement>('#policy-reclaim')!;
+const policyMessage = document.querySelector<HTMLElement>('#policy-message')!;
+const policyRefresh = document.querySelector<HTMLButtonElement>('#policy-refresh')!;
+const policyDetails = document.querySelector<HTMLDetailsElement>('#storage-policy-details')!;
+function updatePolicyButtons(): void {
+  const unavailable = policyBusy || !savedPolicy;
+  policySave.disabled = unavailable;
+  policyLean.disabled = unavailable;
+  policyStop.disabled = unavailable || savedPolicy?.policy.option_sampling === 'off';
+  policyRestart.disabled = unavailable;
+  policyRefresh.disabled = policyBusy;
+  policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
+    || savedPolicy?.maintenance.research_backup_ready !== true;
+  policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
+}
+function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
+  savedPolicy = response;
+  const p = response.policy;
+  policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
+  policySampling.value = p.option_sampling;
+  policyArchive.checked = p.archive_enabled;
+  policyArchiveDays.value = String(p.archive_after_days);
+  policyRetire.checked = p.research_auto_retire;
+  policyLogs.checked = p.log_rotation_enabled;
+  policyLogExpiry.checked = p.log_expiry_enabled;
+  policyLogDays.value = String(p.log_keep_days);
+  policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
+  policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
+  policyWarning.value = String(p.warning_percent);
+  policyCritical.value = String(p.critical_percent);
+  document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
+    + '. Raw retention: ' + (p.raw_days === null ? 'runtime default' : p.raw_days === 0 ? 'no automatic expiry' : p.raw_days + ' days')
+    + '. Restart required after policy changes; saved configuration is not proof of active runtime settings.';
+  const maintenance = response.maintenance;
+  const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
+  const research = maintenance.research as Record<string, unknown> | undefined;
+  const reason = !response.actions_enabled ? 'Locked: hosting administrator must enable certified storage actions (QNEXT_STORAGE_ACTIONS_ENABLED).'
+    : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
+    : p.research_auto_retire ? 'Cleanup enabled: requires an off-session, stopped maintenance window.'
+    : 'Backup mount detected. Verify backup/restore and research readers before enabling cleanup.';
+  const stateText = [research, retirement].filter(Boolean).map(report => {
+    const state = String(report?.state ?? 'NOT_RUN').replaceAll('_', ' ');
+    const detail = report?.error ? ': ' + String(report.error) : '';
+    return state + detail;
+  }).join(' · ');
+  document.getElementById('policy-cleanup-state')!.textContent = reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '');
+  policyOutput.textContent = JSON.stringify(maintenance, null, 2);
+  updatePolicyButtons();
+}
 async function loadStoragePolicy(): Promise<void> {
-  policySave.disabled = true;
+  if (policyBusy) return;
+  policyBusy = true;
+  updatePolicyButtons();
   try {
-    const response = await api.storagePolicy();
-    const p = response.policy;
-    policyActionsEnabled = response.actions_enabled;
-    policyRaw.value = p.raw_days === null ? 'inherit' : String(p.raw_days);
-    policySampling.value = p.option_sampling;
-    policyArchive.checked = p.archive_enabled;
-    policyArchiveDays.value = String(p.archive_after_days);
-    policyRetire.checked = p.research_auto_retire;
-    policyLogs.checked = p.log_rotation_enabled;
-    policyLogExpiry.checked = p.log_expiry_enabled;
-    policyLogDays.value = String(p.log_keep_days);
-    policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
-    policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
-    policyWarning.value = String(p.warning_percent);
-    policyCritical.value = String(p.critical_percent);
-    policyOutput.textContent = (response.actions_enabled ? 'Retention changes enabled.' : 'Raw retention and log deletion remain locked.') + '\n' + JSON.stringify(response.maintenance, null, 2);
-    policySave.disabled = false;
-    policyLean.disabled = false;
+    applyStoragePolicyResponse(await api.storagePolicy());
   } catch (error) {
-    policyOutput.textContent = (error as Error).message;
+    savedPolicy = null;
+    policyMessage.textContent = 'Cannot load policy: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
   }
 }
-policySave.addEventListener('click', async () => {
+async function savePolicy(p: SavedStoragePolicy['policy'], message: string): Promise<void> {
+  if (policyBusy || !savedPolicy) return;
+  policyBusy = true;
+  updatePolicyButtons();
+  try {
+    const response = await api.saveStoragePolicy({ ...p, confirm: 'APPLY STORAGE POLICY' });
+    applyStoragePolicyResponse(response);
+    policyMessage.textContent = message;
+  } catch (error) {
+    policyMessage.textContent = 'Policy not confirmed saved: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
+  }
+}
+policyStop.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
+  if (!window.confirm('Stop future optional option research recording after restart? Existing files, live option processing and SYN+ recovery are preserved. Unsaved advanced settings are not applied.')) return;
+  void savePolicy({ ...savedPolicy.policy, option_sampling: 'off' }, 'Recording OFF saved. Use Restart to activate; existing files are unchanged.');
+});
+policyLean.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
+  const enabled = savedPolicy.actions_enabled;
+  const description = enabled ? 'Stop optional recording and expire raw ticks and verified closed-log archives after 7 days. Back up any older data first.' : 'Cleanup is locked; only stop optional recording.';
+  if (!window.confirm(description + ' Preserve canonical candles, recovery journals and existing retirement policy. Unsaved advanced settings are not applied. Save this policy?')) return;
+  const p = { ...savedPolicy.policy, option_sampling: 'off' as const };
+  if (enabled) Object.assign(p, { raw_days: 7, log_keep_days: 7, log_rotation_enabled: true, log_expiry_enabled: true });
+  void savePolicy(p, 'Lean Mode saved. Restart to activate runtime changes. ' + (enabled ? 'Cleanup runs according to worker policy.' : 'Host cleanup remains locked.'));
+});
+policyReclaim.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
+  if (window.prompt('Confirm separate backup restore is tested, historical option readers are compatible, and all external readers/writers will be suspended during maintenance. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
+  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each archive; originals are retired only while stopped. No deletion confirmed yet.');
+});
+policyRestart.addEventListener('click', async () => {
+  if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;
+  policyBusy = true;
+  updatePolicyButtons();
+  try {
+    const result = await api.service('restart');
+    policyMessage.textContent = result.ok ? 'Restart requested. Verify service and chart status after reconnect.' : 'Restart not confirmed: ' + result.output;
+  } catch (error) {
+    policyMessage.textContent = 'Restart not confirmed: ' + (error as Error).message;
+  } finally {
+    policyBusy = false;
+    updatePolicyButtons();
+  }
+});
+policySave.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
   const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
   const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
-  if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !policyActionsEnabled) {
-    policyOutput.textContent = 'Retention changes require storage action certification and enablement.';
+  if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !savedPolicy.actions_enabled) {
+    policyMessage.textContent = 'Retention changes are locked by the host.';
     return;
   }
-  if (window.prompt('Review retention and sampling. Auto-retire requires archive-compatible consumers and a separate backup mount. Intelligence quarantine resets dormant data while stopped; suspend external writers. Quarantine does not reclaim disk. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
-  policySave.disabled = true;
-  try {
-    await api.saveStoragePolicy({
-      schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
-      option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
-      archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
-      research_auto_retire: policyRetire.checked,
-      log_rotation_enabled: policyLogs.checked, log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
-      lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
-      warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
-      confirm: 'APPLY STORAGE POLICY'
-    });
-    await loadStoragePolicy();
-  } catch (error) {
-    policyOutput.textContent = (error as Error).message;
-    policySave.disabled = false;
+  if (policyRetire.checked && savedPolicy.maintenance.research_backup_ready !== true) {
+    policyMessage.textContent = 'Research retirement blocked: separate mounted backup not detected.';
+    return;
   }
+  if (window.prompt('Review retention and recording settings. Verify required backups, archive-compatible readers and offline maintenance. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  void savePolicy({
+    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw,
+    option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
+    archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
+    research_auto_retire: policyRetire.checked, log_rotation_enabled: policyLogs.checked,
+    log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
+    lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
+    warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
+  }, 'Storage policy saved. Restart for runtime changes.');
 });
-document.querySelector('#policy-refresh')!.addEventListener('click', () => void loadStoragePolicy());
+policyRefresh.addEventListener('click', () => {
+  if (policyBusy || !window.confirm('Refresh saved settings and maintenance status? Unsaved advanced edits will be discarded.')) return;
+  void loadStoragePolicy();
+  void loadStorageHealth();
+});
 
 const cleanupScope = document.querySelector<HTMLSelectElement>('#intelligence-cleanup-scope')!;
 const cleanupExperiment = document.querySelector<HTMLInputElement>('#intelligence-cleanup-experiment')!;
@@ -2261,11 +2341,15 @@ function refreshStorageOnEntry(): void {
   lastStorageView = view;
   if (view === 'storage') {
     void loadStorageHealth();
-    void loadStorageDays();
+    void loadStoragePolicy();
+    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays();
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
 refreshStorageOnEntry();
+document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventListener('toggle', event => {
+  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays();
+});
 
 async function bootstrapAuthenticatedAdmin() {
   await refresh();
