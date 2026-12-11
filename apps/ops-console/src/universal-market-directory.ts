@@ -1,5 +1,6 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
+import { installInstrumentSearch } from './instrument-search';
 import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
@@ -48,6 +49,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     <p class="universal-note">Candidate entries cannot be activated here. Registered is not a live subscription.</p>`;
   grid.prepend(section);
   installDirectFeedEditor(section, api);
+  installInstrumentSearch(section, api);
   section.addEventListener('click', e => {
     if (!(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLButtonElement>('button');
@@ -85,6 +87,7 @@ export function selectDirectoryPage(view: string): void {
   if (next !== tab) {tab = next; page = 0; family = 'All';}
   text('directory-title', {exchanges:'Exchanges',providers:'Data providers',symbols:'All symbols'}[tab]);
   host.querySelector<HTMLElement>('.direct-feed-editor')!.hidden = tab !== 'symbols';
+  host.querySelector<HTMLElement>('#indian-instrument-search')!.hidden = tab !== 'symbols';
   host.querySelector<HTMLElement>('#directory-open-okx')!.hidden = tab !== 'symbols';
   renderDirectory();
 }

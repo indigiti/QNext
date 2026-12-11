@@ -425,6 +425,9 @@ try {
     if ($method === 'POST' && $path === '/syn-plus-paper') {
         respond(200, $paper->control(request_body()));
     }
+    if ($method === 'GET' && preg_match('#^/instrument-search/(NSE|BSE)/([0-9]{1,5})/(.+)$#D', $path, $matches)) {
+        respond(200, $controller->instrumentSearch($matches[1], rawurldecode($matches[3]), (int) $matches[2]));
+    }
     if ($method === 'GET' && $path === '/direct-feed-catalog') {
         respond(200, $controller->directFeedCatalog());
     }

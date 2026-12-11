@@ -453,6 +453,9 @@ export type DirectFeed = {
 export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
 export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string }[] };
 
+export type InstrumentSearchRow = {name:string; exchange:string; segment:string; trading_symbol:string; instrument_key:string; instrument_type:string};
+export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{page_number:number;total_pages:number;total_records:number}; observed_at:string};
+
 export class OpsAPI {
   private readonly base: string;
   private readonly token?: string;
@@ -504,6 +507,10 @@ export class OpsAPI {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  }
+
+  instrumentSearch(exchange: string, query: string, page: number): Promise<InstrumentSearchResult> {
+    return this.request('/instrument-search/' + exchange + '/' + page + '/' + encodeURIComponent(query));
   }
 
   directFeeds(): Promise<DirectFeedConfig> {

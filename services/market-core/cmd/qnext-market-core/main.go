@@ -156,6 +156,7 @@ func main() {
 		directConfigErr = nil
 	}
 	directCatalog := okx.NewLinearSwapCatalog(okx.Client{})
+	instrumentSearch := upstox.NewInstrumentSearch(accessToken, nil)
 	directConfigError := ""
 	if directConfigErr != nil {
 		directConfigError = directConfigErr.Error()
@@ -342,12 +343,13 @@ func main() {
 		derivedHistory = history.NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
 	}
 	handler := httpapi.New(store, httpapi.Options{
-		DerivedHistory: derivedHistory,
-		DirectCatalog:  directCatalog.List,
-		OrderFlow:      &capturedFlow,
-		Version:        version,
-		Commit:         commit,
-		StartedAt:      started,
+		DerivedHistory:   derivedHistory,
+		DirectCatalog:    directCatalog.List,
+		InstrumentSearch: instrumentSearch.Search,
+		OrderFlow:        &capturedFlow,
+		Version:          version,
+		Commit:           commit,
+		StartedAt:        started,
 		Readiness: func() (bool, []string) {
 			persistOK, persistReasons := store.PersistenceReadiness()
 			now := time.Now().UTC()

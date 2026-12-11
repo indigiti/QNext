@@ -26,6 +26,7 @@ type LiveBarReader interface {
 type Options struct {
 	DerivedHistory              HistoryReader
 	DirectCatalog               func(context.Context) (any, error)
+	InstrumentSearch            func(context.Context, string, string, int) (any, error)
 	OrderFlow                   *orderflow.Recent
 	Version                     string
 	Commit                      string
@@ -126,6 +127,9 @@ func (s *Server) routes() {
 	if s.options.DirectCatalog != nil {
 		s.mux.HandleFunc("/api/v1/direct-catalog", s.directCatalog)
 	}
+	if s.options.InstrumentSearch != nil {
+		s.mux.HandleFunc("/api/v1/instrument-search", s.instrumentSearch)
+	}
 	s.mux.HandleFunc("/api/v1/calendar", s.calendar)
 	s.mux.HandleFunc("/api/v1/timeframes", s.timeframes)
 	s.mux.HandleFunc("/api/v1/5s-health", s.fiveSecondHealth)
@@ -141,6 +145,26 @@ func (s *Server) routes() {
 	if s.options.StreamHandler != nil {
 		s.mux.Handle("/api/v1/stream", s.options.StreamHandler)
 	}
+}
+
+func (s *Server) instrumentSearch(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	query, exchange := strings.TrimSpace(r.URL.Query().Get("q")), r.URL.Query().Get("exchange")
+	if err != nil || page < 1 || page > 10000 || len(query) < 2 || len(query) > 50 || (exchange != "NSE" && exchange != "BSE") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_instrument_search"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	result, err := s.options.InstrumentSearch(ctx, exchange, query, page)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "instrument_search_unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) directCatalog(w http.ResponseWriter, r *http.Request) {
