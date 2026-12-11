@@ -101,6 +101,10 @@ export interface FullStorageInventory {
   depth_two: Array<[string, StorageInventoryCount]>;
   market_timeframes: Array<[string, StorageInventoryCount]>;
   research_datasets?: Array<[string, StorageInventoryCount]>;
+  dated_market_data?: Array<[string, Record<string, number>]>;
+  dated_market_data_truncated?: boolean;
+  undated_storage_allocated_bytes?: number;
+  candle_cutoff_30d_utc?: string;
   expired_raw_preview: StorageInventoryCount & { keep_days: number; cutoff_utc: string };
 }
 export interface StoragePolicy {
