@@ -42,7 +42,7 @@ def policy(root):
     p = {**DEFAULT, **data}
     if (p["schema"] != DEFAULT["schema"]
             or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
-            or p["option_sampling"] not in ("inherit", "1s+15s", "15s")
+            or p["option_sampling"] not in ("inherit", "1s+15s", "15s", "off")
             or type(p["archive_enabled"]) is not bool
             or type(p["research_auto_retire"]) is not bool
             or type(p["archive_after_days"]) is not int or p["archive_after_days"] not in DAYS
