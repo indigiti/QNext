@@ -344,7 +344,26 @@ jobs:
                       line = lines[row - 1]
                       lines[row - 1] = line[:col].rstrip() + ("\n" if line.endswith("\n") else "")
               packed = "".join(lines)
-              assert ast.dump(ast.parse(original, type_comments=True)) == ast.dump(ast.parse(packed, type_comments=True)), name
+              tree = ast.dump(ast.parse(original, type_comments=True))
+              assert tree == ast.dump(ast.parse(packed, type_comments=True)), name
+              # Reduce whitespace without changing syntax or string contents.
+              protected = set()
+              for token in tokenize.generate_tokens(io.StringIO(packed).readline):
+                  if token.type == tokenize.STRING and token.start[0] != token.end[0]:
+                      protected.update(range(token.start[0]+1, token.end[0]+1))
+              compact = []
+              for row, line in enumerate(packed.splitlines(keepends=True), 1):
+                  if row <= 2 or row in protected:
+                      compact.append(line)
+                  elif line.strip():
+                      rest = line.lstrip(" ")
+                      compact.append(" " * ((len(line)-len(rest))//4) + rest)
+              compact = "".join(compact)
+              try:
+                  if ast.dump(ast.parse(compact, type_comments=True)) == tree and len(compact) < len(packed):
+                      packed = compact
+              except SyntaxError:
+                  pass
               compile(packed, str(path), "exec")
               path.write_text(packed, encoding="utf-8")
           PY
