@@ -70,12 +70,15 @@ describe('QNeXT admin UX contract', () => {
     }
     expect(storage).toContain('Clean unnecessary research');
     expect(storage).toContain('id="policy-cleanup-preview"');
+    expect(storage).toContain('id="policy-verify"');
+    expect(storage).toContain('id="policy-cleanup-result"');
+    expect(indicatorPage).toContain("chart_cleanup: 'verify'");
     expect(storage).toContain('Automatic cleanup writes directly to the separate backup');
     expect(storage).toContain('Uncertified days stay on disk.');
     expect(indicatorPage).toContain('This is an inventory total, not verified removable bytes.');
     expect(indicatorPage).toContain('Last verified retirement reclaimed');
     expect(storage).toContain('Quarantine hides candles from charts but frees no disk space');
-    expect(indicatorPage).toContain('maintenance.research_backup_ready !== true');
+    expect(indicatorPage).toContain('maintenance.research_backup_ready === true');
     expect(indicatorPage).toContain("option_sampling: 'off'");
     expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, confirm:');
     expect(indicatorPage).toContain("api.service('restart')");

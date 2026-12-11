@@ -710,6 +710,8 @@ reconcile() {
         PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.automatic_cleanup "$PRIVATE_ROOT" >/dev/null 2>&1 || true
       fi
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
+        # Chart cleanup is explicitly queued by Admin; never stops services itself.
+        nice -n 19 timeout -k 10s 180s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" chart-cleanup --market-core "$BINARY" >/dev/null 2>&1 || true
         # Bounded offline retirement, under lifecycle lock. Never stop a live feed.
         nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-backed-up-research >/dev/null 2>&1 || true
       fi

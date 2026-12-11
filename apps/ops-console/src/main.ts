@@ -90,7 +90,9 @@ root.innerHTML = `
         </div>
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
         <div class="storage-task">
-          <h3>1. Stop unnecessary recording</h3>
+          <h3>1. Verify saved 1s / 5s / 1m candles</h3>
+          <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
+          <p id="policy-verification" role="status">Verify each historical option day before cleanup.</p>
           <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
@@ -106,9 +108,11 @@ root.innerHTML = `
           <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
           <div class="actions">
             <button id="policy-reclaim" type="button" disabled>Clean unnecessary research</button>
+            <button id="policy-cancel-clean" type="button" class="secondary" disabled>Cancel cleanup</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Only optional 1s/15s option snapshots are targeted. Automatic cleanup writes directly to the separate backup, verifies the original and preserves all chart candles, recovery journals and volume data. Uncertified days stay on disk.</p>
+          <p class="muted">Only optional 1s/15s option snapshots are targeted. Automatic cleanup writes directly to the separate backup if available, otherwise keeps a verified local compressed archive. Uncertified days stay on disk.</p>
+          <h3>3. Confirm results</h3><p id="policy-cleanup-result" role="status">No cleanup completed.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -1039,22 +1043,29 @@ const policyLean = document.querySelector<HTMLButtonElement>('#policy-lean')!;
 const policyStop = document.querySelector<HTMLButtonElement>('#policy-stop-recording')!;
 const policyRestart = document.querySelector<HTMLButtonElement>('#policy-restart')!;
 const policyReclaim = document.querySelector<HTMLButtonElement>('#policy-reclaim')!;
+const policyVerify = document.querySelector<HTMLButtonElement>('#policy-verify')!;
+const policyCancel = document.querySelector<HTMLButtonElement>('#policy-cancel-clean')!;
 const policyMessage = document.querySelector<HTMLElement>('#policy-message')!;
 const policyRefresh = document.querySelector<HTMLButtonElement>('#policy-refresh')!;
 const policyDetails = document.querySelector<HTMLDetailsElement>('#storage-policy-details')!;
 function updatePolicyButtons(): void {
   const unavailable = policyBusy || !savedPolicy;
   policySave.disabled = unavailable;
-  policyLean.disabled = unavailable;
+  policyLean.disabled = unavailable || (savedPolicy?.policy.chart_cleanup !== undefined && savedPolicy.policy.chart_cleanup !== 'off');
   const recordingOff = savedPolicy?.policy.option_sampling === 'off' && savedPolicy?.policy.raw_capture === 'off';
   policyStop.disabled = unavailable || recordingOff;
   policyStop.textContent = recordingOff ? 'Recording OFF saved' : 'Stop optional recording';
-  policyRestart.disabled = unavailable;
+  policyRestart.disabled = unavailable || (savedPolicy?.policy.chart_cleanup !== undefined && savedPolicy.policy.chart_cleanup !== 'off');
   policyRefresh.disabled = policyBusy;
-  policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || savedPolicy?.policy.research_auto_retire === true
-    || savedPolicy?.maintenance.research_backup_ready !== true;
-  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : savedPolicy.maintenance.research_backup_ready !== true ? 'Separate backup required' : savedPolicy.policy.research_auto_retire ? 'Verified cleanup enabled' : 'Clean unnecessary research';
-  policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable; });
+  const job = savedPolicy?.maintenance.chart_cleanup as Record<string, unknown> | undefined;
+  const mode = savedPolicy?.policy.chart_cleanup ?? 'off';
+  const verified = mode === 'verify' && job?.mode === 'verify' && job?.run === savedPolicy?.policy.chart_cleanup_run && job?.state === 'COMPLETE' && Number(job?.verified) > 0;
+  policyVerify.disabled = unavailable || mode !== 'off';
+  policyCancel.disabled = unavailable || mode === 'off';
+  policyReclaim.disabled = unavailable || !savedPolicy?.actions_enabled || !verified;
+  policyReclaim.textContent = !savedPolicy ? 'Checking cleanup…' : !savedPolicy.actions_enabled ? 'Cleanup locked on host' : 'Clean unnecessary research';
+  policyDetails.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach(input => { input.disabled = unavailable || mode !== 'off'; });
+  if (mode !== 'off') policySave.disabled = true;
 }
 function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   savedPolicy = response;
@@ -1078,6 +1089,12 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
+  const job = maintenance.chart_cleanup as Record<string, unknown> | undefined;
+  const mode = p.chart_cleanup ?? 'off';
+  const current = job?.run === p.chart_cleanup_run && job?.mode === mode;
+  const report = current ? job : undefined;
+  document.getElementById('policy-verification')!.textContent = mode === 'off' ? 'Click Stop & verify candles to check historical coverage.' : !report ? 'Queued. Wait for the stopped maintenance worker; refresh status.' : `${report.state}: ${report.scanned ?? 0} checked, ${report.verified ?? 0} verified, ${report.held ?? 0} held. ${report.last ?? ''}`;
+  document.getElementById('policy-cleanup-result')!.textContent = report && mode !== 'verify' ? `Net archive conversion savings: ${formatStorageBytes(Number(report.reclaimed_bytes ?? 0))}. Filesystem free: ${formatStorageBytes(Number(report.before_free_bytes))} → ${formatStorageBytes(Number(report.after_free_bytes ?? report.before_free_bytes))}. ${report.state}` : 'No cleanup completed for this run.';
   const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
     : p.research_auto_retire ? maintenance.research_post_close_certified === true && p.option_sampling === 'off' ? 'Cleanup enabled: after 17:00 IST, subject to active recording OFF and verified backups.' : 'Cleanup enabled: requires stopped window until after-close certification and recording OFF.'
@@ -1089,7 +1106,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   }).join(' · ');
   const reclaimed = retirement?.state === 'RETIRED_WITH_VERIFIED_BACKUP' && typeof retirement.reclaimed_bytes === 'number'
     ? ' Last verified retirement reclaimed ' + formatStorageBytes(retirement.reclaimed_bytes) + '.' : '';
-  document.getElementById('policy-cleanup-state')!.textContent = reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '') + reclaimed;
+  document.getElementById('policy-cleanup-state')!.textContent = mode === 'off' ? reason + (stateText ? ' Latest worker reports: ' + stateText + '.' : '') + reclaimed : !response.actions_enabled ? reason : 'Verified days only. Keep QNeXT stopped during cleanup; refresh status, then restart to resume feeds.';
   policyOutput.textContent = JSON.stringify(maintenance, null, 2);
   updatePolicyButtons();
 }
@@ -1136,10 +1153,22 @@ policyLean.addEventListener('click', () => {
   if (enabled) Object.assign(p, { log_keep_days: 7, log_rotation_enabled: true, log_expiry_enabled: true });
   void savePolicy(p, 'Lean Mode saved. Restart to activate runtime changes. ' + (enabled ? 'Cleanup runs according to worker policy.' : 'Host cleanup remains locked.'));
 });
+policyVerify.addEventListener('click', async () => {
+  if (!savedPolicy || policyBusy || !window.confirm('Stop market feeds and optional recording, then verify closed historical candles? Keep services stopped until cleanup finishes.')) return;
+  await savePolicy({ ...savedPolicy.policy, option_sampling: 'off', raw_capture: 'off', research_auto_retire: false, chart_cleanup: 'verify', chart_cleanup_run: String(Date.now()) }, 'Verification requested.');
+  if (savedPolicy?.policy.chart_cleanup === 'verify') {
+    try { await api.service('stop'); } catch (error) { policyMessage.textContent = 'Stop failed: ' + (error as Error).message; }
+  }
+});
 policyReclaim.addEventListener('click', () => {
   if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
-  if (!window.confirm('Clean eligible optional option research using the verified separate backup? Only certified closed files can be removed. All saved chart candles, recovery journals and volume ledgers remain protected. Confirm that backup restore and dependent readers were verified.')) return;
-  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Cleanup enabled. The existing worker will archive directly to the backup and retire certified originals. No deletion confirmed yet; refresh cleanup status for measured results.');
+  const external = savedPolicy.maintenance.research_backup_ready === true;
+  if (!window.confirm((external ? 'Archive verified option research to separate backup.' : 'Losslessly compress verified option research on the same disk (not an independent backup).') + ' Original JSONL is removed only after byte verification. Historical option research requires archive restoration; confirm dependent readers are stopped and restore is verified. Keep QNeXT stopped. Proceed?')) return;
+  void savePolicy({ ...savedPolicy.policy, chart_cleanup: external ? 'external' : 'local' }, 'Cleanup queued. Refresh status for actual results.');
+});
+policyCancel.addEventListener('click', () => {
+  if (!savedPolicy || policyBusy) return;
+  void savePolicy({ ...savedPolicy.policy, chart_cleanup: 'off', chart_cleanup_run: '' }, 'Cleanup cancelled. Previously verified archives remain.');
 });
 policyRestart.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;
@@ -1173,14 +1202,14 @@ policySave.addEventListener('click', () => {
     schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
     option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
     archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
-    research_auto_retire: policyRetire.checked, log_rotation_enabled: policyLogs.checked,
+    research_auto_retire: policyRetire.checked, chart_cleanup: savedPolicy.policy.chart_cleanup, chart_cleanup_run: savedPolicy.policy.chart_cleanup_run, log_rotation_enabled: policyLogs.checked,
     log_expiry_enabled: policyLogExpiry.checked, log_keep_days: Number(policyLogDays.value),
     lab_quarantine_days: labDays, quant_quarantine_days: quantDays,
     warning_percent: Number(policyWarning.value), critical_percent: Number(policyCritical.value),
   }, 'Storage policy saved. Restart for runtime changes.');
 });
 policyRefresh.addEventListener('click', () => {
-  if (policyBusy || !window.confirm('Refresh saved settings and maintenance status? Unsaved advanced edits will be discarded.')) return;
+  if (policyBusy) return;
   void loadStoragePolicy();
   void loadStorageHealth();
 });

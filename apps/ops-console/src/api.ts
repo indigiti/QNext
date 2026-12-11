@@ -111,6 +111,8 @@ export interface StoragePolicy {
   archive_enabled: boolean;
   archive_after_days: number;
   research_auto_retire: boolean;
+  chart_cleanup?: 'off' | 'verify' | 'local' | 'external';
+  chart_cleanup_run?: string;
   log_rotation_enabled: boolean;
   log_expiry_enabled: boolean;
   log_keep_days: number;

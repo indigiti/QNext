@@ -17,6 +17,11 @@ mkdir($root . '/config');
 try {
     $policy = new StoragePolicy($root);
     storagePolicyAssert($policy->read()['raw_days'] === null);
+    $job = ['raw_capture' => 'off', 'option_sampling' => 'off', 'chart_cleanup' => 'verify', 'chart_cleanup_run' => '1800000000000', 'confirm' => 'APPLY STORAGE POLICY'];
+    $policy->save($job, false);
+    storagePolicyAssert($policy->read()['chart_cleanup'] === 'verify');
+    rejected(fn() => $policy->save(array_replace($job, ['chart_cleanup' => 'local']), false));
+    rejected(fn() => $policy->save(array_replace($job, ['chart_cleanup' => 'local']), true));
     storagePolicyAssert($policy->read()['raw_capture'] === 'inherit');
     rejected(fn() => $policy->save(['raw_capture' => true, 'confirm' => 'APPLY STORAGE POLICY'], false));
     $policy->save(['raw_capture' => 'off', 'option_sampling' => 'off', 'confirm' => 'APPLY STORAGE POLICY'], false);

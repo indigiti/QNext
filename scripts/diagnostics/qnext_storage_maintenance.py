@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import fcntl
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import uuid
 
 DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit",
            "option_sampling": "inherit", "archive_enabled": True,
-           "archive_after_days": 7, "research_auto_retire": False, "log_rotation_enabled": True, "log_expiry_enabled": False,
+           "archive_after_days": 7, "research_auto_retire": False, "chart_cleanup": "off", "chart_cleanup_run": "", "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
            "warning_percent": 80, "critical_percent": 90}
 DAYS = (7, 15, 30, 90)
@@ -48,6 +49,10 @@ def policy(root):
             or p["option_sampling"] not in ("inherit", "1s+15s", "15s", "off")
             or type(p["archive_enabled"]) is not bool
             or type(p["research_auto_retire"]) is not bool
+            or p["chart_cleanup"] not in ("off", "verify", "local", "external")
+            or not isinstance(p["chart_cleanup_run"], str)
+            or (p["chart_cleanup"] != "off" and (not re.fullmatch(r"[0-9]{13,16}", p["chart_cleanup_run"])
+                or p["research_auto_retire"] or p["raw_capture"] != "off" or p["option_sampling"] != "off"))
             or type(p["archive_after_days"]) is not int or p["archive_after_days"] not in DAYS
             or type(p["log_rotation_enabled"]) is not bool
             or type(p["log_expiry_enabled"]) is not bool
@@ -543,7 +548,8 @@ def sweep(root, p, now):
         helpers = archive_helpers()
         for key, action in (("research", research_pass), ("logs", log_pass)):
             try:
-                report[key] = action(root, p, now, helpers)
+                report[key] = ({"state": "CHART_CLEANUP_MODE"} if key == "research" and p["chart_cleanup"] != "off"
+                               else action(root, p, now, helpers))
             except Exception as exc:
                 report[key] = {"state": "FAILED", "error": str(exc)[:500]}
         report["state"] = "FAILED" if any(report[key]["state"] == "FAILED" for key in ("research", "logs")) else "COMPLETE"
@@ -595,10 +601,120 @@ def audit_research_day(root, interval, day, instruments, binary, helpers, now):
             "notice": "Historical scope, source OHLC/volume authority, calendars, dependencies and backup require independent certification. No receipt generated."}
 
 
+# Historical provider keys, not the currently enabled market configuration.
+CHART_SCOPE = {
+    "NSE_INDEX|NIFTY 50": ("QNEXT:NIFTY-SYN", "QNEXT:NIFTY-SYN+"),
+    "NSE_INDEX|NIFTY BANK": ("QNEXT:BANKNIFTY-SYN",),
+    "NSE_INDEX|NIFTY MID SELECT": ("QNEXT:MIDCPNIFTY-SYN",),
+    "NSE_INDEX|NIFTY FIN SERVICE": ("QNEXT:FINNIFTY-SYN",),
+    "BSE_INDEX|SENSEX": ("QNEXT:SENSEX-SYN",),
+    "BSE_INDEX|BANKEX": ("QNEXT:BANKEX-SYN",),
+}
+
+
+def chart_source_scope(root, interval, day, helpers):
+    source, _, date = helpers["paths"](root, interval, day)
+    digest = hashlib.sha256()
+    scope = set()
+    size = 0
+    with helpers["regular_open"](source) as handle:
+        identity = helpers["identity"](os.fstat(handle.fileno()))
+        while line := handle.readline(65537):
+            if len(line) > 65536 or not line.endswith(b"\n"):
+                raise ValueError("unknown or truncated option record")
+            row = json.loads(line)
+            key = row.get("underlying_key", "").upper()
+            if row.get("schema") != "QNEXT.RESEARCH.OPTION_SNAPSHOT/1" or row.get("interval") != interval or key not in CHART_SCOPE:
+                raise ValueError("unknown historical option scope")
+            scope.update(CHART_SCOPE[key])
+            digest.update(line)
+            size += len(line)
+        helpers["stable"](source, handle, identity)
+    if not scope:
+        raise ValueError("empty option source")
+    return source, identity, (digest.hexdigest(), size), sorted(scope)
+
+
+def chart_cleanup(root, p, now, binary, helpers):
+    mode, run_id = p["chart_cleanup"], p["chart_cleanup_run"]
+    if mode == "off":
+        return
+    helpers["check_offline"](root / "run")
+    if not off_session(now):
+        return
+    status = root / "run/chart-cleanup.json"
+    report = {}
+    if status.exists() or status.is_symlink():
+        with helpers["regular_open"](status) as handle:
+            report = json.loads(handle.read(65536))
+    if report.get("run") != run_id or report.get("mode") != mode:
+        report = dict(run=run_id, mode=mode, state="RUNNING", cursor="", scanned=0,
+                      verified=0, held=0, verified_bytes=0, reclaimed_bytes=0,
+                      before_free_bytes=os.statvfs(root).f_bavail * os.statvfs(root).f_frsize)
+    if report.get("state") == "COMPLETE":
+        return
+    rows = candidates(root, p, now, helpers)
+    remaining = [r for r in rows if r[0] + r[1] > report["cursor"]]
+    report["remaining"] = len(remaining)
+    report["checked_at"] = now.isoformat()
+    if not remaining:
+        report["state"] = "COMPLETE"
+    atomic_report_named(root, report, status.name)
+    if not remaining:
+        return
+    day, interval, info, archive = remaining[0]
+    lock = root / "run/research-archive.lock"
+    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            source, identity, expected, instruments = chart_source_scope(root, interval, day, helpers)
+            audit = audit_research_day(root, interval, day, instruments, binary, helpers, now)
+            if audit["state"] != "CANDLE_PARITY_PASSED" or helpers["identity"](source.lstat()) != identity:
+                raise ValueError("missing, degraded or mismatched saved candles")
+            report["verified"] += 1
+            report["verified_bytes"] += info.st_blocks * 512
+            if mode != "verify":
+                backup = research_backup_path(root, interval, day, helpers) if mode == "external" else archive
+                override = {"option_backup": backup} if mode == "external" else {}
+                if not backup.exists():
+                    if mode == "local":
+                        fs = os.statvfs(root)
+                        if fs.f_bavail * fs.f_frsize < info.st_size + 1024**3:
+                            raise ValueError("insufficient local space for verified compression")
+                    helpers["operation"](root, interval, day, "archive", now=now, **override)
+                if not helpers["manifest_path"](backup).exists():
+                    if helpers["archive_digest"](backup) != expected:
+                        raise ValueError("archive differs from audited source")
+                    helpers["publish_manifest"](backup, expected)
+                if helpers["manifest_digest"](backup) != expected:
+                    raise ValueError("archive differs from audited source")
+                archive_identity = helpers["identity"](backup.lstat())
+                def guard():
+                    helpers["check_offline"](root / "run")
+                    current = policy(root)
+                    if (current["chart_cleanup"], current["chart_cleanup_run"]) != (mode, run_id) or not off_session(dt.datetime.now(dt.timezone.utc)):
+                        raise ValueError("cleanup authorization or maintenance window changed")
+                    if helpers["identity"](source.lstat()) != identity or helpers["identity"](backup.lstat()) != archive_identity or helpers["manifest_digest"](backup) != expected:
+                        raise ValueError("audited source or archive changed")
+                result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now, before_retire=guard, **override)
+                report["reclaimed_bytes"] += result["potential_savings_bytes"]
+            report["last"] = day + " " + interval + ": " + ("verified" if mode == "verify" else "retired")
+        except (OSError, ValueError, TypeError, AttributeError, EOFError, subprocess.SubprocessError) as exc:
+            report["held"] += 1
+            report["last"] = day + " " + interval + ": held — " + str(exc)[:180]
+        report["scanned"] += 1
+        report["cursor"] = day + interval
+        report["remaining"] -= 1
+        report["after_free_bytes"] = os.statvfs(root).f_bavail * os.statvfs(root).f_frsize
+        if not report["remaining"]:
+            report["state"] = "COMPLETE"
+        atomic_report_named(root, report, status.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research", "retire-after-close", "audit-research-day"))
+    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research", "retire-after-close", "audit-research-day", "chart-cleanup"))
     parser.add_argument("--day")
     parser.add_argument("--interval")
     parser.add_argument("--instrument", action="append", default=[])
@@ -611,6 +727,9 @@ def main():
         root = root.resolve(strict=True)
         p = policy(root)
         now = dt.datetime.now(dt.timezone.utc)
+        if args.action == "chart-cleanup":
+            chart_cleanup(root, p, now, args.market_core, archive_helpers())
+            return 0
         if args.action == "audit-research-day":
             report = audit_research_day(root, args.interval, args.day, args.instrument,
                                         args.market_core, archive_helpers(), now)

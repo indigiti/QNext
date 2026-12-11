@@ -177,6 +177,49 @@ class MaintenanceTests(unittest.TestCase):
                                       option_backup=backup_dir / (sources[1].stem + ".gz"))
             self.assertEqual(sources[1].read_bytes(), payload)
 
+    def test_dashboard_verify_then_local_cleanup(self):
+        lane = self.root / "storage/research/options/1s/2026/10"
+        source = lane / "2026-10-01.jsonl"
+        data = {"schema": "QNEXT.RESEARCH.OPTION_SNAPSHOT/1", "interval": "1s",
+                "underlying_key": "NSE_INDEX|Nifty 50"}
+        payload = (json.dumps(data) + "\n").encode() * 10000
+        source.write_bytes(payload)
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p = {**maintenance.DEFAULT, "chart_cleanup": "verify", "chart_cleanup_run": "1800000000000",
+             "option_sampling": "off", "raw_capture": "off"}
+        with patch.object(maintenance, "audit_research_day", return_value={"state": "CANDLE_PARITY_PASSED"}) as audit:
+            maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
+            self.assertTrue(source.exists())
+            report = json.loads((self.root / "run/chart-cleanup.json").read_text())
+            self.assertEqual(report["verified"], 1)
+            self.assertEqual(report["state"], "COMPLETE")
+            self.assertEqual(audit.call_args.args[3], ["QNEXT:NIFTY-SYN", "QNEXT:NIFTY-SYN+"])
+            p["chart_cleanup"] = "local"
+            with patch.object(maintenance, "policy", return_value=p), patch.object(maintenance, "off_session", return_value=True):
+                maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
+            self.assertFalse(source.exists())
+            report = json.loads((self.root / "run/chart-cleanup.json").read_text())
+            self.assertGreater(report["reclaimed_bytes"], 0)
+            self.helpers["operation"](self.root, "1s", source.stem, "restore", confirmed=True)
+            self.assertEqual(source.read_bytes(), payload)
+
+    def test_dashboard_holds_unknown_scope_and_missing_candles(self):
+        source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
+        source.write_text('{"schema":"unknown"}\n')
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p = {**maintenance.DEFAULT, "chart_cleanup": "verify", "chart_cleanup_run": "1800000000000",
+             "option_sampling": "off", "raw_capture": "off"}
+        maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
+        self.assertEqual(json.loads((self.root / "run/chart-cleanup.json").read_text())["held"], 1)
+        self.assertTrue(source.exists())
+        source.write_text('{"schema":"QNEXT.RESEARCH.OPTION_SNAPSHOT/1","interval":"1s","underlying_key":"NSE_INDEX|Nifty 50"}\n')
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        p["chart_cleanup_run"] = "1800000000001"
+        with patch.object(maintenance, "audit_research_day", return_value={"state": "CANDLE_PARITY_BLOCKED"}):
+            maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
+        self.assertEqual(json.loads((self.root / "run/chart-cleanup.json").read_text())["held"], 1)
+        self.assertTrue(source.exists())
+
     def test_readonly_research_preflight_pass_and_missing_lane(self):
         source = self.root / "storage/research/options/1s/2026/10/2026-10-01.jsonl"
         source.write_bytes(b'{"sample":123}\\n' * 100)
