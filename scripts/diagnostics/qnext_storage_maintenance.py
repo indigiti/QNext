@@ -230,6 +230,40 @@ def post_close_retirement_ready(root, p, now, helpers):
         return False
 
 
+def candle_day_certificate(root, interval, day, expected, helpers):
+    """Require explicit historical evidence, never infer old scope from current subscriptions."""
+    config = root / "config"
+    directory = config / "research-candle-certificates"
+    if not real_dir(config) or not real_dir(directory):
+        return False
+    try:
+        path = directory / (day + "-" + interval + ".json")
+        with helpers["regular_open"](path) as handle:
+            raw = handle.read(16385)
+        if len(raw) > 16384:
+            return False
+        receipt = json.loads(raw)
+        if not isinstance(receipt, dict):
+            return False
+        allowed = {"QNEXT:NIFTY-SYN", "QNEXT:NIFTY-SYN+", "QNEXT:BANKNIFTY-SYN",
+                   "QNEXT:MIDCPNIFTY-SYN", "QNEXT:FINNIFTY-SYN", "QNEXT:SENSEX-SYN",
+                   "QNEXT:BANKEX-SYN"}
+        scope = receipt.get("instruments")
+        return (receipt.get("schema") == "QNEXT.RESEARCH.CANDLE_CERTIFICATE/1"
+                and receipt.get("day") == day and receipt.get("interval") == interval
+                and receipt.get("source_sha256") == expected[0]
+                and receipt.get("source_bytes") == expected[1]
+                and receipt.get("historical_scope_verified") is True
+                and receipt.get("volume_authority_verified") is True
+                and receipt.get("recovery_dependencies_verified") is True
+                and isinstance(scope, dict) and bool(scope) and set(scope) <= allowed
+                and all(isinstance(row, dict) and set(row) == {"1s", "5s", "1m"}
+                        and all(state == "VERIFIED" for state in row.values())
+                        for row in scope.values()))
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def retire_backed_up_research(root, p, now, helpers, post_close=False):
     # Called under supervisor lifecycle lock. Never stop/restart any feed.
     # Online mode is strictly optional and separately host certified.
@@ -251,16 +285,21 @@ def retire_backed_up_research(root, p, now, helpers, post_close=False):
             expected = helpers["manifest_digest"](archive)
             if helpers["manifest_digest"](backup) != expected or helpers["archive_digest"](backup) != expected:
                 raise ValueError("verified separate backup required")
+            if not candle_day_certificate(root, interval, day, expected, helpers):
+                return {"state": "CANDLE_CERTIFICATION_REQUIRED", "day": day, "interval": interval,
+                        "notice": "Verify complete historical symbol scope, 1s/5s/1m candles, volume and recovery dependencies."}
             if post_close:
                 if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
                     return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
             else:
                 helpers["check_offline"](root / "run")
             def guard():
+                if not candle_day_certificate(root, interval, day, expected, helpers):
+                    raise ValueError("candle day certificate missing or changed before unlink")
                 if post_close and not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
                     raise ValueError("post-close retirement prerequisites changed before unlink")
             result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now,
-                                          before_retire=guard if post_close else None)
+                                          before_retire=guard)
             return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
                     "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512, **result}
     return {"state": "NO_STAGED_ARCHIVE"}
