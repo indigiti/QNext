@@ -1017,6 +1017,7 @@ async function loadRawRetentionStatus(): Promise<void> {
     target.textContent = `Raw capture retention: ${state.keep_days} UTC calendar days (automatic hourly sweep). Last run: ${lastRun}. ${summary}${last?.incomplete ? ' Sweep bounded; remaining old files will be checked later.' : ''}${state.last_error ? ' Error: ' + state.last_error : ''}`;
   } catch (error) {
     target.textContent = `Raw cleanup status unavailable: ${(error as Error).message}`;
+    document.getElementById('active-option-recording')!.textContent = 'Not reported';
   }
 }
 
@@ -1087,7 +1088,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
-  const reason = !response.actions_enabled ? 'Locked: hosting administrator must enable certified storage actions (QNEXT_STORAGE_ACTIONS_ENABLED).'
+  const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
     : p.research_auto_retire ? 'Cleanup enabled: requires an off-session, stopped maintenance window.'
     : 'Backup mount detected. Verify backup/restore and research readers before enabling cleanup.';
@@ -1451,8 +1452,8 @@ function renderActiveMarkets(available: string[], active: string[]) {
   grid.querySelectorAll<HTMLInputElement>('input[name="active-market"]').forEach((input) => {
     input.addEventListener('change', () => {
       const label = input.closest<HTMLLabelElement>('.market-toggle');
-      const small = label?.querySelector('small');
-      if (small) small.textContent = input.checked ? 'ACTIVE' : 'DISABLED';
+      const small = label?.querySelector('small:last-child');
+      if (small) small.textContent = input.checked ? 'SELECTED' : 'DISABLED';
     });
   });
 }
