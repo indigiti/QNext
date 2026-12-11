@@ -252,7 +252,7 @@ async function fetchJSON<T>(path: string): Promise<T> {
 }
 
 function ensurePanel(): HTMLDivElement | null {
-  const card = document.querySelector<HTMLElement>('#feed-status-card');
+  const card = document.querySelector<HTMLElement>('#market-technical');
   if (!card) return null;
 
   let wrap = document.querySelector<HTMLDivElement>('#live-observability');
@@ -288,7 +288,6 @@ function ensurePanel(): HTMLDivElement | null {
     ?.addEventListener('click', () => void captureBackendReport());
   section.querySelector<HTMLButtonElement>('#backend-performance-download')
     ?.addEventListener('click', downloadBackendReport);
-  void captureBackendReport();
   return section.querySelector<HTMLDivElement>('#live-observability');
 }
 
@@ -512,7 +511,8 @@ async function refreshObservability(): Promise<void> {
   }
 }
 
-void refreshObservability();
-window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void refreshObservability(); }, 5_000);
+const technicalOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-technical')?.open);
+document.querySelector('#market-technical')?.addEventListener('toggle', () => { if (technicalOpen()) { void refreshObservability(); void captureBackendReport(); } });
+window.setInterval(() => { if (technicalOpen()) void refreshObservability(); }, 5_000);
 // Private Ops API computes and stores the rolling baseline server-side.
-window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'market') void captureBackendReport(); }, 10_000);
+window.setInterval(() => { if (technicalOpen()) void captureBackendReport(); }, 10_000);
