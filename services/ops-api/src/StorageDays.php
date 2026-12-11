@@ -111,6 +111,7 @@ final class StorageDays
             $rows[] = $row;
         }
         if (count($rows) > 120) $complete = false;
+        $report = $this->manualReport();
         return [
             'symbol' => $symbol,
             'symbols' => $symbols,
@@ -118,7 +119,8 @@ final class StorageDays
             'complete' => $complete,
             'minimum_age_days' => self::MIN_AGE_DAYS,
             'manual_remove_min_age_days' => self::MANUAL_AGE_DAYS,
-            'manual_remove' => $this->manualReport(),
+            'manual_remove' => $report,
+            'manual_pending' => $this->manualPending($report),
             'actions_enabled' => $this->actionsEnabled,
             'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
             'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
