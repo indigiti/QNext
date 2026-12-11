@@ -128,4 +128,40 @@ describe('Vela viewport stability integration', () => {
     expect(chart.setMarket).not.toHaveBeenCalled();
   });
 
+  it('prefetches one more page only after older data arrives near the visible edge', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    const dispose = installVelaPanHistory(workspace);
+    const emit = (event: string, value: unknown) => listeners.get(event)?.(value);
+    emit('history:complete', { oldestTime: 1000, barsLoaded: 1500, reason: 'depth' });
+    emit('viewport:changed', { from: 1700, to: 2700 });
+    emit('viewport:changed', { from: 1100, to: 2100 });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).toHaveBeenCalledTimes(1);
+    emit('history:complete', { oldestTime: 900, barsLoaded: 3000, reason: 'depth' });
+    vi.advanceTimersByTime(150);
+    expect(chart.setMarket).toHaveBeenCalledTimes(2);
+    expect(chart.setMarket).toHaveBeenLastCalledWith({ bars: 4500 });
+    emit('history:complete', { oldestTime: 800, barsLoaded: 4500, reason: 'depth' });
+    vi.advanceTimersByTime(500);
+    expect(chart.setMarket).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it('does not prefetch after the viewport leaves the edge or history is exhausted', () => {
+    vi.useFakeTimers();
+    const { workspace, chart, listeners } = workspaceHarness();
+    const dispose = installVelaPanHistory(workspace);
+    const emit = (event: string, value: unknown) => listeners.get(event)?.(value);
+    emit('history:complete', { oldestTime: 1000, barsLoaded: 1500, reason: 'depth' });
+    emit('viewport:changed', { from: 1700, to: 2700 });
+    emit('viewport:changed', { from: 1100, to: 2100 });
+    vi.advanceTimersByTime(150);
+    emit('viewport:changed', { from: 2000, to: 3000 });
+    emit('history:complete', { oldestTime: 900, barsLoaded: 3000, reason: 'depth' });
+    vi.advanceTimersByTime(500);
+    expect(chart.setMarket).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
 });
