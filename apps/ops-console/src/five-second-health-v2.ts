@@ -190,7 +190,7 @@ async function loadCatalog(): Promise<void> {
 }
 
 function ensurePanel(): HTMLElement | null {
-  const card = document.querySelector<HTMLElement>('#feed-status-card');
+  const card = document.querySelector<HTMLElement>('#market-candle-health');
   if (!card) return null;
 
   const existing = card.querySelector<HTMLElement>('#five-second-day-health');
@@ -450,7 +450,7 @@ async function bootstrapHealth(): Promise<void> {
     await loadCatalog();
     renderSymbolList();
     const initial = preferredInitialSymbol();
-    if (initial) await selectSymbol(initial, false);
+    if (initial && candleDetailsOpen()) await selectSymbol(initial, false);
     await refreshDashboardTop();
   } catch (error) {
     renderDetailError((error as Error).message);
@@ -470,10 +470,14 @@ document.addEventListener('click', (event) => {
   }
 });
 
+const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
+document.querySelector('#market-candle-health')?.addEventListener('toggle', () => {
+  if (candleDetailsOpen()) { const initial = selectedSymbol || preferredInitialSymbol(); if (initial) void selectSymbol(initial, false); }
+});
 window.setInterval(() => {
   if (document.visibilityState !== 'visible') return;
   const view = document.body.dataset.opsView;
-  if (view === 'market' && selectedSymbol) void selectSymbol(selectedSymbol, false);
+  if (view === 'market' && candleDetailsOpen() && selectedSymbol) void selectSymbol(selectedSymbol, false);
   if (view === 'dashboard') void refreshDashboardTop();
 }, HEALTH_REFRESH_MS);
 
