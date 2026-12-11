@@ -8,78 +8,23 @@ export type ScreenRoute =
 
 export type ScreenPlan = {
   route: ScreenRoute;
-  number: string;
-  group: string;
   title: string;
-  summary: string;
-  scope: string;
   tone: 'sky' | 'lime' | 'coral' | 'violet';
-  related: readonly { route: ScreenRoute; label: string }[];
 };
 
-// Route content names genuine QNext functions. No simulated KPIs or
-// provider-health claims appear on these static scaffolds.
 export const screenPlans: readonly ScreenPlan[] = [
-  { route: 'market', number: '01', group: 'Market data / Live',
-    title: 'Live market & subscriptions',
-    summary: 'Monitor provider streams, futures-volume authority, browser transport and the indexes currently enabled for live calculations.',
-    scope: 'Live feeds & subscriptions', tone: 'sky',
-    related: [{ route: 'candles', label: 'Candle formation' }, { route: 'synthetic', label: 'SYN+ quality' }] },
-  { route: 'candles', number: '02', group: 'Market data / History',
-    title: 'Repair & candle settings',
-    summary: 'Configure canonical formation, chart-visible intervals and source-aware historical recovery from one consistent workspace.',
-    scope: 'Formation, display & repair', tone: 'sky',
-    related: [{ route: 'market', label: 'Live feed' }, { route: 'storage', label: 'Storage' }] },
-  { route: 'synthetic', number: '03', group: 'Market data / Synthetic',
-    title: 'SYN+ health & evaluation',
-    summary: 'Inspect SYN+ snapshots, volume attribution and isolated paper evaluation without confusing synthetic price with traded volume.',
-    scope: 'SYN+ research and paper', tone: 'lime',
-    related: [{ route: 'market', label: 'Feed authority' }, { route: 'lab', label: 'Research lab' }] },
-  { route: 'indicators', number: '04', group: 'Research / Indicators',
-    title: 'Indicators & Pine',
-    summary: 'Search your indicator library, edit Pine v6 source and manage native scripts while leaving live chart execution isolated.',
-    scope: 'Library & Pine editor', tone: 'lime',
-    related: [{ route: 'lab', label: 'Intelligence Lab' }, { route: 'candles', label: 'Timeframes' }] },
-  { route: 'lab', number: '05', group: 'Research / Experimentation',
-    title: 'Intelligence Lab',
-    summary: 'Run isolated research, inspect challenger results and respect certification boundaries before anything reaches trading charts.',
-    scope: 'Research & certification', tone: 'violet',
-    related: [{ route: 'intelligence', label: 'Quant lifecycle' }, { route: 'indicators', label: 'Indicators' }] },
-  { route: 'intelligence', number: '06', group: 'Research / Quant',
-    title: 'Quant models',
-    summary: 'Review data, candidates, evaluation gates and production promotion or rollback with explicit model provenance.',
-    scope: 'Candidates & promotion gates', tone: 'violet',
-    related: [{ route: 'lab', label: 'Intelligence Lab' }, { route: 'diagnostics', label: 'Diagnostics' }] },
-  { route: 'runtime', number: '07', group: 'Operations / Services',
-    title: 'Services & runtime',
-    summary: 'Inspect service state and run lifecycle or smoke-test actions. Service changes operate through the existing protected API.',
-    scope: 'Privileged service controls', tone: 'coral',
-    related: [{ route: 'market', label: 'Feed health' }, { route: 'diagnostics', label: 'Logs' }] },
-  { route: 'storage', number: '08', group: 'Operations / Storage',
-    title: 'Storage & cleanup',
-    summary: 'Review disk usage, raw retention and canonical symbol-day inventory. File health does not prove candle or volume integrity.',
-    scope: 'Capacity & retention', tone: 'sky',
-    related: [{ route: 'candles', label: 'Candle history' }, { route: 'diagnostics', label: 'Diagnostics' }] },
-  { route: 'diagnostics', number: '09', group: 'Operations / Diagnostics',
-    title: 'Diagnostics & logs',
-    summary: 'Inspect runtime telemetry and recent logs before deciding whether an issue belongs to a provider, Market Core or the browser.',
-    scope: 'Runtime telemetry & logs', tone: 'coral',
-    related: [{ route: 'runtime', label: 'Market Core' }, { route: 'market', label: 'Live streams' }] },
-  { route: 'releases', number: '10', group: 'Operations / Deployments',
-    title: 'Deployment & rollback',
-    summary: 'Inspect the installed release, activate a reviewed package or roll back through existing deployment controls.',
-    scope: 'Privileged deployment actions', tone: 'coral',
-    related: [{ route: 'runtime', label: 'Runtime' }, { route: 'diagnostics', label: 'Release diagnostics' }] },
-  { route: 'settings', number: '11', group: 'Administration / Configuration',
-    title: 'Workspace & broker settings',
-    summary: 'Control workspace preferences, protected broker credentials and Market Core configuration with distinct, clearly labelled actions.',
-    scope: 'Workspace & broker configuration', tone: 'lime',
-    related: [{ route: 'security', label: 'Security' }, { route: 'market', label: 'Enabled markets' }] },
-  { route: 'security', number: '12', group: 'Administration / Security',
-    title: 'Security & access',
-    summary: 'Review administrator access and recovery controls. Protected actions remain behind the existing authenticated API.',
-    scope: 'Identity & access controls', tone: 'violet',
-    related: [{ route: 'settings', label: 'Settings' }, { route: 'diagnostics', label: 'Audit diagnostics' }] },
+  { route: 'market', title: 'Live market & subscriptions', tone: 'sky' },
+  { route: 'candles', title: 'Repair & candle settings', tone: 'sky' },
+  { route: 'synthetic', title: 'SYN+ health & evaluation', tone: 'lime' },
+  { route: 'indicators', title: 'Indicators & Pine', tone: 'lime' },
+  { route: 'lab', title: 'Intelligence Lab', tone: 'violet' },
+  { route: 'intelligence', title: 'Quant models', tone: 'violet' },
+  { route: 'runtime', title: 'Services & runtime', tone: 'coral' },
+  { route: 'storage', title: 'Storage & cleanup', tone: 'sky' },
+  { route: 'diagnostics', title: 'Diagnostics & logs', tone: 'coral' },
+  { route: 'releases', title: 'Deployment & rollback', tone: 'coral' },
+  { route: 'settings', title: 'Workspace & broker settings', tone: 'lime' },
+  { route: 'security', title: 'Security & access', tone: 'violet' },
 ];
 
 const textSafe = (value: string): string => value.replace(/&/g, '&amp;')
