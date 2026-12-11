@@ -26,7 +26,7 @@ final class StorageDays
     private const SCAN_BUDGET_SECONDS = 0.25;
     private const MAX_FILES_PER_ACTION = 64;
 
-    public function __construct(private readonly string $privateRoot, private readonly bool $actionsEnabled = false)
+    public function __construct(private readonly string $privateRoot, private readonly bool $actionsEnabled = false, private readonly ?bool $manualActionsEnabled = null)
     {
     }
 
@@ -120,6 +120,7 @@ final class StorageDays
             'manual_remove_min_age_days' => self::MANUAL_AGE_DAYS,
             'manual_remove' => $this->manualReport(),
             'actions_enabled' => $this->actionsEnabled,
+            'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
             'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
         ];
     }
@@ -166,19 +167,27 @@ final class StorageDays
         return $data;
     }
 
-    public function queueManualRemove(string $symbol, string $date, bool $coreStopped): array
+    public function queueManualRemove(string $symbol, string $date, bool $coreStopped, string $scope = 'candles'): array
     {
         $this->validate($symbol, $date);
-        if (!$this->actionsEnabled) throw new RuntimeException('Manual removal disabled by host storage safety gate.');
+        if (!in_array($scope, ['candles', 'raw', 'options'], true)) throw new RuntimeException('Invalid removal dataset.');
+        if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal disabled by host storage safety gate.');
         if (!$coreStopped) throw new RuntimeException('Stop QNext before requesting permanent removal.');
         if (!$this->manualOldEnough($date)) throw new RuntimeException('Manual removal requires history older than 10 UTC days.');
-        return $this->locked(function () use ($symbol, $date): array {
+        return $this->locked(function () use ($symbol, $date, $scope): array {
             $previous = $this->manualReport();
             if (in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)
                 && time() - (int) strtotime((string) ($previous['requested_at'] ?? '')) <= 1800) {
                 throw new RuntimeException('A removal request is already pending.');
             }
-            if (isset($this->readPins()[$symbol . '|' . $date])) throw new RuntimeException('Day is marked Keep.');
+            $pins = $this->readPins();
+            if ($scope === 'candles' && isset($pins[$symbol . '|' . $date])) throw new RuntimeException('Day is marked Keep.');
+            if ($scope !== 'candles') {
+                foreach (array_keys($pins) as $pin) {
+                    if (str_ends_with($pin, '|' . $date)) throw new RuntimeException('A symbol on this date is marked Keep.');
+                }
+            }
+            if ($scope === 'candles') {
             if ($this->dayFiles($this->quarantineRoot(), $symbol, $date)) throw new RuntimeException('Resolve quarantined files first.');
             $files = array_values(array_filter($this->dayFiles($this->activeRoot(), $symbol, $date), function (string $path): bool {
                 $parts = explode('/', substr($path, strlen($this->activeRoot()) + 1));
@@ -191,8 +200,12 @@ final class StorageDays
                     throw new RuntimeException('History is linked or recently modified.');
                 }
             }
+            } else {
+                $symbol = $scope;
+                $files = []; // Worker resolves only known provider/interval date partitions.
+            }
             $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
-                'symbol' => $symbol, 'date' => $date, 'requested_at' => gmdate('c')];
+                'scope' => $scope, 'symbol' => $symbol, 'date' => $date, 'requested_at' => gmdate('c')];
             $this->audit('manual-remove-request', $symbol, $date, count($files));
             AtomicFile::writeJson($this->privateRoot . '/run/storage-manual-remove.json', $request, 0640);
             return $request + ['ok' => true];

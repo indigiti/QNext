@@ -74,4 +74,12 @@ $request = $days->queueManualRemove($symbol, $date, true);
 checkStorage($request['state'] === 'QUEUED', 'Manual removal must queue for supervisor, not delete in PHP.');
 checkStorage(file_exists($dayRoot . '/1m/2025/01/' . $date . '.jsonl'), 'Queue must not delete core files.');
 checkStorage($days->inventory($symbol)['manual_remove']['state'] === 'QUEUED', 'Queued state visible.');
+$manualOnly = new StorageDays($root, false, true);
+checkStorage($manualOnly->inventory($symbol)['manual_actions_enabled'] === true, 'Manual deletion permission is independent of legacy gate.');
+checkStorage($manualOnly->inventory($symbol)['actions_enabled'] === false, 'Legacy gate must remain disabled.');
+// Clear the fixture queue to test a distinct optional dataset request.
+unlink($root . '/run/storage-manual-remove.json');
+$optional = $manualOnly->queueManualRemove('raw', $date, true, 'raw');
+checkStorage($optional['scope'] === 'raw' && $optional['state'] === 'QUEUED', 'Raw request must be queued without touching files.');
+try { $manualOnly->queueManualRemove('recovery', $date, true, 'recovery'); checkStorage(false, 'Recovery scope forbidden'); } catch (RuntimeException) {}
 echo "storage-days OK\n";

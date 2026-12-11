@@ -104,3 +104,19 @@ lanes. Recent writes, links and foreign mounts block removal. Automatic expiry
 remains a separate 30-day policy. Manual removals within that window may be
 recreated by existing recovery/backfill until those paths are fully certified.
 No live host mutation or activation is implied by deployment.
+
+### Manual deletion availability and optional datasets
+
+The authenticated, explicitly confirmed manual removal endpoint is enabled by
+default independently of the legacy archive/quarantine gate. Set
+`QNEXT_MANUAL_STORAGE_REMOVE_ENABLED=0` in the PHP host environment to disable
+it. This does not enable automatic expiry, raw recording, or legacy quarantine.
+The date inventory provides separate Remove buttons for nonempty raw captures
+and active optional 1s/15s option snapshots older than 10 UTC days. The request
+covers all providers or both option intervals for the selected UTC day, not
+other dates or datasets. A Keep pin on any symbol that day blocks the shared
+dataset removal. The existing stopped supervisor, storage and research locks,
+regular-file identity and mount checks remain mandatory. Explicit deletion
+sacrifices historical replay/research for that dataset/day without making an
+extra local backup. Canonical candles, recovery journals, volume ledgers and
+archives are not touched by raw/options removal. No live host action is implied.
