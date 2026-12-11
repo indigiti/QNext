@@ -1,6 +1,6 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
-import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, type DirectoryRow } from './universal-catalog';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
@@ -13,6 +13,7 @@ let busy = false;
 let loadedAt = 0;
 let search = '';
 let family = 'All';
+let includeCandidates = false;
 const PAGE_SIZE = 20;
 
 function text(id: string, value: string): void {
@@ -39,12 +40,15 @@ export function installMarketDirectory(grid: HTMLElement): void {
       <button type="button" data-directory-tab="exchanges" aria-pressed="true">Exchanges</button>
       <button type="button" data-directory-tab="providers" aria-pressed="false">Providers</button>
       <button type="button" data-directory-tab="symbols" aria-pressed="false">Registered symbols</button>
+      <button type="button" data-directory-route="candles">Recording settings</button>
+      <button type="button" id="directory-open-okx">Manage OKX</button>
     </div>
+    <label id="directory-candidate-label"><input id="directory-candidates" type="checkbox"> Show candidate catalog</label>
     <div class="universal-filters"><label>Search <input id="universal-search" type="search" autocomplete="off" placeholder="Name, market, state"></label><label>Category <select id="universal-family"><option>All</option></select></label></div>
     <p id="universal-directory-status" role="status" class="muted">Select this page to read the current configuration and runtime registry.</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Name</th><th>Category</th><th>Evidence</th><th>State</th><th>Manage</th></tr></thead><tbody id="universal-directory-rows"></tbody></table></div>
     <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
-    <p class="universal-note">Candidate entries cannot be activated here. Existing verified configuration actions remain available under Markets &amp; symbols or Settings. Registered means visible in Market Core, not a live tick subscription. No provider secrets are fetched or displayed.</p>`;
+    <p class="universal-note">Candidate entries cannot be activated here. Registered is not a live subscription.</p>`;
   grid.prepend(section);
   installDirectFeedEditor(section, api);
   section.addEventListener('click', e => {
@@ -57,10 +61,20 @@ export function installMarketDirectory(grid: HTMLElement): void {
     } else if (button.id === 'universal-refresh') void refreshMarketDirectory(true);
     else if (button.id === 'universal-prev') {page = Math.max(0,page-1); renderDirectory();}
     else if (button.id === 'universal-next') {page++; renderDirectory();}
-    else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings') {
+    else if (button.id === 'directory-open-okx') {
+      const editor = section.querySelector<HTMLDetailsElement>('.direct-feed-editor');
+      if (editor) {editor.open = true; editor.scrollIntoView({block: 'start'});}
+    } else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings' || button.dataset.directoryRoute === 'candles') {
       document.querySelector<HTMLButtonElement>('[data-ops-nav="' + button.dataset.directoryRoute + '"]')?.click();
+      const scope = button.dataset.directoryScope;
+      const selector = document.querySelector<HTMLSelectElement>('#ops-market-scope');
+      if (button.dataset.directoryRoute === 'market' && selector && scope) {
+        selector.value = scope;
+        selector.dispatchEvent(new Event('change'));
+      }
     }
   });
+  section.querySelector<HTMLInputElement>('#directory-candidates')?.addEventListener('change', e => {includeCandidates = (e.target as HTMLInputElement).checked; page = 0; family = 'All'; renderDirectory();});
   section.querySelector<HTMLInputElement>('#universal-search')?.addEventListener('input', e => {search = (e.target as HTMLInputElement).value; page = 0; renderDirectory();});
   section.querySelector<HTMLSelectElement>('#universal-family')?.addEventListener('change', e => {family = (e.target as HTMLSelectElement).value; page = 0; renderDirectory();});
   renderDirectory();
@@ -71,11 +85,13 @@ function renderDirectory(): void {
   if (!host) return;
   host.querySelectorAll<HTMLButtonElement>('[data-directory-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.directoryTab === tab)));
   const category = host.querySelector<HTMLSelectElement>('#universal-family')!;
-  const families = ['All', ...Array.from(new Set(rows[tab].map(row => row.family))).sort()];
+  host.querySelector<HTMLElement>('#directory-candidate-label')!.hidden = tab === 'symbols';
+  const visible = filterRows(rows[tab], '', 'All', includeCandidates);
+  const families = ['All', ...Array.from(new Set(visible.map(row => row.family))).sort()];
   if (!families.includes(family)) family = 'All';
   category.replaceChildren(...families.map(value => new Option(value, value)));
   category.value = family;
-  const matched = filterRows(rows[tab], search, family);
+  const matched = filterRows(visible, search, family);
   page = Math.min(page, Math.max(0, Math.ceil(matched.length / PAGE_SIZE) - 1));
   const target = host.querySelector<HTMLTableSectionElement>('#universal-directory-rows')!;
   const fragment = document.createDocumentFragment();
@@ -87,13 +103,13 @@ function renderDirectory(): void {
     const action = document.createElement('td');
     if (row.route) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary';
-      button.dataset.directoryRoute = row.route; button.textContent = 'Manage'; action.append(button);
+      button.dataset.directoryRoute = row.route; if (row.scope) button.dataset.directoryScope = row.scope; button.textContent = 'Manage'; action.append(button);
     } else action.textContent = '—';
     tr.append(action); fragment.append(tr);
   }
   if (!matched.length) {
     const tr = document.createElement('tr'); const td = document.createElement('td');
-    td.colSpan = 5; td.textContent = 'No matching entries'; tr.append(td); fragment.append(tr);
+    td.colSpan = 5; td.textContent = busy ? 'Loading…' : 'No matching operational entries. Use catalog toggle for candidates.'; tr.append(td); fragment.append(tr);
   }
   target.replaceChildren(fragment);
   text('universal-directory-count', matched.length ? 'Showing ' + (page * PAGE_SIZE + 1) + '–' + Math.min((page + 1) * PAGE_SIZE, matched.length) + ' of ' + matched.length : '0 entries');
@@ -116,7 +132,7 @@ function evidenceFromFeed(feed: FeedStatusBody | undefined): void {
   const exchangeEvidence: DirectoryRow[] = [];
   for (const market of feed.markets ?? []) {
     if (!market.exchange) continue;
-    exchangeEvidence.push({name: market.exchange, family: 'Traditional', detail: 'Active core market reported by Market Core', state: 'Configured', route: 'market'});
+    exchangeEvidence.push({name: market.exchange, family: 'Traditional', detail: 'Active core market reported by Market Core', state: 'Configured', route: 'market', scope: marketScopeFor(market.exchange)});
   }
   rows.exchanges = mergeDirectory(rows.exchanges, exchangeEvidence);
   const providerEvidence: DirectoryRow[] = Object.keys(feed.telemetry?.providers ?? {}).map(name => ({
@@ -143,18 +159,18 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
         const previous = rows.exchanges.find(row => row.name === exchange);
         if (previous?.state !== 'Configured') rows.exchanges = mergeDirectory(rows.exchanges, [{
           name: exchange, family: 'Traditional', state: 'Configured',
-          detail: 'Core market controls available; see active market selection', route: 'market',
+          detail: 'Core market controls available; see active market selection', route: 'market', scope: 'india',
         }]);
       }
     }
     if ((gold.status === 'fulfilled' && gold.value.supported) || (swap.status === 'fulfilled' && swap.value.supported)) {
-      rows.exchanges = mergeDirectory(rows.exchanges, [{name: 'OKX', family: 'Crypto API', detail: 'Deployed gold adapter controls available; inspect runtime state', state: 'Configured', route: 'market'}]);
-      rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Deployed gold feed controls available', state: 'Configured', route: 'market'}]);
+      rows.exchanges = mergeDirectory(rows.exchanges, [{name: 'OKX', family: 'Crypto API', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
+      rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
     }
     if (symbols.status === 'fulfilled') rows.symbols = symbols.value.map(symbol => ({
       name: symbol.instrument_id, family: symbol.exchange || symbol.instrument_id.split(':')[0] || 'Unknown',
       detail: [symbol.ticker ?? symbol.symbol, symbol.data_mode, symbol.asset_class ?? symbol.type].filter(Boolean).join(' · ') || 'Market Core registry',
-      state: 'Registered', route: symbol.data_mode === 'historical_1m' ? 'settings' : 'market',
+      state: 'Registered', route: 'market', scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
     }));
     const available = symbols.status === 'fulfilled';
     const feedOK = feed.status === 'fulfilled' && feed.value.ok;

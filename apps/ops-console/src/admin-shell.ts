@@ -96,10 +96,10 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
     { view: 'dashboard', label: 'Dashboard', icon: '▦' },
   ] },
   { label: 'Market & Data Manager', items: [
-    { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
-    { view: 'candles', label: 'Repair & History', icon: '▥' },
-    { view: 'directory', label: 'Exchange & provider directory', icon: '◎' },
-    { view: 'market', label: 'Markets & symbols', icon: '◉' },
+    { view: 'directory', label: 'Exchanges, providers & symbols', icon: '◎' },
+    { view: 'market', label: 'Market health & subscriptions', icon: '◉' },
+    { view: 'candles', label: 'Recording & history', icon: '▥' },
+    { view: 'storage', label: 'Storage & cleanup', icon: '▤' },
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
   { label: 'Research', items: [
