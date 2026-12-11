@@ -102,7 +102,7 @@ func expiredIntradayBar(bar domain.Bar, now time.Time) bool {
 	case "1s", "5s", "10s", "15s", "30s", "45s",
 		"1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
 		"1h", "2h", "3h", "4h":
-		cutoff := now.UTC().Truncate(24 * time.Hour).AddDate(0, 0, -29)
+		cutoff := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -29)
 		return bar.OpenTime.UTC().Before(cutoff)
 	default:
 		return false
