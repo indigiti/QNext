@@ -95,6 +95,9 @@ final class StoragePolicy
         $result['intelligence_retention'] = $this->readStatus('intelligence-retention.json');
         $result['research_retirement'] = $this->readStatus('research-retirement.json');
         $result['research_backup_ready'] = $this->researchBackupReady();
+        $marker = $this->root . '/config/research-post-close-certified';
+        $result['research_post_close_certified'] = !is_link(dirname($marker)) && !is_link($marker) && is_file($marker)
+            && trim((string) @file_get_contents($marker, false, null, 0, 256)) === 'OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED';
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
         $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
         return $result;
