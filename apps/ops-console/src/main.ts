@@ -475,7 +475,8 @@ root.innerHTML = `
         <div class="actions">
           <button id="save-config">Validate & save</button>
         </div>
-        <hr />
+      </section>
+      <section class="card span-3" id="session-policy-card">
         <div class="card-head">
           <div>
             <p class="eyebrow">Exchange rules</p>

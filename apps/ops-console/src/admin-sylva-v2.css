@@ -236,21 +236,8 @@ body.ops-shell-ready .ops-breadcrumb > span { color: var(--ops-muted); }
 
 
 body.ops-shell-ready .ops-health-list { gap: .6rem; }
-body.ops-shell-ready button.ops-health-row {
-  width: 100%;
-  grid-template-columns: minmax(130px, 1.02fr) minmax(80px, 1.6fr) minmax(68px, .64fr);
-  min-height: 76px;
-  padding: .82rem .9rem;
-  gap: .75rem;
-  border-radius: 13px;
-  border: 1px solid rgba(255,255,255,.07);
-  background: #252b2c;
-  transition: border-color 110ms ease, background 110ms ease;
-}
-body.ops-shell-ready button.ops-health-row:hover {
-  border-color: rgba(192,237,80,.38);
-  background: #2b3432;
-}
+
+
 body.ops-shell-ready .ops-health-symbol strong {
   font-size: .84rem;
   color: var(--ops-text);
@@ -282,17 +269,9 @@ body.ops-shell-ready .ops-health-fill {
   border-radius: inherit;
   background: #c0ed50;
 }
-body.ops-shell-ready .ops-health-pct {
-  text-align: right;
-  align-items: end;
-}
-body.ops-shell-ready .ops-health-pct strong {
-  color: #edf4e9;
-  font-size: 1rem;
-  font-weight: 780;
-  font-variant-numeric: tabular-nums;
-}
-body.ops-shell-ready .ops-health-pct small { color: var(--ops-muted); font-size: .68rem; }
+
+
+
 
 
 
@@ -391,13 +370,8 @@ body.ops-shell-ready .ops-health-pct small { color: var(--ops-muted); font-size:
 }
 @media (max-width: 700px) {
 
-
-
-
-
-  body.ops-shell-ready button.ops-health-row { grid-template-columns: minmax(0,1fr) auto; }
   body.ops-shell-ready .ops-health-visual { grid-column: 1 / -1; grid-row: 2; }
-  body.ops-shell-ready .ops-health-pct { grid-column: 2; grid-row: 1; }
+
 
 }
 @media (max-width: 420px) {

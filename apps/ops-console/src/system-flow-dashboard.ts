@@ -100,8 +100,18 @@ async function json<T>(url: URL): Promise<T> {
   } finally { window.clearTimeout(timer); }
 }
 
+export function selectFlowPage(view: string): void {
+  const host = document.getElementById('ops-dashboard-card');
+  if (!host || (view !== 'dashboard' && view !== 'pipeline')) return;
+  host.dataset.opsView = view;
+  host.querySelector<HTMLElement>('.universal-overview')!.hidden = view === 'pipeline';
+  const details = host.querySelector<HTMLDetailsElement>('#flow-advanced')!;
+  details.hidden = view !== 'pipeline';
+  if (view === 'pipeline') details.open = true;
+}
+
 function active(): boolean {
-  return document.visibilityState === 'visible' && document.body.dataset.opsView === 'dashboard';
+  return document.visibilityState === 'visible' && ['dashboard','pipeline'].includes(document.body.dataset.opsView ?? '');
 }
 function set(id: string, value: string): void {
   const el = document.getElementById(id);

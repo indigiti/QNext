@@ -35,11 +35,8 @@ export function installMarketDirectory(grid: HTMLElement): void {
   section.dataset.opsView = 'directory';
   section.hidden = true;
   section.innerHTML = `
-    <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 tabindex="-1">Universal market directory</h2><p class="muted">Catalog discovery is separate from activation and live subscriptions.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
+    <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 id="directory-title" tabindex="-1">Exchanges</h2><p class="muted">Catalog discovery is separate from activation and live subscriptions.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
     <div class="universal-tabs" role="group" aria-label="Directory">
-      <button type="button" data-directory-tab="exchanges" aria-pressed="true">Exchanges</button>
-      <button type="button" data-directory-tab="providers" aria-pressed="false">Providers</button>
-      <button type="button" data-directory-tab="symbols" aria-pressed="false">Registered symbols</button>
       <button type="button" data-directory-route="candles">Recording settings</button>
       <button type="button" id="directory-open-okx">Manage OKX</button>
     </div>
@@ -65,7 +62,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
       const editor = section.querySelector<HTMLDetailsElement>('.direct-feed-editor');
       if (editor) {editor.open = true; editor.scrollIntoView({block: 'start'});}
     } else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings' || button.dataset.directoryRoute === 'candles') {
-      document.querySelector<HTMLButtonElement>('[data-ops-nav="' + button.dataset.directoryRoute + '"]')?.click();
+      document.querySelector<HTMLButtonElement>('[data-ops-nav="' + (button.dataset.directoryRoute === 'settings' ? 'routing' : button.dataset.directoryRoute) + '"]')?.click();
       const scope = button.dataset.directoryScope;
       const selector = document.querySelector<HTMLSelectElement>('#ops-market-scope');
       if (button.dataset.directoryRoute === 'market' && selector && scope) {
@@ -77,6 +74,18 @@ export function installMarketDirectory(grid: HTMLElement): void {
   section.querySelector<HTMLInputElement>('#directory-candidates')?.addEventListener('change', e => {includeCandidates = (e.target as HTMLInputElement).checked; page = 0; family = 'All'; renderDirectory();});
   section.querySelector<HTMLInputElement>('#universal-search')?.addEventListener('input', e => {search = (e.target as HTMLInputElement).value; page = 0; renderDirectory();});
   section.querySelector<HTMLSelectElement>('#universal-family')?.addEventListener('change', e => {family = (e.target as HTMLSelectElement).value; page = 0; renderDirectory();});
+  renderDirectory();
+}
+
+export function selectDirectoryPage(view: string): void {
+  const host = document.getElementById('universal-market-directory');
+  if (!host || !['directory','providers','symbols'].includes(view)) return;
+  host.dataset.opsView = view;
+  const next: Tab = view === 'directory' ? 'exchanges' : view as Tab;
+  if (next !== tab) {tab = next; page = 0; family = 'All';}
+  text('directory-title', {exchanges:'Exchanges',providers:'Data providers',symbols:'All symbols'}[tab]);
+  host.querySelector<HTMLElement>('.direct-feed-editor')!.hidden = tab !== 'symbols';
+  host.querySelector<HTMLElement>('#directory-open-okx')!.hidden = tab !== 'symbols';
   renderDirectory();
 }
 

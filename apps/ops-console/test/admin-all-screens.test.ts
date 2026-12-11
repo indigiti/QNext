@@ -10,14 +10,14 @@ const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.
 
 const routeNames = [
   'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence',
-  'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security',
+  'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security', 'routing', 'sessions',
 ];
 
 describe('all QNext specialist screens use a real shared workspace structure', () => {
   it('covers every non-dashboard route with unique valid navigation and contextual content', () => {
-    expect(screenPlans).toHaveLength(12);
+    expect(screenPlans).toHaveLength(routeNames.length);
     expect(screenPlans.map((plan) => plan.route).sort()).toEqual([...routeNames].sort());
-    expect(new Set(screenPlans.map(plan => plan.title)).size).toBe(12);
+    expect(new Set(screenPlans.map(plan => plan.title)).size).toBe(routeNames.length);
     for (const plan of screenPlans) {
       expect(plan.title.trim().length).toBeGreaterThan(0);
       expect(plan.title.length).toBeLessThanOrEqual(36);

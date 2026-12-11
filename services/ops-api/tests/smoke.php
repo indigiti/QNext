@@ -14,6 +14,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 require_once dirname(__DIR__) . '/src/DirectFeedConfig.php';
+require_once dirname(__DIR__) . '/src/AdminAudit.php';
 
 function expect(bool $condition, string $message): void
 {
@@ -37,6 +38,12 @@ $config = new OpsConfig(
 );
 
 $sessionPolicy = new \QNext\Ops\SessionPolicy($root . '/config/session-policy.json');
+$auditFile = $root . '/audit-fixture.jsonl';
+$audit = new \QNext\Ops\AdminAudit($auditFile);
+expect($audit->events() === [], 'empty audit');
+expect($audit->record('PUT', 'config', 200) && $audit->record('POST', 'service', 400), 'audit writes');
+expect(count($audit->events()) === 2 && $audit->events()[0]['http_status'] === 400, 'audit response order');
+unlink($auditFile);
 $direct = new \QNext\Ops\DirectFeedConfig($root . '/config/qnext-direct-feeds.json');
 $directInitial = $direct->read();
 expect($directInitial['feeds'] === [] && $directInitial['max_feeds'] === 8, 'direct defaults must be empty');

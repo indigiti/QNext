@@ -3,11 +3,12 @@
  * shell has already selected another view. Keep it physically hidden off-route
  * even if a late DOM replacement loses its `hidden` attribute.
  */
-body:not([data-ops-view="dashboard"]) #ops-dashboard-card {
+body:not([data-ops-view="dashboard"]):not([data-ops-view="pipeline"]) #ops-dashboard-card {
   display: none !important;
 }
 
-body[data-ops-view="dashboard"] #ops-dashboard-card {
+body[data-ops-view="dashboard"] #ops-dashboard-card,
+body[data-ops-view="pipeline"] #ops-dashboard-card {
   display: block;
 }
 
@@ -115,10 +116,7 @@ body.ops-shell-ready .ops-sidebar-close { flex-shrink: 0; }
   background: var(--ops-panel-soft);
   border-color: var(--ops-border);
 }
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-row:hover,
-:root[data-qnext-theme='light'] body.ops-shell-ready .ops-quick-grid button:hover {
-  background: #e8effa;
-}
+
 :root[data-qnext-theme='light'] body.ops-shell-ready .ops-nav-item.active {
   background: var(--ops-accent-soft);
   border-color: var(--ops-border-strong);
