@@ -49,16 +49,14 @@ describe('QNeXT admin UX contract', () => {
     for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
       expect(shell).toContain(`view: '${view}'`);
     }
-    const nav = shell.split('const navGroups:')[1]?.split('function workspaceFor')[0] ?? '';
+    const nav = shell.split('const navGroups:')[1]?.split('function html')[0] ?? '';
     expect([...nav.matchAll(/\{ label: '([^']+)', items:/g)].map(match => match[1])).toEqual([
       'Control Centre', 'Market & Data Manager', 'Research', 'System Operations', 'Settings',
     ]);
-    const primary = shell.split('const opsAreas:')[1]?.split('function areaMarkup')[0] ?? '';
-    expect([...primary.matchAll(/\{ view: '([^']+)', label:/g)].map(match => match[1])).toEqual([
-      'dashboard', 'market', 'indicators', 'runtime', 'settings',
-    ]);
-    expect(shell).toContain("group.hidden = query ? matching === 0 : !contextual");
-    expect(shell).toContain("const currentArea = workspaceFor(view)");
+    expect(shell).not.toContain('data-ops-area=');
+    expect(shell).toContain('group.hidden = matching === 0;');
+    expect(shell).toContain('data-dashboard-view="storage"');
+    expect(shell).toContain('grid.insertBefore(repair, formation)');
     expect(nav).toContain("view: 'storage', label: 'Storage & Cleanup'");
     expect(nav).toContain("view: 'candles', label: 'Repair & History'");
   });
