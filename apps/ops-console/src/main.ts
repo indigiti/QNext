@@ -106,7 +106,7 @@ root.innerHTML = `
             <button id="policy-reclaim" type="button" disabled>Enable verified research cleanup</button>
             <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
           </div>
-          <p class="muted">Requires a verified separate backup and an existing stopped maintenance window. This enables the bounded retirement worker; it does not immediately delete files or stop services. Unneeded local archives may still occupy space.</p>
+          <p class="muted">Eligible closed option files are archived and verified after 17:00 IST. Certified after-close mode can retire originals while feeds stay running; otherwise the stopped window is required. Local archives remain available.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
         <p id="policy-message" role="status" aria-live="polite"></p>
@@ -1090,8 +1090,8 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const research = maintenance.research as Record<string, unknown> | undefined;
   const reason = !response.actions_enabled ? 'Cleanup locked on host. Enable QNEXT_STORAGE_ACTIONS_ENABLED after verification; recording OFF does not delete existing files.'
     : maintenance.research_backup_ready !== true ? 'Blocked: configure a separate mounted research backup on the host, then verify restore and dependent readers.'
-    : p.research_auto_retire ? 'Cleanup enabled: requires an off-session, stopped maintenance window.'
-    : 'Backup mount detected. Verify backup/restore and research readers before enabling cleanup.';
+    : p.research_auto_retire ? maintenance.research_post_close_certified === true && p.option_sampling === 'off' ? 'Cleanup enabled: after 17:00 IST, subject to active recording OFF and verified backups.' : 'Cleanup enabled: requires stopped window until after-close certification and recording OFF.'
+    : 'Backup mount detected. Verify backup/restore and readers before enabling cleanup. After-close mode requires host certification.';
   const stateText = [research, retirement].filter(Boolean).map(report => {
     const state = String(report?.state ?? 'NOT_RUN').replaceAll('_', ' ');
     const detail = report?.error ? ': ' + String(report.error) : '';
@@ -1146,8 +1146,8 @@ policyLean.addEventListener('click', () => {
 });
 policyReclaim.addEventListener('click', () => {
   if (!savedPolicy || policyBusy || policyReclaim.disabled) return;
-  if (window.prompt('Confirm separate backup restore is tested, historical option readers are compatible, and all external readers/writers will be suspended during maintenance. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
-  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each archive; originals are retired only while stopped. No deletion confirmed yet.');
+  if (window.prompt('Confirm separate backup restore and historical reader compatibility. Running after-close cleanup additionally requires host certification that closed option files have no conflicting readers/writers. Type ENABLE VERIFIED CLEANUP.') !== 'ENABLE VERIFIED CLEANUP') return;
+  void savePolicy({ ...savedPolicy.policy, archive_enabled: true, research_auto_retire: true }, 'Verified retirement policy saved. Worker must stage and verify each backup. Certified after-close or stopped retirement applies. No deletion confirmed yet.');
 });
 policyRestart.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Restart QNeXT now to load saved recording and retention policy? This briefly interrupts live market feeds.')) return;
