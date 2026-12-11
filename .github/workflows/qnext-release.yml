@@ -323,6 +323,31 @@ jobs:
           install -m 0750 scripts/diagnostics/qnext_storage_maintenance.py release/private/deploy/qnext-storage-maintenance
           install -m 0750 scripts/diagnostics/qnext_candle_compression.py release/private/deploy/qnext-candle-compression
           install -m 0750 scripts/diagnostics/qnext_candle_retirement.py release/private/deploy/qnext-candle-retirement
+          # Keep readable diagnostic sources in Git; package only executable
+          # Python content. Preserve shebang, encoding and type directives,
+          # and reject any change in the parsed program.
+          python3 - <<'PY'
+          import ast
+          import io
+          from pathlib import Path
+          import tokenize
+          root = Path("release/private/deploy")
+          for name in ("qnext-storage-inventory", "qnext-research-archive",
+                       "qnext-storage-maintenance", "qnext-candle-compression",
+                       "qnext-candle-retirement"):
+              path = root / name
+              original = path.read_text(encoding="utf-8")
+              lines = original.splitlines(keepends=True)
+              for token in tokenize.generate_tokens(io.StringIO(original).readline):
+                  row, col = token.start
+                  if token.type == tokenize.COMMENT and row > 2 and not token.string.startswith("# type:"):
+                      line = lines[row - 1]
+                      lines[row - 1] = line[:col].rstrip() + ("\n" if line.endswith("\n") else "")
+              packed = "".join(lines)
+              assert ast.dump(ast.parse(original, type_comments=True)) == ast.dump(ast.parse(packed, type_comments=True)), name
+              compile(packed, str(path), "exec")
+              path.write_text(packed, encoding="utf-8")
+          PY
           cp deploy/qnext-market-core.service release/private/deploy/
           cp deploy/qnext-ops.env.example release/private/deploy/
           cp deploy/qnext-runtime.env.example release/private/deploy/
