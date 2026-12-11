@@ -148,7 +148,10 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 	}
 	path := s.dayPath(bars[0].InstrumentID, bars[0].Timeframe, bars[0].OpenTime)
 	var data []byte
-	now := time.Now()
+	var now time.Time
+	if s.rollingExpiry {
+		now = time.Now()
+	}
 	for _, bar := range bars {
 		if err := validateBar(bar); err != nil {
 			return err
