@@ -177,7 +177,11 @@ func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, no
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.cache[key]
-	if !ok || now.Sub(entry.at) >= derivedCacheTTL || !entry.info.equal(info) {
+	ttl := derivedCacheTTL
+	if key.current {
+		ttl = 5 * time.Second
+	}
+	if !ok || now.Sub(entry.at) >= ttl || !entry.info.equal(info) {
 		delete(r.cache, key)
 		return nil, false
 	}
