@@ -24,13 +24,17 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		var bars []domain.Bar
 		var err error
 		next := day.AddDate(0, 0, 1)
-		if cached, ok := s.closedRangeDay(instrumentID, timeframe, day); ok {
+		// Keep live/current-day reads off the closed-session cache path.
+		if s.root == "" || instrumentID == "" || timeframe == "" {
+			bars, err = s.loadDay(instrumentID, timeframe, day, false)
+		} else if s.isCurrentDay(day) {
+			bars, err = s.loadCurrentDay(instrumentID, timeframe, day)
+		} else if cached, ok := s.closedRangeDay(instrumentID, timeframe, day); ok {
 			bars = cached
-		} else if s.root != "" && instrumentID != "" && timeframe != "" &&
-			!s.isCurrentDay(day) && (from.After(day) || to.Before(next)) {
+		} else if from.After(day) || to.Before(next) {
 			bars, err = s.loadDayDiskWindow(instrumentID, timeframe, day, from, to)
 		} else {
-			bars, err = s.loadDay(instrumentID, timeframe, day, false)
+			bars, err = s.loadDayDisk(instrumentID, timeframe, day)
 		}
 		if err != nil {
 			return nil, err
