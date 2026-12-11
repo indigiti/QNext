@@ -24,7 +24,9 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		var bars []domain.Bar
 		var err error
 		next := day.AddDate(0, 0, 1)
-		if s.root != "" && instrumentID != "" && timeframe != "" &&
+		if cached, ok := s.closedRangeDay(instrumentID, timeframe, day); ok {
+			bars = cached
+		} else if s.root != "" && instrumentID != "" && timeframe != "" &&
 			!s.isCurrentDay(day) && (from.After(day) || to.Before(next)) {
 			bars, err = s.loadDayDiskWindow(instrumentID, timeframe, day, from, to)
 		} else {

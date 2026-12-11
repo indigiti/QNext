@@ -29,6 +29,7 @@ type Store struct {
 	root               string
 	locks              [historyLockStripes]sync.Mutex
 	cache              *currentDayCache
+	closed             closedRangeCache
 	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
 }
