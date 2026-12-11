@@ -1053,6 +1053,8 @@ async function loadStorageHealth(): Promise<void> {
   try {
     renderStorageHealth(await api.storageHealth());
   } catch (error) {
+    latestFullStorage = undefined;
+    renderDatedDatasets();
     document.querySelector<HTMLDivElement>('#storage-health-summary')!.textContent = `Storage monitoring unavailable: ${(error as Error).message}`;
   }
 }
