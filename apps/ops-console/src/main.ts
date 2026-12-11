@@ -10,6 +10,7 @@ import {
   type ServiceAction,
   type CustomIndicator,
 } from './api';
+import { coreRecordingSelection } from './core-recording-profile';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -312,8 +313,9 @@ root.innerHTML = `
         <div id="candle-timeframes-grid" class="market-toggle-grid"></div>
         <div class="actions">
           <button id="candle-defaults" class="secondary">Use defaults</button>
+          <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
           <button id="save-candle-timeframes">Save & restart</button>
-          <span class="muted">1m is locked ON for automatic Upstox recovery and local rollups.</span>
+          <span class="muted">1m is locked ON for recovery. The core recording preset adds 1s and 5s to the currently enabled intervals; it does not enable new markets, change retention, or change the separate chart display menu.</span>
         </div>
       </section>
 
@@ -1493,9 +1495,11 @@ function renderCandleTimeframes(
 }
 
 async function loadCandleTimeframes() {
+  document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = true;
   try {
     const state = await api.candleTimeframes();
     renderCandleTimeframes(state.available, state.enabled, state.protected, state.defaults);
+    document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = !coreRecordingSelection(state.available, state.enabled);
   } catch (error) {
     toast((error as Error).message, true);
   }
@@ -2132,6 +2136,24 @@ document.querySelector('#candle-defaults')!.addEventListener('click', () => {
           : 'DISABLED';
     }
   });
+});
+document.querySelector('#candle-core-profile')!.addEventListener('click', () => {
+  const grid = document.querySelector<HTMLDivElement>('#candle-timeframes-grid')!;
+  const inputs = Array.from(grid.querySelectorAll<HTMLInputElement>('input[name="candle-timeframe"]'));
+  const selection = coreRecordingSelection(inputs.map(input => input.value), inputs.filter(input => input.checked || input.dataset.protected === 'true').map(input => input.value));
+  if (!selection) {
+    toast('The deployed candle configuration does not expose all three core intervals.', true);
+    return;
+  }
+  const enabled = new Set(selection);
+  for (const input of inputs) {
+    if (!input.checked && enabled.has(input.value)) {
+      input.checked = true;
+      const label = input.closest<HTMLLabelElement>('.market-toggle')?.querySelector('small');
+      if (label) label.textContent = 'ENABLED / PENDING SAVE';
+    }
+  }
+  toast('Core recording profile selected. Review the selection and use Save & restart to apply. Chart display is configured separately.');
 });
 document.querySelector('#save-candle-timeframes')!.addEventListener('click', async () => {
   try {
