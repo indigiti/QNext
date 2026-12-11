@@ -380,10 +380,11 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Charts</p>
             <h2>Custom Indicators</h2>
-            <p class="muted">Manage native QNext indicators and full Pine Script v6 source. Pine runs off the main UI thread through the Vela PineWorkerEngine.</p>
+            <p class="muted">Manage native indicators, Pine v6 and Indie v5 in one library. Pine runs through Vela's worker; Indie is stored for editing and external validation only.</p>
           </div>
           <div class="actions indicator-head-actions">
             <button id="add-pine-indicator" type="button">+ Add Pine Script</button>
+            <button id="add-indie-indicator" type="button" class="secondary">+ Add Indie Script</button>
             <button id="reload-custom-indicators" type="button" class="secondary">Reload</button>
           </div>
         </div>
@@ -408,7 +409,7 @@ root.innerHTML = `
                 <p class="eyebrow">Script editor</p>
                 <h3 id="indicator-editor-title">New Pine indicator</h3>
               </div>
-              <span class="indicator-editor-kind">Pine v6 / QNext native</span>
+              <span class="indicator-editor-kind">Pine v6 / Indie v5 / QNext native</span>
             </div>
             <form id="custom-indicator-form" class="indicator-form">
           <input type="hidden" name="editingId" />
@@ -417,6 +418,7 @@ root.innerHTML = `
             <label><span>ID</span><input name="id" placeholder="my-pine-indicator" pattern="[a-z0-9][a-z0-9-]{0,63}" required /></label>
             <label><span>Kind</span><select name="kind" id="custom-indicator-kind">
               <option value="pine-v6">Pine Script v6</option>
+              <option value="indie-v5">Indie Script v5 (source only)</option>
               <option value="adaptive-ema-qalg">Adaptive EMA [QALG]</option>
             </select></label>
             <label class="checkbox-field"><span>Enabled</span><input name="enabled" type="checkbox" checked /></label>
@@ -425,13 +427,19 @@ root.innerHTML = `
           <div id="pine-script-settings" class="indicator-kind-panel">
             <div class="line">
               <div>
-                <strong>Pine Script v6 source</strong>
-                <div class="muted">Paste an indicator() or strategy() script beginning with //@version=6.</div>
+                <strong id="script-source-label">Pine Script v6 source</strong>
+                <div class="muted" id="script-source-help">Paste an indicator() or strategy() script beginning with //@version=6.</div>
               </div>
-              <span class="badge good">WEB WORKER</span>
+              <span id="script-runtime-badge" class="badge good">WEB WORKER</span>
             </div>
             <textarea id="pine-script-editor" name="script" class="pine-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-            <p class="muted pine-license-note">Runtime: @luxalgo/vela-pinets + PineTS (AGPL-3.0-only). QNext stores your source file-backed and publishes enabled scripts under Indicators → QNext.</p>
+            <p id="pine-runtime-note" class="muted pine-license-note">Runtime: @luxalgo/vela-pinets + PineTS (AGPL-3.0-only). QNext stores your source file-backed and publishes enabled scripts under Indicators → QNext.</p>
+            <div id="indie-source-actions" hidden>
+              <p class="muted">Source only. Header and size checks are not compilation. Validate externally with the official Indie compiler; never run as Python or Pine.</p>
+              <label>Import Indie source <input id="indie-source-import" type="file" accept=".indie,.py,.txt,text/plain"/></label>
+              <button type="button" id="indie-source-export" class="secondary">Export source</button>
+              <a href="https://charting.com/docs/indie/Overview" target="_blank" rel="noopener noreferrer">Indie documentation</a>
+            </div>
           </div>
 
           <div id="native-indicator-settings" class="indicator-kind-panel" hidden>
@@ -1744,13 +1752,24 @@ const DEFAULT_PINE_V6_SCRIPT = [
 function setCustomIndicatorKind(kind: CustomIndicator['kind']) {
   const pinePanel = document.querySelector<HTMLDivElement>('#pine-script-settings')!;
   const nativePanel = document.querySelector<HTMLDivElement>('#native-indicator-settings')!;
-  pinePanel.hidden = kind !== 'pine-v6';
+  const indie = kind === 'indie-v5';
+  pinePanel.hidden = kind === 'adaptive-ema-qalg';
+  document.getElementById('script-source-label')!.textContent = indie ? 'Indie Script v5 source' : 'Pine Script v6 source';
+  document.getElementById('script-source-help')!.textContent = indie ? 'Begin with # indie:lang_version = 5.' : 'Paste an indicator() or strategy() script beginning with //@version=6.';
+  const runtimeBadge = document.getElementById('script-runtime-badge')!;
+  runtimeBadge.textContent = indie ? 'SOURCE ONLY' : 'WEB WORKER';
+  runtimeBadge.classList.toggle('good', !indie);
+  document.getElementById('pine-runtime-note')!.hidden = indie;
+  document.getElementById('indie-source-actions')!.hidden = !indie;
+  const enabled = document.querySelector<HTMLInputElement>('#custom-indicator-form input[name="enabled"]')!;
+  enabled.disabled = indie;
+  if (indie) enabled.checked = false;
   nativePanel.hidden = kind !== 'adaptive-ema-qalg';
 
   const saveButton = document.querySelector<HTMLButtonElement>('#save-custom-indicator')!;
   const form = document.querySelector<HTMLFormElement>('#custom-indicator-form')!;
   const editing = (form.elements.namedItem('editingId') as HTMLInputElement).value !== '';
-  saveButton.textContent = editing
+  saveButton.textContent = indie ? (editing ? 'Update Indie source' : 'Save Indie source') : editing
     ? (kind === 'pine-v6' ? 'Update Pine script' : 'Update indicator')
     : (kind === 'pine-v6' ? 'Add Pine indicator' : 'Add indicator');
 }
@@ -1758,7 +1777,7 @@ function setCustomIndicatorKind(kind: CustomIndicator['kind']) {
 function customIndicatorFromForm(form: HTMLFormElement): CustomIndicator {
   const data = new FormData(form);
   const numberValue = (key: string) => Number(data.get(key));
-  const kind = String(data.get('kind') ?? 'pine-v6') as CustomIndicator['kind'];
+  const kind = (form.elements.namedItem('kind') as HTMLSelectElement).value as CustomIndicator['kind'];
   const common = {
     id: String(data.get('id') ?? '').trim(),
     name: String(data.get('name') ?? '').trim(),
@@ -1771,6 +1790,9 @@ function customIndicatorFromForm(form: HTMLFormElement): CustomIndicator {
     licenseUrl: String(data.get('licenseUrl') ?? '').trim(),
   };
 
+  if (kind === 'indie-v5') {
+    return { ...common, language: 'indie', enabled: false, script: String(data.get('script') ?? '') };
+  }
   if (kind === 'pine-v6') {
     return {
       ...common,
@@ -1822,7 +1844,7 @@ function fillCustomIndicatorForm(indicator?: CustomIndicator, preferredKind: Cus
   set('atrMultiplier', defaults?.atrMultiplier ?? 1.5);
   set('upColor', defaults?.upColor ?? '#00ffaa');
   set('downColor', defaults?.downColor ?? '#ff0000');
-  set('script', indicator?.script ?? DEFAULT_PINE_V6_SCRIPT);
+  set('script', indicator?.script ?? (kind === 'indie-v5' ? '# indie:lang_version = 5\n' : DEFAULT_PINE_V6_SCRIPT));
   set('description', indicator?.description ?? '');
   set('attribution', indicator?.attribution ?? '');
   set('license', indicator?.license ?? '');
@@ -1842,10 +1864,10 @@ function fillCustomIndicatorForm(indicator?: CustomIndicator, preferredKind: Cus
   const idField = form.elements.namedItem('id') as HTMLInputElement;
   const kindField = form.elements.namedItem('kind') as HTMLSelectElement;
   idField.disabled = Boolean(indicator);
-  kindField.disabled = false;
+  kindField.disabled = indicator?.kind === 'indie-v5';
   setCustomIndicatorKind(kind);
   const editorTitle = document.querySelector<HTMLElement>('#indicator-editor-title');
-  if (editorTitle) editorTitle.textContent = indicator ? `Edit: ${indicator.name}` : 'New Pine indicator';
+  if (editorTitle) editorTitle.textContent = indicator ? `Edit: ${indicator.name}` : kind === 'indie-v5' ? 'New Indie script' : 'New Pine indicator';
 }
 
 function escapeIndicatorText(value: string): string {
@@ -1895,25 +1917,26 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
     return;
   }
   list.innerHTML = matches.map((indicator) => {
-    const runtime = indicator.kind === 'pine-v6' ? 'Pine v6 · worker' : 'QNext native';
-    const editLabel = indicator.kind === 'pine-v6' ? 'Edit code' : 'Edit indicator';
+    const indie = indicator.kind === 'indie-v5';
+    const runtime = indie ? 'Indie v5 · source only' : indicator.kind === 'pine-v6' ? 'Pine v6 · worker' : 'QNext native';
+    const editLabel = indie || indicator.kind === 'pine-v6' ? 'Edit code' : 'Edit indicator';
     const toggleLabel = indicator.enabled ? 'Disable indicator' : 'Enable indicator';
     return `
       <div class="custom-indicator-row" data-indicator-id="${escapeIndicatorText(indicator.id)}">
         <div>
           <div class="line custom-indicator-title">
             <strong>${escapeIndicatorText(indicator.name)}</strong>
-            ${badge(indicator.enabled, indicator.enabled ? 'ENABLED' : 'DISABLED')}
+            ${badge(indie ? false : indicator.enabled, indie ? 'SOURCE ONLY' : indicator.enabled ? 'ENABLED' : 'DISABLED')}
           </div>
           <div class="muted">${escapeIndicatorText(indicator.id)} · ${runtime} · rev ${revision}</div>
         </div>
         <div class="actions indicator-row-actions" role="group" aria-label="Actions for ${escapeIndicatorText(indicator.name)}">
           <button type="button" class="indicator-icon-action" data-indicator-action="edit" data-indicator-id="${escapeIndicatorText(indicator.id)}"
             aria-label="${editLabel}: ${escapeIndicatorText(indicator.name)}" title="${editLabel}">${indicatorActionIcon('edit')}</button>
-          <button type="button" class="indicator-icon-action ${indicator.enabled ? 'indicator-icon-pause' : 'indicator-icon-enable'}"
+          ${indie ? '' : `<button type="button" class="indicator-icon-action ${indicator.enabled ? 'indicator-icon-pause' : 'indicator-icon-enable'}"
             data-indicator-action="toggle" data-indicator-id="${escapeIndicatorText(indicator.id)}"
             aria-label="${toggleLabel}: ${escapeIndicatorText(indicator.name)}" title="${toggleLabel}"
-            aria-pressed="${indicator.enabled}">${indicatorActionIcon('toggle')}</button>
+            aria-pressed="${indicator.enabled}">${indicatorActionIcon('toggle')}</button>`}
           <button type="button" class="indicator-icon-action indicator-icon-delete"
             data-indicator-action="delete" data-indicator-id="${escapeIndicatorText(indicator.id)}"
             aria-label="Delete indicator: ${escapeIndicatorText(indicator.name)}" title="Delete indicator">${indicatorActionIcon('delete')}</button>
@@ -1937,6 +1960,7 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
 
       try {
         if (action === 'toggle') {
+          if (indicator.kind === 'indie-v5') return;
           await api.updateCustomIndicator(id, { enabled: !indicator.enabled });
           toast(`${indicator.name} ${indicator.enabled ? 'disabled' : 'enabled'}`);
         } else if (action === 'delete') {
@@ -2094,6 +2118,36 @@ document.querySelector('#reload-custom-indicators')!.addEventListener('click', (
 document.querySelector('#add-pine-indicator')!.addEventListener('click', () => {
   fillCustomIndicatorForm(undefined, 'pine-v6');
   revealIndicatorEditor();
+});
+document.querySelector('#add-indie-indicator')!.addEventListener('click', () => {
+  fillCustomIndicatorForm(undefined, 'indie-v5');
+  revealIndicatorEditor();
+});
+const indieImport = document.querySelector<HTMLInputElement>('#indie-source-import')!;
+indieImport.addEventListener('change', async () => {
+  const file = indieImport.files?.[0];
+  indieImport.value = '';
+  if (!file) return;
+  if (file.size > 262144) { toast('Indie source must be 256 KiB or smaller', true); return; }
+  try {
+    const source = await file.text();
+    const form = document.querySelector<HTMLFormElement>('#custom-indicator-form')!;
+    if ((form.elements.namedItem('kind') as HTMLSelectElement).value !== 'indie-v5') return;
+    if (!window.confirm('Replace the current editor contents with the imported source?')) return;
+    (form.elements.namedItem('script') as HTMLTextAreaElement).value = source;
+  } catch (error) { toast((error as Error).message, true); }
+});
+document.querySelector('#indie-source-export')!.addEventListener('click', () => {
+  const form = document.querySelector<HTMLFormElement>('#custom-indicator-form')!;
+  if ((form.elements.namedItem('kind') as HTMLSelectElement).value !== 'indie-v5') return;
+  const source = (form.elements.namedItem('script') as HTMLTextAreaElement).value;
+  const name = (form.elements.namedItem('id') as HTMLInputElement).value.replace(/[^a-z0-9-]/g, '') || 'qnext-indie';
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name + '.indie';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 document.querySelector('#cancel-custom-indicator')!.addEventListener('click', () => fillCustomIndicatorForm());
 document.querySelector<HTMLSelectElement>('#custom-indicator-kind')!.addEventListener('change', (event) => {
