@@ -95,7 +95,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Canonical market candles only</p>
             <h2>Manage storage by date</h2>
-            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Stop QNext first.</p>
+            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Stop QNext first. Quarantine hides candles from charts but frees no disk space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
