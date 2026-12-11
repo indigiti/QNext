@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
@@ -185,12 +186,53 @@ def backup_verified_archive(root, interval, day, archive, helpers):
     return expected
 
 
-def retire_backed_up_research(root, p, now, helpers):
-    # Called under supervisor lock, only during an existing offline window.
-    # Never stop/restart Market Core just to retire history.
+# This certification is host-provisioned, not a web UI bypass. The
+# operator must certify closed optional files have no external writers or
+# readers that require the original files during an active runtime.
+POST_CLOSE_CERTIFICATE = b"OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED"
+
+
+def post_close_retirement_ready(root, p, now, helpers):
+    if not off_session(now) or not p["research_auto_retire"] or not p["archive_enabled"]:
+        return False
+    if p["option_sampling"] != "off":
+        return False
+    marker = root / "config/research-post-close-certified"
+    if not real_dir(marker.parent):
+        return False
+    try:
+        with helpers["regular_open"](marker) as handle:
+            if handle.read(256).strip() != POST_CLOSE_CERTIFICATE:
+                return False
+        # Reconcile holds the lifecycle lock. A fixed loopback endpoint
+        # proves the *running* binary loaded OFF; saved policy is not proof.
+        conn = http.client.HTTPConnection("127.0.0.1", 18080, timeout=3)
+        try:
+            conn.request("GET", "/api/v1/feed-status", headers={"Accept": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                return False
+            raw = response.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                return False
+            feed = json.loads(raw)
+            return isinstance(feed, dict) and feed.get("option_recording") == "off"
+        finally:
+            conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def retire_backed_up_research(root, p, now, helpers, post_close=False):
+    # Called under supervisor lifecycle lock. Never stop/restart any feed.
+    # Online mode is strictly optional and separately host certified.
     if not p["archive_enabled"] or not p["research_auto_retire"] or not off_session(now):
         return {"state": "DISABLED_OR_MARKET_WINDOW"}
-    helpers["check_offline"](root / "run")
+    if post_close:
+        if not post_close_retirement_ready(root, p, now, helpers):
+            return {"state": "POST_CLOSE_BLOCKED", "notice": "Requires certified closed-option readers/writers and active recording OFF."}
+    else:
+        helpers["check_offline"](root / "run")
     rows = candidates(root, p, now, helpers)
     for day, interval, info, archive in rows:
         if not archive.is_file() or archive.is_symlink():
@@ -202,9 +244,14 @@ def retire_backed_up_research(root, p, now, helpers):
             expected = helpers["manifest_digest"](archive)
             if helpers["manifest_digest"](backup) != expected or helpers["archive_digest"](backup) != expected:
                 raise ValueError("verified separate backup required")
-            helpers["check_offline"](root / "run")
+            if post_close:
+                if not post_close_retirement_ready(root, policy(root), dt.datetime.now(dt.timezone.utc), helpers):
+                    return {"state": "POST_CLOSE_BLOCKED", "notice": "Policy, time window or active recording changed."}
+            else:
+                helpers["check_offline"](root / "run")
             result = helpers["operation"](root, interval, day, "retire", confirmed=True, now=now)
-            return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval, **result}
+            return {"state": "RETIRED_WITH_VERIFIED_BACKUP", "day": day, "interval": interval,
+                    "post_close": post_close, "source_allocated_bytes": info.st_blocks * 512, **result}
     return {"state": "NO_STAGED_ARCHIVE"}
 
 
@@ -396,7 +443,7 @@ def sweep(root, p, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research"))
+    parser.add_argument("action", choices=("runtime-env", "sweep", "rotate-closed-logs", "retire-backed-up-research", "retire-after-close"))
     args = parser.parse_args()
     try:
         root = args.root
@@ -409,8 +456,11 @@ def main():
             print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"])
         elif args.action == "rotate-closed-logs":
             rotate_closed_logs(root, p, now, archive_helpers())
-        elif args.action == "retire-backed-up-research":
+        elif args.action in ("retire-backed-up-research", "retire-after-close"):
             if not p["research_auto_retire"]:
+                return 0
+            post_close = args.action == "retire-after-close"
+            if post_close and not off_session(now):
                 return 0
             if not real_dir(root / "run"):
                 raise ValueError("unsafe run directory")
@@ -421,7 +471,7 @@ def main():
                 return 0
             atomic_report_named(root, {"state": "RUNNING", "checked_at": now.isoformat()}, "research-retirement.json")
             try:
-                report = retire_backed_up_research(root, p, now, archive_helpers())
+                report = retire_backed_up_research(root, p, now, archive_helpers(), post_close=post_close)
             except Exception as exc:
                 report = {"state": "FAILED", "error": str(exc)[:500]}
             report["checked_at"] = now.isoformat()
