@@ -683,7 +683,7 @@ body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-m
 :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-heading {
   border-color: #d3e1d2;
 }
-:root[data-qnext-theme="light"] :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
   color: #2c4530;
 }
 :root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe p,
