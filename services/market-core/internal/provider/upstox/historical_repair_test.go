@@ -144,11 +144,11 @@ func TestHistoricalRepairContinuesAfterMarketSourceFailure(t *testing.T) {
 			}},
 			failingKey: markets[0].Underlying.ProviderKey,
 		},
-		History: history.New(t.TempDir()),
-		Calendars: marketcalendar.DefaultRegistry(),
-		Markets: markets[:2],
+		History:    history.New(t.TempDir()),
+		Calendars:  marketcalendar.DefaultRegistry(),
+		Markets:    markets[:2],
 		Timeframes: []string{"1m"},
-		Now: func() time.Time { return at.Add(24 * time.Hour) },
+		Now:        func() time.Time { return at.Add(24 * time.Hour) },
 	}
 	result, err := repairer.Repair(context.Background(), HistoricalRepairRequest{Days: 3, IntradayOnly: true})
 	if err == nil || len(result.Markets) != 2 {
