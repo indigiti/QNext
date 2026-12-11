@@ -82,7 +82,6 @@ export const screenPlans: readonly ScreenPlan[] = [
     related: [{ route: 'settings', label: 'Settings' }, { route: 'diagnostics', label: 'Audit diagnostics' }] },
 ];
 
-const plansByRoute = new Map(screenPlans.map((plan) => [plan.route, plan]));
 const textSafe = (value: string): string => value.replace(/&/g, '&amp;')
   .replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -106,7 +105,7 @@ function decorateLegacyCard(card: HTMLElement): void {
   if (detail) body.append(detail);
 }
 
-function createFrame(plan: ScreenPlan, navigate: (route: ScreenRoute) => void): HTMLElement {
+function createFrame(plan: ScreenPlan): HTMLElement {
   const section = document.createElement('section');
   section.className = 'ops-screen-frame';
   section.id = 'ops-screen-' + plan.route;
@@ -116,37 +115,14 @@ function createFrame(plan: ScreenPlan, navigate: (route: ScreenRoute) => void): 
   section.setAttribute('aria-labelledby', section.id + '-title');
 
   section.innerHTML = `
-    <div class="ops-screen-head">
-      <div class="ops-screen-headcopy">
-        <span class="ops-screen-path">${textSafe(plan.group)}</span>
-        <span class="ops-screen-index">${textSafe(plan.number)} / 12</span>
-        <h2 id="${section.id}-title" tabindex="-1">${textSafe(plan.title)}</h2>
-        <p>${textSafe(plan.summary)}</p>
-      </div>
-      <div class="ops-screen-aside">
-        <span class="ops-screen-aside-label">WORKSPACE SCOPE</span>
-        <strong>${textSafe(plan.scope)}</strong>
-        <span class="ops-screen-aside-note">QNeXT · authenticated operations</span>
-      </div>
-    </div>
+    <h2 class="ops-compact-title" id="${section.id}-title" tabindex="-1">${textSafe(plan.scope)}</h2>
     <div class="ops-screen-toolbar">
-      <nav class="ops-screen-related" aria-label="Related QNeXT workspaces">
-        ${plan.related.map((related) => `<button class="ops-related-link" type="button"
-           data-ops-related="${related.route}">${textSafe(related.label)}
-           <span aria-hidden="true">↗</span></button>`).join('')}
-      </nav>
       <nav class="ops-screen-sections" aria-label="${textSafe(plan.route)} page sections" hidden></nav>
     </div>
   `;
 
   section.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
-    const related = event.target.closest<HTMLButtonElement>('[data-ops-related]');
-    if (related) {
-      const route = related.dataset.opsRelated as ScreenRoute;
-      if (plansByRoute.has(route)) navigate(route);
-      return;
-    }
     const jump = event.target.closest<HTMLButtonElement>('[data-ops-jump]');
     if (!jump) return;
     const anchor = jump.dataset.opsJump;
@@ -163,10 +139,10 @@ function createFrame(plan: ScreenPlan, navigate: (route: ScreenRoute) => void): 
   return section;
 }
 
-export function installScreenPages(grid: HTMLElement, navigate: (route: ScreenRoute) => void): void {
+export function installScreenPages(grid: HTMLElement, _navigate: (route: ScreenRoute) => void): void {
   if (grid.querySelector(':scope > #ops-screen-market')) return;
   const fragment = document.createDocumentFragment();
-  for (const plan of screenPlans) fragment.append(createFrame(plan, navigate));
+  for (const plan of screenPlans) fragment.append(createFrame(plan));
   // Screen frames remain sibling elements to the original .card nodes.
   // Existing admin widgets and late-loaded modules require this invariant.
   grid.insertBefore(fragment, grid.querySelector(':scope > .card'));
