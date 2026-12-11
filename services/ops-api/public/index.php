@@ -301,6 +301,12 @@ try {
         }
         respond(200, $storageDays->keep($symbol, $date, $keep));
     }
+    if ($method === 'POST' && $path === '/storage-days/recycle') {
+        if ((request_body()['confirm'] ?? null) !== 'PERMANENTLY REMOVE EXPIRED HISTORY') {
+            respond(400, ['error' => 'Explicit permanent cleanup confirmation required']);
+        }
+        respond(202, $storageDays->queueRecycle());
+    }
     if ($method === 'POST' && $path === '/storage-days/remove') {
         $body = request_body();
         $scope = $body['scope'] ?? 'candles';
