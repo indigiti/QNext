@@ -126,7 +126,7 @@ func auditCanonicalPair(source, target []domain.Bar, src, dst canonicalLaneAudit
 			hi = math.Max(hi, child.High)
 			lo = math.Min(lo, child.Low)
 			vol += child.Volume
-			if !child.OpenTime.Equal(b.OpenTime.Add(time.Duration(j) * step)) ||
+			if !child.OpenTime.Equal(b.OpenTime.Add(time.Duration(j)*step)) ||
 				child.AuthorityProvider != b.AuthorityProvider ||
 				child.SyntheticVersion != b.SyntheticVersion ||
 				child.SourceExpiry != b.SourceExpiry ||
@@ -163,7 +163,7 @@ func auditCanonicalDay(store *history.Store, id string, day time.Time) (canonica
 			policy.ObserveSourceExpiry(domain.Tick{InstrumentID: id, EventTime: b.OpenTime, SourceExpiry: b.SourceExpiry})
 		}
 	}
-	r.WindowStart, r.WindowEnd = policy.InstrumentSessionBounds(id, day.Add(12 * time.Hour))
+	r.WindowStart, r.WindowEnd = policy.InstrumentSessionBounds(id, day.Add(12*time.Hour))
 	for i, tf := range timeframes {
 		r.Lanes = append(r.Lanes, auditCanonicalLane(id, tf, lanes[i], r.WindowStart, r.WindowEnd, policy))
 	}
@@ -187,7 +187,7 @@ func canonicalAuditCLI(args []string, out io.Writer) error {
 		return errors.New("storage root unavailable")
 	}
 	day, err := time.Parse("2006-01-02", args[2])
-	if err != nil || !day.Before(time.Now().UTC().Truncate(24 * time.Hour)) {
+	if err != nil || !day.Before(time.Now().UTC().Truncate(24*time.Hour)) {
 		return errors.New("closed UTC day required")
 	}
 	r, err := auditCanonicalDay(history.New(root), args[1], day)

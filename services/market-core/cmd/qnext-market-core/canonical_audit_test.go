@@ -25,9 +25,9 @@ func TestCanonicalAuditCoverageAndParity(t *testing.T) {
 	id := "NSE:NIFTY50"
 	policy := candle.New("fixture")
 	start, end := policy.InstrumentSessionBounds(id, time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
-	one := canonicalFixture(id, "1s", start, time.Second, int(end.Sub(start) / time.Second))
-	five := canonicalFixture(id, "5s", start, 5*time.Second, int(end.Sub(start) / (5 * time.Second)))
-	minute := canonicalFixture(id, "1m", start, time.Minute, int(end.Sub(start) / time.Minute))
+	one := canonicalFixture(id, "1s", start, time.Second, int(end.Sub(start)/time.Second))
+	five := canonicalFixture(id, "5s", start, 5*time.Second, int(end.Sub(start)/(5*time.Second)))
+	minute := canonicalFixture(id, "1m", start, time.Minute, int(end.Sub(start)/time.Minute))
 	a := auditCanonicalLane(id, "1s", one, start, end, policy)
 	b := auditCanonicalLane(id, "5s", five, start, end, policy)
 	c := auditCanonicalLane(id, "1m", minute, start, end, policy)
