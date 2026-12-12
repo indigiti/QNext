@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 const researchStoreMaxOpenFiles = 8
@@ -20,6 +23,7 @@ type JSONLStore struct {
 	mu     sync.Mutex
 	files  map[string]*os.File
 	closed bool
+	openDay string
 }
 
 func NewJSONLStore(root string) (*JSONLStore, error) {
@@ -42,12 +46,41 @@ func (s *JSONLStore) Append(relativePath string, payload []byte) error {
 		return errors.New("research storage path must stay below storage root")
 	}
 
+	now := time.Now().UTC()
+	var historical bool
+	if retention.Enabled() {
+		parts := strings.Split(filepath.ToSlash(clean), "/")
+		if len(parts) == 6 && parts[0] == "research" && (parts[1] == "synthetic" || parts[1] == "options") {
+			day, err := time.Parse("2006-01-02.jsonl", parts[5])
+			if err != nil || day.Format("2006/01") != parts[3]+"/"+parts[4] {
+				return errors.New("invalid research partition")
+			}
+			if day.Before(retention.Cutoff(now)) {
+				return errors.New("research partition is outside rolling 30-day retention")
+			}
+			unlock, err := retention.LockClosed(s.root, day, now)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			if day.Before(retention.Cutoff(time.Now())) {
+				return errors.New("research partition is outside rolling 30-day retention")
+			}
+			historical = day.Before(now.Truncate(24*time.Hour))
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("research storage is closed")
 	}
 
+	if retention.Enabled() && s.openDay != now.Format("2006-01-02") {
+		if err := s.closeFilesLocked(); err != nil {
+			return err
+		}
+		s.openDay = now.Format("2006-01-02")
+	}
 	path := filepath.Join(s.root, clean)
 	file := s.files[path]
 	if file == nil {
@@ -67,6 +100,13 @@ func (s *JSONLStore) Append(relativePath string, payload []byte) error {
 		s.files[path] = file
 	}
 
+	if historical {
+		// Do not keep an old partition open after the append.
+		defer func() {
+			_ = file.Close()
+			delete(s.files, path)
+		}()
+	}
 	written, err := file.Write(payload)
 	if err != nil {
 		return err
