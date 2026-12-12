@@ -285,6 +285,9 @@ try {
         respond(200, ['policy' => $storagePolicy->save(request_body(), $storageActionsEnabled, $manualActionsEnabled), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
     }
     $storageDays = new StorageDays($config->privateRoot, $storageActionsEnabled, $manualActionsEnabled);
+    if ($method === 'GET' && $path === '/storage-operation') {
+        respond(200, $storageDays->operationStatus());
+    }
     if ($method === 'GET' && $path === '/storage-days') {
         respond(200, $storageDays->inventory());
     }
