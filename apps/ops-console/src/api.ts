@@ -486,15 +486,22 @@ export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string;
 export type InstrumentSearchRow = {name:string; exchange:string; segment:string; trading_symbol:string; instrument_key:string; instrument_type:string};
 export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{page_number:number;total_pages:number;total_records:number}; observed_at:string};
 
+// Coalesce only concurrent read-only telemetry on the same authenticated
+// browser transport. Never cache results or join mutations/credential flows.
+const sharedReads = new Map<string, Promise<unknown>>();
+const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair']);
+
 export class OpsAPI {
   private readonly base: string;
   private readonly token?: string;
   private readonly fetcher: typeof fetch;
+  private readonly sharedTransport: boolean;
 
   constructor(options: APIOptions = {}) {
     this.base = (options.base ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
     this.token = options.token;
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    this.sharedTransport = !options.fetcher && !options.token;
     if (this.token) restoreAdminSession();
   }
 
@@ -631,7 +638,7 @@ export class OpsAPI {
   }
 
   feedStatus(): Promise<FeedStatusResponse> {
-    return this.request<FeedStatusResponse>('/feed-status', { signal: AbortSignal.timeout(10_000) });
+    return this.request<FeedStatusResponse>('/feed-status');
   }
 
   backendPerformanceReport(): Promise<BackendPerformanceReport> {
@@ -803,11 +810,24 @@ export class OpsAPI {
       headers,
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : 15_000)),
+      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : path === '/feed-status' ? 10_000 : 15_000)),
     });
   }
 
-  async request<T>(
+  async request<T>(path: string, init: RequestInit = {}, includeToken = true): Promise<T> {
+    if (!this.sharedTransport || !includeToken || authRejected || Object.keys(init).length !== 0 || !coalescedRoutes.has(path)) {
+      return this.executeRequest<T>(path, init, includeToken);
+    }
+    const key = this.base + '|' + path;
+    const existing = sharedReads.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = this.executeRequest<T>(path, init, includeToken);
+    sharedReads.set(key, pending);
+    try { return await pending; }
+    finally { if (sharedReads.get(key) === pending) sharedReads.delete(key); }
+  }
+
+  private async executeRequest<T>(
     path: string,
     init: RequestInit = {},
     includeToken = true,
