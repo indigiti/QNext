@@ -98,7 +98,7 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('api.removeStorageDay(scope, date, scope)');
     expect(indicatorPage).toContain('maintenance.research_backup_ready === true');
     expect(indicatorPage).toContain("option_sampling: 'off'");
-    expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, confirm:');
+    expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, expected_version: savedPolicy.version, confirm:');
     expect(indicatorPage).toContain("api.service('restart')");
   });
 
