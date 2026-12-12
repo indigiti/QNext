@@ -2217,9 +2217,11 @@ async function rollbackSessionEntry(kind: 'rule' | 'calendar'): Promise<void> {
 rollbackRule.addEventListener('click', () => void rollbackSessionEntry('rule'));
 rollbackCalendar.addEventListener('click', () => void rollbackSessionEntry('calendar'));
 
+let configEditorVersion: string | undefined;
 async function loadConfig() {
   try {
-    const config = await api.getConfig();
+    const { config, version } = await api.configSnapshot();
+    configEditorVersion = version;
     document.querySelector<HTMLTextAreaElement>('#config-editor')!.value =
       JSON.stringify(config, null, 2);
   } catch (error) {
@@ -2596,7 +2598,10 @@ document.querySelector('#save-config')!.addEventListener('click', async () => {
   try {
     const editor = document.querySelector<HTMLTextAreaElement>('#config-editor')!;
     const parsed = JSON.parse(editor.value) as Record<string, unknown>;
-    await api.saveConfig(parsed);
+    if (!configEditorVersion) throw new Error('Load the current configuration before saving.');
+    await api.saveConfig(parsed, configEditorVersion);
+    configEditorVersion = undefined;
+    await loadConfig();
     toast('Configuration saved. Restart Market Core to apply.');
   } catch (error) {
     toast((error as Error).message, true);
