@@ -100,6 +100,16 @@ jobs:
       - name: Build static workspace
         run: npm run build
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Built historical Indicator Lab browser acceptance
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          python scripts/browser-indicator-lab.py
+
       - name: Validate paper marker endpoint syntax
         run: php -l public/api/v1/paper-markers/index.php
 
