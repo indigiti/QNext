@@ -271,7 +271,13 @@ final class IntelligenceLabControl
     private function operationStatus(): array
     {
         $queued = $this->readJson($this->requestPath());
+        $result = $this->readJson($this->resultPath());
         if (is_array($queued)) {
+            if (is_array($result) && is_string($queued['request_id'] ?? null)
+                && ($result['request_id'] ?? null) === $queued['request_id']
+                && in_array($result['state'] ?? '', ['RUNNING', 'SUCCESS', 'FAILED'], true)) {
+                return $result;
+            }
             return [
                 'state' => 'QUEUED',
                 'request_id' => $queued['request_id'] ?? null,
@@ -279,7 +285,6 @@ final class IntelligenceLabControl
                 'requested_at_ms' => $queued['requested_at_ms'] ?? null,
             ];
         }
-        $result = $this->readJson($this->resultPath());
         return is_array($result) ? $result : ['state' => 'IDLE'];
     }
 
