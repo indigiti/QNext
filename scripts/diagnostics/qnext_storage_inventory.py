@@ -177,7 +177,22 @@ def refresh_cache(root, keep_days=30):
             last = float(handle.read(64))
         except ValueError:
             last = 0
-        if 0 <= now.timestamp() - last < 900:
+        # A completed deletion makes cached allocation obsolete. Read only
+        # small worker metadata; still coalesce refreshes to one per minute.
+        removed_at = 0
+        manual = run / "storage-manual-remove.json"
+        if not manual.is_symlink() and manual.is_file():
+            try:
+                with manual.open("rb") as source:
+                    raw = source.read(8193)
+                if len(raw) <= 8192:
+                    report = json.loads(raw)
+                    if report.get("schema") == "QNEXT.STORAGE.MANUAL_REMOVE/1":
+                        removed_at = dt.datetime.fromisoformat(report.get("last_removal_at", "")).timestamp()
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        recent_cleanup = last < removed_at <= now.timestamp()
+        if 0 <= now.timestamp() - last < (60 if recent_cleanup else 900):
             return 0
         handle.seek(0)
         handle.truncate()
