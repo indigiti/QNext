@@ -694,23 +694,24 @@ export class OpsAPI {
     return this.request<CustomIndicatorCatalog>('/custom-indicators');
   }
 
-  createCustomIndicator(indicator: CustomIndicator): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
+  createCustomIndicator(indicator: CustomIndicator, expectedRevision?: number): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
     return this.request('/custom-indicators', {
       method: 'POST',
-      body: JSON.stringify(indicator),
+      body: JSON.stringify({ ...indicator, expected_revision: expectedRevision }),
     });
   }
 
-  updateCustomIndicator(id: string, indicator: Partial<CustomIndicator>): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
+  updateCustomIndicator(id: string, indicator: Partial<CustomIndicator>, expectedRevision?: number): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
     return this.request(`/custom-indicators/${encodeURIComponent(id)}`, {
       method: 'PUT',
-      body: JSON.stringify(indicator),
+      body: JSON.stringify({ ...indicator, expected_revision: expectedRevision }),
     });
   }
 
-  deleteCustomIndicator(id: string): Promise<{ deleted: boolean; revision: number; id: string }> {
+  deleteCustomIndicator(id: string, expectedRevision?: number): Promise<{ deleted: boolean; revision: number; id: string }> {
     return this.request(`/custom-indicators/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      body: expectedRevision === undefined ? undefined : JSON.stringify({ expected_revision: expectedRevision }),
     });
   }
 
