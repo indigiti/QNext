@@ -2054,6 +2054,7 @@ function escapeIndicatorText(value: string): string {
     .replace(/'/g, '&#039;');
 }
 
+let editingIndicatorRevision: number | undefined;
 let cachedIndicatorCatalog: { indicators: CustomIndicator[]; revision: number } = { indicators: [], revision: 0 };
 
 // Render small self-contained SVGs, not glyph fonts, so actions stay aligned
@@ -2129,6 +2130,7 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
 
       if (action === 'edit') {
         fillCustomIndicatorForm(indicator);
+        editingIndicatorRevision = revision;
         revealIndicatorEditor();
         return;
       }
@@ -2136,11 +2138,11 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
       try {
         if (action === 'toggle') {
           if (indicator.kind === 'indie-v5') return;
-          await api.updateCustomIndicator(id, { enabled: !indicator.enabled });
+          await api.updateCustomIndicator(id, { enabled: !indicator.enabled }, revision);
           toast(`${indicator.name} ${indicator.enabled ? 'disabled' : 'enabled'}`);
         } else if (action === 'delete') {
           if (!window.confirm(`Delete ${indicator.name}?`)) return;
-          await api.deleteCustomIndicator(id);
+          await api.deleteCustomIndicator(id, revision);
           toast(`${indicator.name} deleted`);
           fillCustomIndicatorForm();
         }
@@ -2337,10 +2339,11 @@ document.querySelector<HTMLFormElement>('#custom-indicator-form')!.addEventListe
   const indicator = customIndicatorFromForm(form);
   try {
     if (editingId) {
-      await api.updateCustomIndicator(editingId, indicator);
+      if (editingIndicatorRevision === undefined) throw new Error('Reload the indicator before editing.');
+      await api.updateCustomIndicator(editingId, indicator, editingIndicatorRevision);
       toast(`${indicator.name} updated`);
     } else {
-      await api.createCustomIndicator(indicator);
+      await api.createCustomIndicator(indicator, cachedIndicatorCatalog.revision);
       toast(`${indicator.name} added`);
     }
     fillCustomIndicatorForm();
