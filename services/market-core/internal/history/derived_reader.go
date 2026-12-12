@@ -1,6 +1,7 @@
 package history
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -43,6 +44,7 @@ type DerivedReader struct {
 	resolve     HistoricalSourceResolver
 	reconstruct HistoricalReconstructor
 	utcIDs      map[string]bool // explicitly registered direct-market session policy
+	utcPartialFrom time.Time   // authorized cutover, configured before serving
 	mu          sync.Mutex
 	buildKey    derivedDayKey
 	buildDone   chan struct{}
@@ -66,6 +68,17 @@ func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceRe
 		}
 	}
 	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay)}
+}
+
+// EnableUTCPartialTargetsFrom allows the cutover day to contain both
+// retained legacy/fallback bars and canonical-derived missing buckets.
+// Stored bars remain authoritative. Never use this for other instruments.
+func (r *DerivedReader) EnableUTCPartialTargetsFrom(from time.Time) error {
+	if from.IsZero() || !from.Equal(from.UTC().Truncate(24*time.Hour)) {
+		return fmt.Errorf("UTC cutover requires a day boundary")
+	}
+	r.utcPartialFrom = from.UTC()
+	return nil
 }
 
 type DerivedStats struct {
@@ -111,7 +124,7 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	for ; day.Before(to) && !day.After(today); day = day.AddDate(0, 0, 1) {
 		// An existing (even empty) target file is authoritative. Never mask
 		// corruption, partial days or revisions with reconstructed records.
-		if !r.targetAbsent(id, target, day) {
+		if !r.canDerive(id, target, day) {
 			continue
 		}
 		bars := r.loadDerivedDay(id, sourceTF, target, day, day.Equal(today))
@@ -136,6 +149,24 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	}
 	sort.Slice(stored, func(i, j int) bool { return stored[i].OpenTime.Before(stored[j].OpenTime) })
 	return stored, nil
+}
+
+func (r *DerivedReader) canDerive(id, target string, day time.Time) bool {
+	if !r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom) {
+		return r.targetAbsent(id, target, day)
+	}
+	path := r.store.dayPath(id, target, day)
+	// Do not bypass retired-reference semantics or suspicious paths.
+	if _, err := os.Lstat(path + ".ref"); !os.IsNotExist(err) {
+		return false
+	}
+	for _, name := range []string{path, path + ".gz"} {
+		info, err := os.Lstat(name)
+		if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *DerivedReader) targetAbsent(id, target string, day time.Time) bool {
@@ -211,7 +242,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current}
 	now := time.Now()
 	if bars, ok := r.cached(key, info, now); ok {
-		if r.targetAbsent(id, target, day) {
+		if r.canDerive(id, target, day) {
 			return bars
 		}
 		return nil
@@ -242,7 +273,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		select {
 		case <-waiting:
 			after, stable := derivedSourceFiles(path)
-			if !stable || !r.targetAbsent(id, target, day) {
+			if !stable || !r.canDerive(id, target, day) {
 				return nil
 			}
 			if bars, ok := r.cached(key, after, time.Now()); ok {
@@ -273,7 +304,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	// A prior builder may have finished between the first cache check and
 	// acquisition. Reuse only if the underlying source identity still matches.
 	if current, stable := derivedSourceFiles(path); stable && info.equal(current) {
-		if bars, ok := r.cached(key, current, time.Now()); ok && r.targetAbsent(id, target, day) {
+		if bars, ok := r.cached(key, current, time.Now()); ok && r.canDerive(id, target, day) {
 			return bars
 		}
 	}
@@ -304,9 +335,27 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			(utc && (bar.OpenTime.Before(start) || !bar.OpenTime.Before(end) ||
 				(i > 0 && !bar.OpenTime.After(source[i-1].OpenTime)))) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
-			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
-			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") ||
 			(current && bar.CloseTime.After(now)) {
+			return nil
+		}
+		if !utc && ((bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
+			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY")) {
+			return nil
+		}
+	}
+	if utc {
+		// Reject unsupported volume units and non-final-quality inputs per
+		// bucket, not per day. A gap must not suppress unrelated valid bars.
+		filtered := make([]domain.Bar, 0, len(source))
+		for _, bar := range source {
+			if (bar.Quality == domain.QualityGood || bar.Quality == domain.QualityRecovered) &&
+				(bar.VolumeSource == "" || (strings.EqualFold(bar.AuthorityProvider, "okx") &&
+					strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))) {
+				filtered = append(filtered, bar)
+			}
+		}
+		source = filtered
+		if len(source) == 0 {
 			return nil
 		}
 	}
@@ -331,7 +380,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
 	after, stable := derivedSourceFiles(path)
 	if err != nil || (!utc && incomplete != 0) || len(bars) == 0 || !stable ||
-		!info.equal(after) || !r.targetAbsent(id, target, day) {
+		!info.equal(after) || !r.canDerive(id, target, day) {
 		return nil
 	}
 	r.mu.Lock()
