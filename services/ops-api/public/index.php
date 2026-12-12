@@ -271,19 +271,19 @@ try {
         ['1', 'true', 'yes'],
         true,
     );
-    $storagePolicy = new StoragePolicy($config->privateRoot);
-    if ($method === 'GET' && $path === '/storage-policy') {
-        respond(200, ['policy' => $storagePolicy->read(), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled]);
-    }
-    if ($method === 'POST' && $path === '/storage-policy') {
-        respond(200, ['policy' => $storagePolicy->save(request_body(), $storageActionsEnabled), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
-    }
     // Explicit, authenticated one-day deletion is separately available by
     // default; legacy archive/quarantine gates remain unchanged. Hosts can
     // explicitly disable this manual action without disabling inventory.
     $manualSetting = getenv('QNEXT_MANUAL_STORAGE_REMOVE_ENABLED');
     if ($manualSetting === false) $manualSetting = $_SERVER['QNEXT_MANUAL_STORAGE_REMOVE_ENABLED'] ?? '1';
     $manualActionsEnabled = in_array(strtolower(trim((string) $manualSetting)), ['1', 'true', 'yes'], true);
+    $storagePolicy = new StoragePolicy($config->privateRoot);
+    if ($method === 'GET' && $path === '/storage-policy') {
+        respond(200, ['policy' => $storagePolicy->read(), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled]);
+    }
+    if ($method === 'POST' && $path === '/storage-policy') {
+        respond(200, ['policy' => $storagePolicy->save(request_body(), $storageActionsEnabled, $manualActionsEnabled), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
+    }
     $storageDays = new StorageDays($config->privateRoot, $storageActionsEnabled, $manualActionsEnabled);
     if ($method === 'GET' && $path === '/storage-days') {
         respond(200, $storageDays->inventory());
