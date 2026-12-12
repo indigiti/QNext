@@ -661,6 +661,15 @@ process_calicells_research() {
     --market-core-url "$MARKET_URL" >>"$INTELLIGENCE_LOG" 2>&1 || true
 }
 
+# Persist bounded, non-secret dispatch diagnostics independently of job state.
+recycle_dispatch_status() {
+  local state="$1" temp
+  temp="$(mktemp "$PRIVATE_ROOT/run/.recycle-dispatch-XXXXXX")" || return 0
+  printf '{"protocol":2,"state":"%s","checked_at":"%s"}\n' "$state" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$temp"
+  chmod 0640 "$temp"
+  mv -f "$temp" "$PRIVATE_ROOT/run/storage-recycle-dispatch.json"
+}
+
 reconcile() {
   date +%s > "$CRON_HEARTBEAT"
   process_intelligence_request
@@ -701,11 +710,24 @@ reconcile() {
       start_service
       # Process confirmed optional cleanup even while feeds run. Refresh the
       # managed PID files under the lifecycle lock before verifying active OFF.
-      if [[ ( -f "$PRIVATE_ROOT/run/storage-manual-remove.json" || -f "$PRIVATE_ROOT/config/storage-policy.json" ) && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]] && is_running; then
-        collector_running || true
-        # Never authorize a stale executable to use the new maintenance protocol.
-        if runtime_binary_current && { ! collector_running || collector_binary_current; }; then
-          nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1 || true
+      if [[ -f "$PRIVATE_ROOT/run/storage-manual-remove.json" || -f "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
+        if [[ ! -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
+          recycle_dispatch_status WORKER_MISSING
+        elif ! is_running; then
+          recycle_dispatch_status RUNTIME_UNAVAILABLE
+        else
+          collector_running || true
+          # Never authorize stale executables; expose the guard instead of silently skipping.
+          if runtime_binary_current && { ! collector_running || collector_binary_current; }; then
+            recycle_dispatch_status RUNNING
+            if nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1; then
+              recycle_dispatch_status DISPATCHED
+            else
+              recycle_dispatch_status WORKER_ERROR
+            fi
+          else
+            recycle_dispatch_status BINARY_MISMATCH
+          fi
         fi
       fi
       process_calicells_research
