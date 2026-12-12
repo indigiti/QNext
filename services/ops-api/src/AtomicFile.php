@@ -8,6 +8,28 @@ use RuntimeException;
 
 final class AtomicFile
 {
+    // Serialize the entire read/validate/modify/write transaction, not just rename.
+    public static function withLock(string $path, callable $operation): array
+    {
+        $directory = dirname($path);
+        if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
+            throw new RuntimeException('cannot create configuration directory');
+        }
+        $lockPath = $path . '.lock';
+        if (is_link($lockPath) || is_link($path)) {
+            throw new RuntimeException('unsafe configuration path');
+        }
+        $lock = fopen($lockPath, 'c');
+        if ($lock === false) throw new RuntimeException('cannot open configuration lock');
+        try {
+            if (!flock($lock, LOCK_EX)) throw new RuntimeException('cannot acquire configuration lock');
+            return $operation();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
     public static function writeJson(string $path, array $payload, int $mode = 0640): void
     {
         $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
