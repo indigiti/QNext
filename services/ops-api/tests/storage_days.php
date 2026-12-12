@@ -90,4 +90,9 @@ checkStorage($recycle['date'] === gmdate('Y-m-d', time()-29*86400), '30 calendar
 checkStorage($manualOnly->inventory($symbol)['manual_pending'] === true, 'Pending recycle is visible.');
 try { $manualOnly->queueRecycle(); checkStorage(false, 'Pending recycle must not be overwritten'); } catch (RuntimeException) {}
 checkStorage(file_exists($dayRoot . '/1m/2025/01/2025-01-10.jsonl'), 'Queue must not unlink files.');
+checkStorage($recycle['include_expired_recovery'] === false, 'Legacy consent must exclude recovery.');
+$recycle['state'] = 'WAITING_FOR_STOP';
+file_put_contents($root . '/run/storage-manual-remove.json', json_encode($recycle));
+$extended = $manualOnly->queueRecycle(true);
+checkStorage($extended['include_expired_recovery'] === true && $extended['state'] === 'QUEUED', 'New explicit confirmation can upgrade a waiting legacy request.');
 echo "storage-days OK\n";
