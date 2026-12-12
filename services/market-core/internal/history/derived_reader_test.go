@@ -213,3 +213,39 @@ func TestDerivedReaderCurrentPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestDerivedReaderExplicitUTCDirectMarket(t *testing.T) {
+	store := New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	// Use a closed UTC day inside the retained window, including weekends.
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	source := make([]domain.Bar, 1440)
+	for i := range source {
+		at := day.Add(time.Duration(i) * time.Minute)
+		source[i] = domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 103, Low: 99, Close: 102,
+			Volume: 2, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture", CreatedAt: at.Add(time.Minute)}
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	unknown := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if bars, err := unknown.LoadRange(id, "5m", day, day.Add(24*time.Hour)); err != nil || len(bars) != 0 {
+		t.Fatalf("unregistered direct instrument reconstructed: %d %v", len(bars), err)
+	}
+	ids := map[string]bool{id: true}
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, ids)
+	delete(ids, id)
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 288 {
+		t.Fatalf("UTC history: %d %v", len(bars), err)
+	}
+	for i, bar := range bars {
+		if !bar.OpenTime.Equal(day.Add(time.Duration(i)*5*time.Minute)) || bar.Volume != 10 || bar.Open != 100 || bar.High != 103 || bar.Low != 99 || bar.Close != 102 || !bar.Final {
+			t.Fatalf("incorrect UTC rollup: %+v", bar)
+		}
+	}
+	if !reader.targetAbsent(id, "5m", day) {
+		t.Fatal("read persisted derived bars")
+	}
+}
