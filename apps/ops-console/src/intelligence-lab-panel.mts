@@ -1,7 +1,7 @@
 import { OpsAPI } from './api';
 import { pollPage } from './page-polling';
 type LabOperation = {
-  state?: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED';
+  state?: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNVERIFIED';
   action?: string;
   request_id?: string;
   completed_at_ms?: number;
@@ -158,6 +158,7 @@ function operationLabel(operation?: LabOperation): string {
   const state = operation?.state ?? 'IDLE';
   if (state === 'QUEUED') return `${operation?.action ?? 'action'} queued`;
   if (state === 'FAILED') return `${operation?.action ?? 'action'} failed: ${operation?.error ?? 'unknown error'}`;
+  if (state === 'UNVERIFIED') return 'Operation completion unverified';
   if (state === 'RUNNING') return `${operation?.action ?? 'action'} running`;
   if (state === 'SUCCESS') return `${operation?.action ?? 'action'} completed`;
   return 'Ready';
@@ -280,7 +281,7 @@ function render(status: LabStatus): void {
   const experiments = document.querySelector<HTMLDivElement>('#qil-experiments')!;
   const snapshot = pendingSnapshot();
   const op = status.operation;
-  if (removalRequest && op?.request_id === removalRequest.id && (op.state === 'SUCCESS' || op.state === 'FAILED')) {
+  if (removalRequest && op?.request_id === removalRequest.id && (op.state === 'SUCCESS' || op.state === 'FAILED' || op.state === 'UNVERIFIED')) {
     const selected = removalRequest;
     const result = op.result;
     removalRequest = null;
