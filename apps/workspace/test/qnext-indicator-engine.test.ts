@@ -238,3 +238,26 @@ it('refreshes native model immediately for a historical prepend while skipping a
   expect((await session.getContext!())?.plots.EMA).toHaveLength(2);
   session.stop();
 });
+
+
+it('single-pass native model preserves series, fills, colors and prior snapshots', async () => {
+  const engine = new QNextIndicatorEngine();
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'render');
+  const bars = Array.from({length:100},(_,i)=>{const close=100+Math.sin(i/3)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const handlers = {onModel:vi.fn()};
+  const session = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  const first = handlers.onModel.mock.calls[0]![0];
+  const context = await session.getContext!();
+  const result = calculateAdaptiveEma(bars,settings);
+  expect(first.series[0].points.map((p:{value:number})=>p.value)).toEqual(result.ema);
+  expect(first.series[1].points.map((p:{value:number})=>p.value)).toEqual(result.source);
+  expect(first.fills[0].colors).toHaveLength(bars.length);
+  expect(first.barColors).toEqual(bars.flatMap((b,i)=>result.trend[i]===0?[]:[{time:b.time,color:result.trend[i]>0?settings.upColor:settings.downColor}]));
+  session.update({colorBars:false,upColor:'#112233'});
+  expect(handlers.onModel.mock.calls[1]![0].barColors).toEqual([]);
+  bars[0]!.time = -5000;
+  session.notifyBars('backfill');
+  expect(context?.plots.EMA[0]?.time).toBe(0);
+  expect(first.series[0].points[0].time).toBe(0);
+  session.stop();
+});

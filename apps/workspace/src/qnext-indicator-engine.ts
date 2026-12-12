@@ -103,6 +103,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       ...req.inputs,
     };
 
+    let settings = settingsFromInputs(values, defaults);
     let stopped = false;
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
@@ -116,19 +117,31 @@ export class QNextIndicatorEngine implements ScriptingEngine {
 
       try {
         const bars = req.getBars?.() ?? req.bars;
-        const settings = settingsFromInputs(values, defaults);
         const result = calculator.calculate(bars, settings);
         if (skipUnchanged && result === emitted) return;
+        const emaPoints: LineLikeSeries['points'] = [];
+        const pricePoints: LineLikeSeries['points'] = [];
+        const times: number[] = [];
+        const colors: string[] = [];
+        const barColors: NonNullable<IndicatorModel['barColors']> = [];
+        const upFill = colorWithOpacity(settings.upColor, 0.5);
+        const downFill = colorWithOpacity(settings.downColor, 0.5);
+        for (let i = 0; i < bars.length; i++) {
+          const time = bars[i]!.time;
+          const trend = result.trend[i] ?? 0;
+          const color = trend > 0 ? settings.upColor : settings.downColor;
+          times.push(time);
+          emaPoints.push({time, value: result.ema[i] ?? null, color});
+          pricePoints.push({time, value: result.source[i] ?? null});
+          colors.push(trend > 0 ? upFill : downFill);
+          if (settings.colorBars && trend !== 0) barColors.push({time, color});
+        }
         const emaSeries: LineLikeSeries = {
           id: emaId,
           title: 'EMA',
           paneId: '',
           kind: 'line',
-          points: bars.map((bar, index) => ({
-            time: bar.time,
-            value: result.ema[index] ?? null,
-            color: result.trend[index] > 0 ? settings.upColor : settings.downColor,
-          })),
+          points: emaPoints,
           style: {
             color: settings.downColor,
             width: 3,
@@ -141,10 +154,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           title: 'Price',
           paneId: '',
           kind: 'line',
-          points: bars.map((bar, index) => ({
-            time: bar.time,
-            value: result.source[index] ?? null,
-          })),
+          points: pricePoints,
           style: {
             color: 'rgba(128,128,128,0)',
             width: 1,
@@ -158,26 +168,15 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           },
         };
 
-        const upFill = colorWithOpacity(settings.upColor, 0.5);
-        const downFill = colorWithOpacity(settings.downColor, 0.5);
         const fill: Fill = {
           id: fillId,
           paneId: '',
           fromSeriesId: emaId,
           toSeriesId: priceId,
-          colors: result.trend.map((trend) =>
-            trend > 0 ? upFill : downFill,
-          ),
+          colors,
         };
 
-        const barColors: NonNullable<IndicatorModel['barColors']> = [];
-        if (settings.colorBars) {
-          for (let i = 0; i < bars.length; i++) {
-            const trend = result.trend[i] ?? 0;
-            if (trend !== 0) barColors.push({time: bars[i]!.time, color: trend > 0 ? settings.upColor : settings.downColor});
-          }
-        }
-        const model: IndicatorModel = {
+         const model: IndicatorModel = {
           id: prepared.instanceId,
           title: definition.name,
           shorttitle: definition.name,
@@ -195,7 +194,6 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         // Keep immutable model times and calculation arrays; build the nine
         // diagnostic series only when a consumer reads plots. Never capture
         // mutable live bars for delayed context generation.
-        const times = bars.map(bar => bar.time);
         let plots: EngineContextSnapshot['plots'] | undefined;
         snapshot = {
           language: this.language,
@@ -303,6 +301,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       update: (next) => {
         Object.assign(values, next);
+        settings = settingsFromInputs(values, defaults);
         run();
       },
       setVisibleRange: () => {},
