@@ -157,7 +157,16 @@ class StagingProbeTests(unittest.TestCase):
         for name in helpers:
             with self.subTest(name=name):
                 contents = (repo / name).read_text(encoding="utf-8")
-                self.assertIn("X-QNext-Admin-Request", contents)
+                if name.endswith(("intelligence-panel.mts", "intelligence-lab-panel.mts", "syn-plus-panel.ts")):
+                    # These panels must delegate to the tested shared client,
+                    # not maintain their own potentially header-less fetch.
+                    self.assertIn("OpsAPI", contents)
+                    self.assertRegex(contents, r"\.request<")
+                    self.assertNotRegex(contents, r"\bfetch\s*\(")
+                    shared = (repo / "apps/ops-console/src/api.ts").read_text(encoding="utf-8")
+                    self.assertIn("headers.set('X-QNext-Admin-Request', '1')", shared)
+                else:
+                    self.assertIn("X-QNext-Admin-Request", contents)
 
     def test_execution_marker_exposure_is_rejected(self):
         def leaking_fetch(base, path, timeout):
