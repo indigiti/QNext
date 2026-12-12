@@ -12,6 +12,7 @@ import {
 } from './api';
 import { coreRecordingSelection } from './core-recording-profile';
 import { filterStorageDates } from './storage-date-filter';
+import { pollPage } from './page-polling';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -55,6 +56,7 @@ root.innerHTML = `
           <button id="refresh">Refresh</button>
         </div>
         <div id="runtime-status" class="status-grid"></div>
+        <p id="runtime-operation-result" role="status" aria-live="polite">Checking runtime operation status…</p>
         <div id="cron-setup" class="cron-setup" hidden>
           <strong>Cloudways Cron Supervisor</strong>
           <p class="muted">Add this once in Cloudways → Cron Job Management → Advanced. QNext will then manage Start / Stop / Restart without PHP process functions.</p>
@@ -568,6 +570,7 @@ function badge(ok: boolean, label: string) {
   return `<span class="badge ${ok ? 'good' : 'bad'}">${label}</span>`;
 }
 
+let runtimeCommandPending = false;
 function renderStatus(status: OpsStatus) {
   const runtimeStatus = document.querySelector<HTMLDivElement>('#runtime-status')!;
   runtimeStatus.innerHTML = `
@@ -601,10 +604,16 @@ function renderStatus(status: OpsStatus) {
   activate.disabled = directMode || status.release.available.length === 0;
   rollback.disabled = directMode;
 
+  const operation = status.service.operation;
+  const pendingOperation = operation?.state === 'QUEUED' || operation?.state === 'RUNNING';
+  const receipt = document.getElementById('runtime-operation-result')!;
+  const identity = status.host.supervisor_identity?.state ?? 'UNVERIFIED';
+  receipt.textContent = `Desired: ${status.service.desired_state ?? 'unknown'} · Supervisor identity: ${identity}` + (operation ? ` · ${operation.action}: ${operation.state} · ID ${operation.request_id.slice(0, 12)} · ${operation.checked_at}` : ' · No tracked operation');
   const serviceReady =
     (status.host.processControl || status.host.cronControl) && status.host.helperAvailable;
   document.querySelectorAll<HTMLButtonElement>('[data-service]').forEach((button) => {
-    button.disabled = !serviceReady;
+    button.disabled = !serviceReady || pendingOperation || runtimeCommandPending;
+    button.title = !serviceReady ? 'Configure runtime control first' : pendingOperation ? 'A runtime operation is pending' : '';
   });
 
   const cronSetup = document.querySelector<HTMLDivElement>('#cron-setup')!;
@@ -2423,9 +2432,9 @@ document.querySelector('#save-candle-timeframes')!.addEventListener('click', asy
     const disabled = inputs.length ? inputs.filter(input => !input.checked).map(input => input.value) : undefined;
     const saved = await api.saveCandleTimeframes(selectedCandleTimeframes(), disabled);
     const result = await api.service('restart');
-    const queued = result.output.toLowerCase().includes('queued');
+    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
-      `Candle timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued' : 'completed'}.`,
+      `Candle timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
     );
     await loadCandleTimeframes();
     await loadChartTimeframes();
@@ -2459,9 +2468,9 @@ document.querySelector('#save-chart-timeframes')!.addEventListener('click', asyn
   try {
     const saved = await api.saveChartTimeframes(enabled);
     const result = await api.service('restart');
-    const queued = result.output.toLowerCase().includes('queued');
+    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
-      `Chart display timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued' : 'completed'}.`,
+      `Chart display timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
     );
     await loadChartTimeframes();
     await refresh();
@@ -2518,9 +2527,9 @@ document.querySelector('#save-active-markets')!.addEventListener('click', async 
   try {
     const saved = await api.saveActiveMarkets(active);
     const result = await api.service('restart');
-    const queued = result.output.toLowerCase().includes('queued');
+    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
-      `Active markets saved: ${saved.active.join(', ')}. Restart ${queued ? 'queued' : 'completed'}.`,
+      `Active markets saved: ${saved.active.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
     );
     await loadActiveMarkets();
   await loadOKXGold();
@@ -2545,16 +2554,21 @@ document.querySelector('#copy-cron')!.addEventListener('click', async () => {
 
 document.querySelectorAll<HTMLButtonElement>('[data-service]').forEach((button) => {
   button.addEventListener('click', async () => {
+    if (runtimeCommandPending) return;
+    runtimeCommandPending = true;
+    document.querySelectorAll<HTMLButtonElement>('[data-service]').forEach(control => { control.disabled = true; });
     try {
       const action = button.dataset.service as ServiceAction;
       const result = await api.service(action);
-      const queued = result.output.toLowerCase().includes('queued');
+      const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
       toast(queued
         ? `Service ${action} queued; the cron supervisor will apply it on its next run.`
-        : `Service ${action} completed`);
-      await refresh();
+        : `Service ${action} command returned; verify runtime state.`);
     } catch (error) {
       toast((error as Error).message, true);
+    } finally {
+      runtimeCommandPending = false;
+      await refresh();
     }
   });
 });
@@ -2666,6 +2680,12 @@ async function bootstrapAuthenticatedAdmin() {
   await probeBrowserStream();
 }
 
+pollPage('runtime', 5000, async () => {
+  if (runtimeCommandPending) return;
+  try { renderStatus(await api.status()); } catch (error) {
+    document.getElementById('runtime-operation-result')!.textContent = 'Runtime verification unavailable: ' + (error as Error).message;
+  }
+});
 let recyclePolling = false;
 window.setInterval(async () => {
   if (recyclePolling || storageMutationPending || !cleanupVisible() || !latestStorageInventory?.manual_pending) return;
