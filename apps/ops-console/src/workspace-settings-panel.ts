@@ -172,7 +172,14 @@ function mount(): boolean {
     void saveSettings();
   });
 
-  void loadSettings();
+  const initialLoad = () => {
+    if (document.body.dataset.opsView !== 'settings') return;
+    observer.disconnect();
+    void loadSettings();
+  };
+  const observer = new MutationObserver(initialLoad);
+  observer.observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
+  initialLoad();
   return true;
 }
 
