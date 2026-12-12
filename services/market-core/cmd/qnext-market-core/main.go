@@ -229,7 +229,7 @@ func main() {
 	// Explicit NSE one-minute symbols use historical polling rather than
 	// joining index options/futures subscriptions. Disabled by default.
 	var nseMinuteSync *upstox.NSEMinuteSync
-	if config != nil && len(config.NSEOneMinute) > 0 && strings.TrimSpace(os.Getenv("QNEXT_NSE_1M_SYNC")) == "1" {
+	if config != nil && len(config.NSEOneMinute) > 0 && config.MinuteWatchlistEnabled(os.Getenv("QNEXT_NSE_1M_SYNC")) {
 		nseMinuteSync = &upstox.NSEMinuteSync{
 			Client:  upstox.HistoricalRangeClient{Intraday: upstox.IntradayClient{}, MarketTimezone: "Asia/Kolkata"},
 			History: store, Resync: broker,
@@ -626,7 +626,7 @@ func buildRegistry(config *marketconfig.Config) (*symbol.Registry, error) {
 	// Historical NSE 1m symbols appear in QNext's normal symbol search, but
 	// do not enter the synthetic assembler, futures proxy, or Upstox live
 	// WebSocket subscription demand. Their minute bars are restored separately.
-	if config != nil && strings.TrimSpace(os.Getenv("QNEXT_NSE_1M_SYNC")) == "1" {
+	if config != nil && config.MinuteWatchlistEnabled(os.Getenv("QNEXT_NSE_1M_SYNC")) {
 		for _, entry := range config.NSEOneMinute {
 			assetClass := "EQUITY"
 			if entry.IsIndex() {

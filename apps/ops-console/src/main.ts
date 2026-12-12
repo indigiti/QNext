@@ -257,7 +257,8 @@ root.innerHTML = `
         <div class="actions">
           <button id="nifty-only" class="secondary">NIFTY only</button>
           <button id="enable-all-markets" class="secondary">Enable all</button>
-          <button id="save-active-markets">Save & restart</button>
+          <button id="save-active-markets">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span id="active-markets-note" class="muted">At least one market must remain active.</span>
         </div>
       </section>
@@ -350,7 +351,8 @@ root.innerHTML = `
         <div class="actions">
           <button id="candle-defaults" class="secondary">Use defaults</button>
           <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
-          <button id="save-candle-timeframes">Save & restart</button>
+          <button id="save-candle-timeframes">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span class="muted">Preset adds 1s/5s/1m without changing markets, retention or chart visibility.</span>
         </div>
       </section>
@@ -367,7 +369,8 @@ root.innerHTML = `
         <div id="chart-timeframes-grid" class="market-toggle-grid"></div>
         <div class="actions">
           <button id="chart-defaults" class="secondary">Use defaults</button>
-          <button id="save-chart-timeframes">Save & restart</button>
+          <button id="save-chart-timeframes">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span class="muted">Hiding an interval does not stop recording.</span>
         </div>
       </section>
@@ -989,7 +992,7 @@ function renderDatedDatasets(): void {
   const size = (n: number) => formatStorageBytes(n);
   const partial = !full.complete || full.stale || full.dated_market_data_truncated;
   const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
-  const manual = latestStorageInventory?.manual_actions_enabled ?? latestStorageInventory?.actions_enabled ?? false;
+  const manual = (latestStorageReceipt?.manual_actions_enabled ?? latestStorageReceipt?.actions_enabled ?? false) && !latestStorageReceipt?.manual_pending && !storageMutationPending;
   target.innerHTML = `<p class="muted">All symbols · allocated bytes · ${partial ? 'Partial or stale' : 'Fresh inventory'}. Date labels are UTC partitions, not proof of safe deletion. Unclassified/undated storage files: ${size(full.undated_storage_allocated_bytes ?? 0)}.</p>
     <p>${invalidRange ? 'Invalid date range' : `${rows.length} dates; showing up to 120. Select a narrower date range to see more.`}</p>
     <table class="storage-table"><thead><tr><th>UTC date</th><th>Core</th><th>Other candles</th><th>Raw</th><th>Options</th><th>SYN+ journal</th><th>Archives</th></tr></thead><tbody>
@@ -1469,10 +1472,11 @@ async function loadStorageReceipt(): Promise<void> {
   const generation = ++receiptGeneration;
   try {
     const receipt = await api.storageOperation();
-    if (generation === receiptGeneration) renderStorageReceipt(receipt);
+    if (generation === receiptGeneration) { renderStorageReceipt(receipt); renderDatedDatasets(); }
   } catch (error) {
     if (generation !== receiptGeneration) return;
     latestStorageReceipt = undefined;
+    renderDatedDatasets();
     document.querySelector<HTMLButtonElement>('#recycle-storage')!.disabled = true;
     document.getElementById('recycle-storage-status')!.textContent = 'Cleanup status unavailable: ' + (error as Error).message;
   }
@@ -1582,12 +1586,11 @@ document.querySelector('#storage-dated-datasets')!.addEventListener('click', asy
   try {
     await api.removeStorageDay(scope, date, scope);
     toast('Removal queued. Refresh storage to verify reclaimed bytes.');
-    await loadStorageDays(latestStorageInventory?.symbol ?? undefined);
   } catch (error) {
     toast((error as Error).message, true);
   } finally {
     storageMutationPending = false;
-    button.disabled = false;
+    await loadStorageReceipt();
   }
 });
 
@@ -1848,9 +1851,11 @@ function selectedChartTimeframes() {
   ).map((input) => input.value);
 }
 
+let historyRepairSubmitting = false;
 function renderHistoricalRepairStatus(response: HistoricalRepairStatusResponse) {
   const status = document.querySelector<HTMLDivElement>('#historical-repair-status')!;
   if (!response.ok || !response.body) {
+    document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach(button => { button.disabled = true; });
     status.innerHTML = `
       <div><span>Status</span>${badge(false, 'UNAVAILABLE')}</div>
       <div><span>Reason</span><strong>${storageEscape(response.error ?? 'History repair status unavailable')}</strong></div>
@@ -1859,6 +1864,7 @@ function renderHistoricalRepairStatus(response: HistoricalRepairStatusResponse) 
   }
 
   const body = response.body;
+  document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach(button => { button.disabled = Boolean(body.running) || historyRepairSubmitting; });
   const last = body.last_result;
   const totals = { scanned: 0, missing: 0, corrected: 0, unchanged: 0 };
   for (const market of last?.markets ?? []) {
@@ -2054,6 +2060,7 @@ function escapeIndicatorText(value: string): string {
     .replace(/'/g, '&#039;');
 }
 
+let editingIndicatorRevision: number | undefined;
 let cachedIndicatorCatalog: { indicators: CustomIndicator[]; revision: number } = { indicators: [], revision: 0 };
 
 // Render small self-contained SVGs, not glyph fonts, so actions stay aligned
@@ -2129,6 +2136,7 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
 
       if (action === 'edit') {
         fillCustomIndicatorForm(indicator);
+        editingIndicatorRevision = revision;
         revealIndicatorEditor();
         return;
       }
@@ -2136,11 +2144,11 @@ function renderCustomIndicators(indicators: CustomIndicator[], revision: number)
       try {
         if (action === 'toggle') {
           if (indicator.kind === 'indie-v5') return;
-          await api.updateCustomIndicator(id, { enabled: !indicator.enabled });
+          await api.updateCustomIndicator(id, { enabled: !indicator.enabled }, revision);
           toast(`${indicator.name} ${indicator.enabled ? 'disabled' : 'enabled'}`);
         } else if (action === 'delete') {
           if (!window.confirm(`Delete ${indicator.name}?`)) return;
-          await api.deleteCustomIndicator(id);
+          await api.deleteCustomIndicator(id, revision);
           toast(`${indicator.name} deleted`);
           fillCustomIndicatorForm();
         }
@@ -2337,10 +2345,11 @@ document.querySelector<HTMLFormElement>('#custom-indicator-form')!.addEventListe
   const indicator = customIndicatorFromForm(form);
   try {
     if (editingId) {
-      await api.updateCustomIndicator(editingId, indicator);
+      if (editingIndicatorRevision === undefined) throw new Error('Reload the indicator before editing.');
+      await api.updateCustomIndicator(editingId, indicator, editingIndicatorRevision);
       toast(`${indicator.name} updated`);
     } else {
-      await api.createCustomIndicator(indicator);
+      await api.createCustomIndicator(indicator, cachedIndicatorCatalog.revision);
       toast(`${indicator.name} added`);
     }
     fillCustomIndicatorForm();
@@ -2473,7 +2482,7 @@ document.querySelector('#candle-core-profile')!.addEventListener('click', () => 
       input.dispatchEvent(new Event('change'));
     }
   }
-  toast('Preset selected. Review and Save & restart.');
+  toast('Preset selected. Review and save settings. This adds core intervals; it does not disable higher timeframes.');
 });
 document.querySelector('#save-candle-timeframes')!.addEventListener('click', async () => {
   try {
@@ -2482,11 +2491,7 @@ document.querySelector('#save-candle-timeframes')!.addEventListener('click', asy
     if (!candleVersion) throw new Error('Reload candle settings before saving.');
     const saved = await api.saveCandleTimeframes(selectedCandleTimeframes(), disabled, candleVersion);
     candleVersion = undefined;
-    const result = await api.service('restart');
-    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
-    toast(
-      `Candle timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
-    );
+    toast(`Candle timeframes saved: ${saved.enabled.join(', ')}. Restart from System Health to activate.`);
     await loadCandleTimeframes();
     await loadChartTimeframes();
     await refresh();
@@ -2520,11 +2525,7 @@ document.querySelector('#save-chart-timeframes')!.addEventListener('click', asyn
     if (!chartVersion) throw new Error('Reload chart settings before saving.');
     const saved = await api.saveChartTimeframes(enabled, chartVersion);
     chartVersion = undefined;
-    const result = await api.service('restart');
-    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
-    toast(
-      `Chart display timeframes saved: ${saved.enabled.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
-    );
+    toast(`Chart display timeframes saved: ${saved.enabled.join(', ')}. Restart from System Health to activate.`);
     await loadChartTimeframes();
     await refresh();
   } catch (error) {
@@ -2534,6 +2535,8 @@ document.querySelector('#save-chart-timeframes')!.addEventListener('click', asyn
 document.querySelector('#refresh-history-repair')!.addEventListener('click', () => void loadHistoricalRepairStatus());
 document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((button) => {
   button.addEventListener('click', async () => {
+    if (historyRepairSubmitting) return;
+    historyRepairSubmitting = true;
     const days = Number(button.dataset.historyDays) as 3 | 7 | 15 | 30;
     document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((item) => {
       item.disabled = true;
@@ -2551,9 +2554,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((but
       toast((error as Error).message, true);
       await loadHistoricalRepairStatus();
     } finally {
-      document.querySelectorAll<HTMLButtonElement>('[data-history-days]').forEach((item) => {
-        item.disabled = false;
-      });
+      historyRepairSubmitting = false;
+      await loadHistoricalRepairStatus();
     }
   });
 });
@@ -2581,17 +2583,18 @@ document.querySelector('#save-active-markets')!.addEventListener('click', async 
     if (!activeMarketsVersion) throw new Error('Reload market settings before saving.');
     const saved = await api.saveActiveMarkets(active, activeMarketsVersion);
     activeMarketsVersion = undefined;
-    const result = await api.service('restart');
-    const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
-    toast(
-      `Active markets saved: ${saved.active.join(', ')}. Restart ${queued ? 'queued; verify System Health' : 'command returned; verify System Health'}.`,
-    );
+    toast(`Active markets saved: ${saved.active.join(', ')}. Restart from System Health to activate.`);
     await loadActiveMarkets();
-  await loadOKXGold();
     await refresh();
   } catch (error) {
     toast((error as Error).message, true);
   }
+});
+document.querySelectorAll<HTMLButtonElement>('[data-open-runtime]').forEach(button => {
+  button.addEventListener('click', () => {
+    document.querySelector<HTMLButtonElement>('[data-ops-nav="runtime"]')?.click();
+    toast('Use Restart in System Health to apply saved configuration. Verify the operation receipt.');
+  });
 });
 document.querySelector('#copy-cron')!.addEventListener('click', async () => {
   const command = document.querySelector<HTMLElement>('#cron-command')!.textContent?.trim() ?? '';
@@ -2741,6 +2744,7 @@ function loadSelectedView(): void {
   void Promise.allSettled(jobs);
 }
 
+pollPage('candles', 5000, async () => { if (!historyRepairSubmitting) await loadHistoricalRepairStatus(); });
 pollPage('runtime', 5000, async () => {
   if (runtimeCommandPending) return;
   try { renderStatus(await api.status()); } catch (error) {

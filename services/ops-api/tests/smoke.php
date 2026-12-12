@@ -693,4 +693,48 @@ $selected = OpsConfig::fromEnvironment();
 expect(realpath($selected->helperPath) === realpath($staged . '/private/deploy/qnext-ops-user'), 'active release helper takes precedence');
 unlink($flatRoot . '/current');
 
+// Verify stale indicator edits/deletes do not overwrite a newer revision.
+$flatController->createCustomIndicator(['id' => 'indie-example', 'name' => 'Indie revision fixture',
+    'kind' => 'indie-v5', 'enabled' => false, 'script' => $indieSource]);
+$indicatorBefore = $flatController->customIndicators();
+$indicatorChanged = $flatController->updateCustomIndicator('indie-example', ['description' => 'new description', 'expected_revision' => $indicatorBefore['revision']]);
+$rejected = false;
+try { $flatController->deleteCustomIndicator('indie-example', $indicatorBefore['revision']); }
+catch (RuntimeException $error) { $rejected = str_contains($error->getMessage(), 'reload'); }
+expect($rejected && $flatController->customIndicators()['revision'] === $indicatorChanged['revision'], 'stale indicator delete must preserve newer revision');
+
+// Direct-mode receipts distinguish a legacy command return from a verified result.
+$directRoot = $flatRoot . '/direct-receipt-fixture';
+mkdir($directRoot, 0750, true);
+$helper = $directRoot . '/fixture-helper';
+file_put_contents($helper, "#!/bin/bash\necho active\n");
+$direct = new ServiceControl($helper, [], $directRoot . '/request', $directRoot . '/desired', $directRoot . '/heartbeat');
+if ($direct->processControlAvailable()) {
+    $oldDirect = $direct->run('restart');
+    expect($oldDirect['ok'] && $oldDirect['operation']['state'] === 'UNVERIFIED', 'legacy direct helper must not imply verified execution');
+    file_put_contents($helper, "#!/bin/bash\necho QNEXT_CONTROL_VERIFIED\n");
+    $newDirect = $direct->run('start');
+    expect($newDirect['operation']['state'] === 'SUCCEEDED' && $direct->operation() === $newDirect['operation'], 'verified direct helper receipt persists');
+    file_put_contents($helper, "#!/bin/bash\nexit 4\n");
+    $failedDirect = $direct->run('stop');
+    expect(!$failedDirect['ok'] && $direct->operation()['state'] === 'FAILED', 'failed direct operation remains visible');
+}
+
+// The watchlist changes only the existing bounded historical polling lane.
+$minute = $flatController->minuteWatchlist();
+$stock = ['symbol' => 'RELIANCE', 'name' => 'Reliance Industries', 'provider_key' => 'NSE_EQ|INE002A01018'];
+$savedMinute = $flatController->saveMinuteWatchlist(['expected_version' => $minute['version'], 'enabled' => true, 'symbols' => [$stock]]);
+expect($savedMinute['enabled'] === true && $savedMinute['symbols'] === [$stock], 'NSE minute watchlist persists');
+foreach ([
+    ['expected_version' => $minute['version'], 'enabled' => false, 'symbols' => []],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [$stock, $stock]],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [['symbol' => 'SENSEX', 'name' => 'Sensex', 'provider_key' => 'BSE_INDEX|SENSEX']]],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [['symbol' => 'BANKNIFTY', 'name' => 'Bank Nifty', 'provider_key' => 'NSE_INDEX|Nifty Bank']]],
+] as $badMinute) {
+    $rejected = false;
+    try { $flatController->saveMinuteWatchlist($badMinute); } catch (RuntimeException $error) { $rejected = true; }
+    expect($rejected && $flatController->minuteWatchlist() === $savedMinute, 'invalid minute watchlist must preserve saved config');
+}
+$offMinute = $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => false, 'symbols' => [$stock]]);
+expect($offMinute['enabled'] === false && $offMinute['symbols'] === [$stock], 'disable preserves watchlist');
 echo "QNext Ops API smoke: PASS\n";

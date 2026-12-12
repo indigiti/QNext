@@ -82,6 +82,22 @@ def main():
                                    "log_keep_days": 30, "quant_quarantine_days": None,
                                    "lab_quarantine_days": None, "warning_percent": 80,
                                    "critical_percent": 90}}
+            elif name == "/minute-watchlist":
+                if request.method == "PUT":
+                    submitted = request.post_data_json
+                    assert submitted["expected_version"] == "minute-fixture"
+                    assert submitted["enabled"] is True and submitted["symbols"] == [
+                        {"symbol": "RELIANCE", "name": "Reliance Industries", "provider_key": "NSE_EQ|INE002A01018"}
+                    ]
+                    data = {"version": "minute-saved", "enabled": True, "symbols": submitted["symbols"],
+                            "max_symbols": 12, "activation": "restart_required"}
+                else:
+                    data = {"version": "minute-fixture", "enabled": False, "symbols": [],
+                            "max_symbols": 12, "activation": "restart_required"}
+            elif name.startswith("/instrument-search/NSE/"):
+                data = {"instruments": [{"name": "Reliance Industries", "exchange": "NSE", "segment": "NSE_EQ",
+                                         "trading_symbol": "RELIANCE", "instrument_key": "NSE_EQ|INE002A01018", "instrument_type": "EQ"}],
+                        "page": {"page_number": 1, "total_pages": 1, "total_records": 1}, "observed_at": stamp}
             elif name == "/config-snapshot":
                 data = {"config": {"timeframes": ["1m"], "nifty": {}, "synthetic": {}}, "version": "fixture"}
             elif name == "/active-markets":
@@ -144,6 +160,18 @@ def main():
                              "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
                              "jobs", "audit", "diagnostics", "settings", "security", "dashboard"]:
                     navigate(view)
+                navigate("symbols")
+                panel = page.locator("#indian-instrument-search")
+                panel.locator("summary").click()
+                expect(panel.locator('[data-minute="enabled"]')).to_be_enabled()
+                panel.locator('input[type="search"]').fill("RELIANCE")
+                panel.locator('form button').click()
+                panel.get_by_role("button", name="Add to 1m").click()
+                panel.locator('[data-minute="enabled"]').check()
+                panel.locator('[data-minute="save"]').click()
+                expect(panel.locator('[data-minute="status"]')).to_contain_text("Watchlist saved")
+                assert ("/minute-watchlist", "PUT") in calls
+                assert calls.count(("/service/restart", "POST")) == 1
                 browser.close()
         finally:
             server.shutdown()

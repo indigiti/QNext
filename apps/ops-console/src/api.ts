@@ -483,18 +483,28 @@ export type DirectFeed = {
 export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
 export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string }[] };
 
+export type MinuteSymbol = {symbol: string; name: string; provider_key: string};
+export type MinuteWatchlist = {version: string; enabled: boolean | null; symbols: MinuteSymbol[]; max_symbols: number; activation: 'restart_required'};
+
 export type InstrumentSearchRow = {name:string; exchange:string; segment:string; trading_symbol:string; instrument_key:string; instrument_type:string};
 export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{page_number:number;total_pages:number;total_records:number}; observed_at:string};
+
+// Coalesce only concurrent read-only telemetry on the same authenticated
+// browser transport. Never cache results or join mutations/credential flows.
+const sharedReads = new Map<string, Promise<unknown>>();
+const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair']);
 
 export class OpsAPI {
   private readonly base: string;
   private readonly token?: string;
   private readonly fetcher: typeof fetch;
+  private readonly sharedTransport: boolean;
 
   constructor(options: APIOptions = {}) {
     this.base = (options.base ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
     this.token = options.token;
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    this.sharedTransport = !options.fetcher && !options.token;
     if (this.token) restoreAdminSession();
   }
 
@@ -537,6 +547,16 @@ export class OpsAPI {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  }
+
+  minuteWatchlist(): Promise<MinuteWatchlist> {
+    return this.request('/minute-watchlist');
+  }
+
+  saveMinuteWatchlist(config: MinuteWatchlist, enabled: boolean): Promise<MinuteWatchlist> {
+    return this.request('/minute-watchlist', {method: 'PUT', body: JSON.stringify({
+      expected_version: config.version, enabled, symbols: config.symbols,
+    })});
   }
 
   instrumentSearch(exchange: string, query: string, page: number): Promise<InstrumentSearchResult> {
@@ -631,7 +651,7 @@ export class OpsAPI {
   }
 
   feedStatus(): Promise<FeedStatusResponse> {
-    return this.request<FeedStatusResponse>('/feed-status', { signal: AbortSignal.timeout(10_000) });
+    return this.request<FeedStatusResponse>('/feed-status');
   }
 
   backendPerformanceReport(): Promise<BackendPerformanceReport> {
@@ -694,23 +714,24 @@ export class OpsAPI {
     return this.request<CustomIndicatorCatalog>('/custom-indicators');
   }
 
-  createCustomIndicator(indicator: CustomIndicator): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
+  createCustomIndicator(indicator: CustomIndicator, expectedRevision?: number): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
     return this.request('/custom-indicators', {
       method: 'POST',
-      body: JSON.stringify(indicator),
+      body: JSON.stringify({ ...indicator, expected_revision: expectedRevision }),
     });
   }
 
-  updateCustomIndicator(id: string, indicator: Partial<CustomIndicator>): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
+  updateCustomIndicator(id: string, indicator: Partial<CustomIndicator>, expectedRevision?: number): Promise<{ saved: boolean; revision: number; indicator: CustomIndicator }> {
     return this.request(`/custom-indicators/${encodeURIComponent(id)}`, {
       method: 'PUT',
-      body: JSON.stringify(indicator),
+      body: JSON.stringify({ ...indicator, expected_revision: expectedRevision }),
     });
   }
 
-  deleteCustomIndicator(id: string): Promise<{ deleted: boolean; revision: number; id: string }> {
+  deleteCustomIndicator(id: string, expectedRevision?: number): Promise<{ deleted: boolean; revision: number; id: string }> {
     return this.request(`/custom-indicators/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      body: expectedRevision === undefined ? undefined : JSON.stringify({ expected_revision: expectedRevision }),
     });
   }
 
@@ -802,11 +823,34 @@ export class OpsAPI {
       headers,
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : 15_000)),
+      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : path === '/feed-status' ? 10_000 : 15_000)),
     });
   }
 
-  async request<T>(
+  async request<T>(path: string, init: RequestInit = {}, includeToken = true): Promise<T> {
+    if (init.method && init.method !== 'GET' && init.method !== 'HEAD') {
+      // A read started before a mutation cannot serve its post-mutation
+      // verification. Clear references, not the requests themselves.
+      const invalidate = () => {
+        for (const key of sharedReads.keys()) if (key.startsWith(this.base + '|')) sharedReads.delete(key);
+      };
+      invalidate();
+      try { return await this.executeRequest<T>(path, init, includeToken); }
+      finally { invalidate(); }
+    }
+    if (!this.sharedTransport || !includeToken || authRejected || Object.keys(init).length !== 0 || !coalescedRoutes.has(path)) {
+      return this.executeRequest<T>(path, init, includeToken);
+    }
+    const key = this.base + '|' + path;
+    const existing = sharedReads.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = this.executeRequest<T>(path, init, includeToken);
+    sharedReads.set(key, pending);
+    try { return await pending; }
+    finally { if (sharedReads.get(key) === pending) sharedReads.delete(key); }
+  }
+
+  private async executeRequest<T>(
     path: string,
     init: RequestInit = {},
     includeToken = true,

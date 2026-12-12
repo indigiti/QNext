@@ -18,8 +18,8 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   panel.innerHTML = `
     <summary>OKX — discover and manage additional symbols</summary>
     <p class="muted">5s / 1m protected. 1s optional. Save settings, then restart from service controls. History is not removed.</p>
-    <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Discovered contracts <select data-direct="catalog"></select></label><button type="button" data-direct="add">Add</button></div>
-    <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Enabled</th><th>1s</th><th>Remove config</th></tr></thead><tbody data-direct="rows"></tbody></table></div>
+    <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Discovered contracts <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
+    <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Desired enabled</th><th>Recent data</th><th>1s</th><th>Remove config</th></tr></thead><tbody data-direct="rows"></tbody></table></div>
     <div class="universal-tabs"><button type="button" data-direct="on">Enable all</button><button type="button" data-direct="off">Disable all</button><button type="button" data-direct="save">Save settings</button><button type="button" data-direct="reload" class="secondary">Reload</button></div>
     <p data-direct="status" role="status" class="muted">Open to load settings.</p>`;
   host.append(panel);
@@ -27,14 +27,16 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   let config: DirectFeedConfig | undefined;
   let catalog: DirectCatalog | undefined;
   let busy = false, dirty = false, loaded = false;
+  let recent: Record<string, number> = {};
   const status = (message: string) => {get('status').textContent = message;};
   const select = get<HTMLSelectElement>('catalog');
   const search = get<HTMLInputElement>('search');
   function render(): void {
-    const previous = select.value;
+    const previous = new Set(Array.from(select.selectedOptions, option => option.value));
     const results = config && catalog ? availableDirectSymbols(catalog, config, search.value) : [];
     select.replaceChildren(...results.map(row => new Option(row.instrument_id, row.instrument_id)));
-    if (results.some(row => row.instrument_id === previous)) select.value = previous;
+    for (const option of Array.from(select.options)) option.selected = previous.has(option.value);
+    if (!select.selectedOptions.length && select.options.length) select.options[0].selected = true;
     select.disabled = busy || !results.length;
     search.disabled = busy || !catalog;
     get<HTMLButtonElement>('add').disabled = busy || !config || !results.length || config.feeds.length >= config.max_feeds;
@@ -49,6 +51,12 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
         input.setAttribute('aria-label', feed.instrument_id + ' ' + key);
         input.onchange = () => {feed[key] = input.checked; changed();};
         cell.append(input); row.append(cell);
+        if (key === 'enabled') {
+          const observed = document.createElement('td');
+          const at = recent[feed.instrument_id];
+          observed.textContent = at ? (Date.now() - at <= 30000 ? 'Recent events' : 'Last event ' + new Date(at).toLocaleString()) : 'Not observed';
+          row.append(observed);
+        }
       }
       const cell = document.createElement('td'), button = document.createElement('button');
       button.type = 'button'; button.textContent = 'Remove'; button.disabled = busy;
@@ -66,7 +74,13 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
     if (busy || (dirty && !window.confirm('Discard unsaved direct feed changes?'))) return;
     busy = true; render(); status('Loading configuration and exchange metadata…');
     try {
-      const [settings, discovery] = await Promise.allSettled([api.directFeeds(), api.directCatalog()]);
+      const [settings, discovery, feed] = await Promise.allSettled([api.directFeeds(), api.directCatalog(), api.feedStatus()]);
+      recent = {};
+      if (feed.status === 'fulfilled' && feed.value.ok) {
+        for (const [id, sample] of Object.entries(feed.value.body?.telemetry?.instruments ?? {})) {
+          if (typeof sample.last_received_time_ms === 'number') recent[id] = sample.last_received_time_ms;
+        }
+      }
       config = settings.status === 'fulfilled' ? settings.value : undefined;
       catalog = discovery.status === 'fulfilled' ? discovery.value : undefined;
       dirty = false; loaded = true;
@@ -79,7 +93,13 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   get('reload').onclick = () => void load();
   get('add').onclick = () => {
     if (!config || !catalog) return;
-    const next = addDirectSymbol(config, catalog, select.value);
+    const ids = Array.from(select.selectedOptions, option => option.value);
+    if (!ids.length) { status('Select at least one contract.'); return; }
+    if (ids.length > config.max_feeds - config.feeds.length) {
+      status('Selection exceeds remaining adapter capacity. Select fewer contracts. No change saved.'); return;
+    }
+    let next = config;
+    for (const id of ids) next = addDirectSymbol(next, catalog, id);
     if (next !== config) {config = next; changed();}
   };
   for (const name of ['on','off']) get(name).onclick = () => {

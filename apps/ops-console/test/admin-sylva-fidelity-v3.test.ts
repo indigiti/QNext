@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const shell = readFileSync(new URL('../src/admin-shell.ts', import.meta.url), 'utf8');
-const styling = readFileSync(new URL('../src/admin-sylva-v3.css', import.meta.url), 'utf8');
+const styling = readFileSync(new URL('../src/admin-workspaces.css', import.meta.url), 'utf8').split('/* Workspace rules, cascade section 3 */')[1].split('/* Workspace rules, cascade section ')[0];
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
 const themeEntry = readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8');
 const theme = readFileSync(new URL('../../shared/theme.ts', import.meta.url), 'utf8');
@@ -33,7 +33,7 @@ describe('QNext sidebar and dashboard screenshot fidelity without copied CRM cod
   });
 
   it('creates a rounded floating and independently scrolling desktop navigation', () => {
-    expect(shell).toContain("import './admin-sylva-v3.css'");
+    expect(shell).toContain("import './admin-workspaces.css'");
     expect(styling).toContain('height: calc(100dvh - 24px)');
     expect(styling).toContain('margin: 12px 0 12px 12px');
     expect(styling).toContain('border-radius: 24px');

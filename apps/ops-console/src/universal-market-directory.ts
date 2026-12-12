@@ -5,8 +5,7 @@ import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, mar
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
-const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher: (input, init) =>
-  fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) });
+const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase });
 let tab: Tab = 'exchanges';
 let rows: Record<Tab, DirectoryRow[]> = {exchanges: [], providers: [], symbols: []};
 let page = 0;

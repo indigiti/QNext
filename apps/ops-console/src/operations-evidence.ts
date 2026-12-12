@@ -1,5 +1,5 @@
 import { OpsAPI } from './api';
-const api = new OpsAPI({base:window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher:(input,init) => fetch(input,{...init,signal:AbortSignal.timeout(10000)})});
+const api = new OpsAPI({base:window.__QNEXT_OPS_CONFIG__?.apiBase});
 export function installEvidencePages(grid: HTMLElement) {
   for (const [id,title] of [['jobs','Operations & scheduled jobs'],['audit','Audit log']]) {
     const panel = document.createElement('section');

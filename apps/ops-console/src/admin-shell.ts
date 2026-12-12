@@ -1,8 +1,5 @@
 import './admin-shell.css';
-import './admin-sylva.css';
-import './admin-sylva-v2.css';
-import './admin-sylva-v3.css';
-import './admin-all-screens.css';
+import './admin-workspaces.css';
 import { installMarketDirectory, refreshMarketDirectory, selectDirectoryPage } from './universal-market-directory';
 import './universal-console.css';
 import { installScreenPages, syncScreenPageSections } from './admin-screens';

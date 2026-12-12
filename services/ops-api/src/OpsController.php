@@ -426,6 +426,67 @@ final class OpsController
         return $this->managedDirectFeeds()->save($payload);
     }
 
+    private function minuteWatchlistSnapshot(array $config): array
+    {
+        return ['version' => $this->configVersion($config), 'enabled' => $config['nse_1m_enabled'] ?? null,
+            'symbols' => $config['nse_1m_symbols'] ?? [], 'max_symbols' => 12, 'activation' => 'restart_required'];
+    }
+
+    public function minuteWatchlist(): array
+    {
+        return $this->minuteWatchlistSnapshot($this->getConfig());
+    }
+
+    public function saveMinuteWatchlist(array $payload): array
+    {
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            $config = $this->readConfigUnlocked();
+            if (!is_string($payload['expected_version'] ?? null)
+                || !hash_equals($this->configVersion($config), $payload['expected_version'])) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
+            $symbols = $payload['symbols'] ?? null;
+            if (!is_bool($payload['enabled'] ?? null) || !is_array($symbols) || !array_is_list($symbols) || count($symbols) > 12) {
+                throw new RuntimeException('Minute watchlist requires an enable setting and at most 12 symbols');
+            }
+            // Mirror Market Core validation, including the legacy core defaults.
+            $ids = []; $keys = [];
+            if (!empty($config['markets']) && is_array($config['markets'])) {
+                foreach ($config['markets'] as $market) {
+                    $ids[strtoupper((string) ($market['underlying']['instrument_id'] ?? ''))] = true;
+                    $keys[(string) ($market['underlying']['provider_key'] ?? '')] = true;
+                }
+            } else {
+                foreach (['BANKNIFTY' => 'Nifty Bank', 'MIDCPNIFTY' => 'NIFTY MID SELECT', 'FINNIFTY' => 'Nifty Fin Service'] as $ticker => $name) {
+                    $ids['NSE:' . $ticker] = true; $keys['NSE_INDEX|' . $name] = true;
+                }
+                $ids[strtoupper((string) ($config['nifty']['instrument_id'] ?? 'NSE:NIFTY50'))] = true;
+                $keys[(string) ($config['nifty']['provider_key'] ?? 'NSE_INDEX|Nifty 50')] = true;
+                $ids['BSE:SENSEX'] = $ids['BSE:BANKEX'] = true;
+                $keys['BSE_INDEX|SENSEX'] = $keys['BSE_INDEX|BANKEX'] = true;
+            }
+            $validated = [];
+            foreach ($symbols as $row) {
+                if (!is_array($row) || !is_string($row['symbol'] ?? null) || !is_string($row['name'] ?? null)
+                    || !is_string($row['provider_key'] ?? null)) throw new RuntimeException('Invalid minute symbol');
+                $symbol = strtoupper(trim($row['symbol']));
+                $name = trim($row['name']);
+                $key = trim($row['provider_key']);
+                if (!preg_match('/^[A-Z0-9_.&-]{1,32}$/D', $symbol) || $name === '' || strlen($name) > 120
+                    || !preg_match('/^NSE_(?:EQ|INDEX)\\|[^\\r\\n\\x00]{1,128}$/D', $key)
+                    || trim(explode('|', $key, 2)[1]) === '' || isset($ids['NSE:' . $symbol]) || isset($keys[$key])) {
+                    throw new RuntimeException('Invalid, duplicate or core minute-watchlist instrument');
+                }
+                $ids['NSE:' . $symbol] = $keys[$key] = true;
+                $validated[] = ['symbol' => $symbol, 'name' => $name, 'provider_key' => $key];
+            }
+            $config['nse_1m_symbols'] = $validated;
+            $config['nse_1m_enabled'] = $payload['enabled'];
+            AtomicFile::writeJson($this->config->configPath(), $config);
+            return $this->minuteWatchlistSnapshot($config);
+        });
+    }
+
     public function marketActivation(): array
     {
         $available = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX'];
@@ -711,117 +772,137 @@ final class OpsController
 
     public function customIndicators(): array
     {
-        $catalog = $this->loadIndicatorCatalog();
-        $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
+        return AtomicFile::withLock($this->config->indicatorCatalogPath(), function (): array {
+            $catalog = $this->loadIndicatorCatalog();
+            $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
 
-        return [
-            'schema' => 'QNEXT.INDICATORS/1',
-            'revision' => (int) ($catalog['revision'] ?? 0),
-            'kinds' => [
-                [
-                    'id' => 'pine-v6',
-                    'label' => 'Pine Script v6',
+            return [
+                'schema' => 'QNEXT.INDICATORS/1',
+                'revision' => (int) ($catalog['revision'] ?? 0),
+                'kinds' => [
+                    [
+                        'id' => 'pine-v6',
+                        'label' => 'Pine Script v6',
+                    ],
+                    [
+                        'id' => 'indie-v5',
+                        'label' => 'Indie Script v5 (source only)',
+                    ],
+                    [
+                        'id' => 'adaptive-ema-qalg',
+                        'label' => 'Adaptive EMA [QALG]',
+                    ],
                 ],
-                [
-                    'id' => 'indie-v5',
-                    'label' => 'Indie Script v5 (source only)',
-                ],
-                [
-                    'id' => 'adaptive-ema-qalg',
-                    'label' => 'Adaptive EMA [QALG]',
-                ],
-            ],
-            'indicators' => array_values($items),
-        ];
+                'indicators' => array_values($items),
+            ];
+        });
     }
 
     public function createCustomIndicator(array $payload): array
     {
-        $catalog = $this->loadIndicatorCatalog();
-        $indicator = $this->validateIndicator($payload);
-        $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
+        return AtomicFile::withLock($this->config->indicatorCatalogPath(), function () use ($payload): array {
+            $catalog = $this->loadIndicatorCatalog();
+            $this->assertIndicatorRevision($catalog, $payload['expected_revision'] ?? null);
+            unset($payload['expected_revision']);
+            $indicator = $this->validateIndicator($payload);
+            $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
 
-        foreach ($items as $existing) {
-            if (is_array($existing) && ($existing['id'] ?? null) === $indicator['id']) {
-                throw new RuntimeException('custom indicator id already exists');
+            foreach ($items as $existing) {
+                if (is_array($existing) && ($existing['id'] ?? null) === $indicator['id']) {
+                    throw new RuntimeException('custom indicator id already exists');
+                }
             }
-        }
 
-        $items[] = $indicator;
-        $catalog['indicators'] = array_values($items);
-        $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
-        $this->writeIndicatorCatalog($catalog);
+            $items[] = $indicator;
+            $catalog['indicators'] = array_values($items);
+            $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
+            $this->writeIndicatorCatalog($catalog);
 
-        return [
-            'saved' => true,
-            'revision' => $catalog['revision'],
-            'indicator' => $indicator,
-        ];
+            return [
+                'saved' => true,
+                'revision' => $catalog['revision'],
+                'indicator' => $indicator,
+            ];
+        });
     }
 
     public function updateCustomIndicator(string $id, array $payload): array
     {
-        $catalog = $this->loadIndicatorCatalog();
-        $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
-        $found = false;
-        $updated = null;
+        return AtomicFile::withLock($this->config->indicatorCatalogPath(), function () use ($id, $payload): array {
+            $catalog = $this->loadIndicatorCatalog();
+            $this->assertIndicatorRevision($catalog, $payload['expected_revision'] ?? null);
+            unset($payload['expected_revision']);
+            $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
+            $found = false;
+            $updated = null;
 
-        foreach ($items as $index => $existing) {
-            if (!is_array($existing) || ($existing['id'] ?? null) !== $id) {
-                continue;
+            foreach ($items as $index => $existing) {
+                if (!is_array($existing) || ($existing['id'] ?? null) !== $id) {
+                    continue;
+                }
+
+                $candidate = array_replace_recursive($existing, $payload);
+                $candidate['id'] = $id;
+                $updated = $this->validateIndicator($candidate);
+                $items[$index] = $updated;
+                $found = true;
+                break;
             }
 
-            $candidate = array_replace_recursive($existing, $payload);
-            $candidate['id'] = $id;
-            $updated = $this->validateIndicator($candidate);
-            $items[$index] = $updated;
-            $found = true;
-            break;
-        }
+            if (!$found || $updated === null) {
+                throw new RuntimeException('custom indicator not found');
+            }
 
-        if (!$found || $updated === null) {
-            throw new RuntimeException('custom indicator not found');
-        }
+            $catalog['indicators'] = array_values($items);
+            $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
+            $this->writeIndicatorCatalog($catalog);
 
-        $catalog['indicators'] = array_values($items);
-        $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
-        $this->writeIndicatorCatalog($catalog);
-
-        return [
-            'saved' => true,
-            'revision' => $catalog['revision'],
-            'indicator' => $updated,
-        ];
+            return [
+                'saved' => true,
+                'revision' => $catalog['revision'],
+                'indicator' => $updated,
+            ];
+        });
     }
 
-    public function deleteCustomIndicator(string $id): array
+    public function deleteCustomIndicator(string $id, ?int $expectedRevision = null): array
     {
-        $catalog = $this->loadIndicatorCatalog();
-        $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
-        $remaining = [];
-        $deleted = false;
+        return AtomicFile::withLock($this->config->indicatorCatalogPath(), function () use ($id, $expectedRevision): array {
+            $catalog = $this->loadIndicatorCatalog();
+            $this->assertIndicatorRevision($catalog, $expectedRevision);
+            $items = is_array($catalog['indicators'] ?? null) ? $catalog['indicators'] : [];
+            $remaining = [];
+            $deleted = false;
 
-        foreach ($items as $existing) {
-            if (is_array($existing) && ($existing['id'] ?? null) === $id) {
-                $deleted = true;
-                continue;
+            foreach ($items as $existing) {
+                if (is_array($existing) && ($existing['id'] ?? null) === $id) {
+                    $deleted = true;
+                    continue;
+                }
+                $remaining[] = $existing;
             }
-            $remaining[] = $existing;
+
+            if (!$deleted) {
+                throw new RuntimeException('custom indicator not found');
+            }
+
+            $catalog['indicators'] = array_values($remaining);
+            $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
+            $this->writeIndicatorCatalog($catalog);
+
+            return [
+                'deleted' => true,
+                'revision' => $catalog['revision'],
+                'id' => $id,
+            ];
+        });
+    }
+
+    private function assertIndicatorRevision(array $catalog, mixed $expected): void
+    {
+        if ($expected !== null && (!is_int($expected) || $expected !== (int) ($catalog['revision'] ?? 0))) {
+            throw new RuntimeException('Indicator catalog changed; reload before saving');
         }
-
-        if (!$deleted) {
-            throw new RuntimeException('custom indicator not found');
-        }
-
-        $catalog['indicators'] = array_values($remaining);
-        $catalog['revision'] = ((int) ($catalog['revision'] ?? 0)) + 1;
-        $this->writeIndicatorCatalog($catalog);
-
-        return [
-            'deleted' => true,
-            'revision' => $catalog['revision'],
-            'id' => $id,
-        ];
     }
 
     private function configVersion(array $config): string

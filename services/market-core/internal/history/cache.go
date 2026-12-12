@@ -181,17 +181,15 @@ func (s *Store) cachedBarsFresh(
 		s.cache.mu.Unlock()
 		return nil, false, false, nil
 	}
+	// RAM-owned series can publish their immutable snapshot under the
+	// lock already held. SYN+ remains subject to external disk freshness.
+	if !externallyWrittenSeries(instrumentID) {
+		bars := series.snapshot()
+		s.cache.mu.Unlock()
+		return bars, true, true, nil
+	}
 	knownDisk := series.disk
 	s.cache.mu.Unlock()
-
-	// Index and standard INDEX-SYN candles are produced by this Market Core
-	// process; observeBar keeps those RAM series authoritative and avoids an
-	// fs stat/JSONL reload on every live final. SYN+ is the intentional
-	// exception because its chart history is appended by qnext-data-collector.
-	if !externallyWrittenSeries(instrumentID) {
-		bars, ok := s.cachedBars(day, key)
-		return bars, ok, ok, nil
-	}
 
 	currentDisk, err := s.dayFingerprint(instrumentID, timeframe, at)
 	if err != nil {

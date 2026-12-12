@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const shell = readFileSync(new URL('../src/admin-shell.ts', import.meta.url), 'utf8');
-const style = readFileSync(new URL('../src/admin-sylva-v2.css', import.meta.url), 'utf8');
+const style = readFileSync(new URL('../src/admin-workspaces.css', import.meta.url), 'utf8').split('/* Workspace rules, cascade section 2 */')[1].split('/* Workspace rules, cascade section ')[0];
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const router = readFileSync(new URL('../src/admin-router.ts', import.meta.url), 'utf8');
 

@@ -3,6 +3,8 @@ package history
 import (
 	"testing"
 	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
 )
 
 func TestLoadRangeFiltersCanonicalBars(t *testing.T) {
@@ -24,5 +26,35 @@ func TestLoadRangeFiltersCanonicalBars(t *testing.T) {
 	}
 	if bars[0].Close != 25102 || bars[1].Close != 25103 {
 		t.Fatalf("unexpected range: %+v", bars)
+	}
+}
+
+func TestCurrentDayRangeSnapshotRevisionAndIsolation(t *testing.T) {
+	store := New(t.TempDir())
+	base := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	store.cache.now = func() time.Time { return base }
+	bar := testBar(base, 25101, 0)
+	if err := store.AppendBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []domain.Bar {
+		t.Helper()
+		bars, err := store.LoadRange(bar.InstrumentID, bar.Timeframe, base, base.Add(time.Minute))
+		if err != nil || len(bars) != 1 {
+			t.Fatalf("range: %v, bars=%d", err, len(bars))
+		}
+		return bars
+	}
+	first := read()
+	first[0].Close = 0
+	if next := read(); next[0].Close != 25101 {
+		t.Fatal("caller mutated the cache snapshot")
+	}
+	corrected := testBar(base, 25102, 1)
+	if err := store.AppendBar(corrected); err != nil {
+		t.Fatal(err)
+	}
+	if next := read(); next[0].Close != 25102 {
+		t.Fatal("cache did not expose the corrected revision")
 	}
 }

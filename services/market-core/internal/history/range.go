@@ -19,7 +19,8 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		return nil, errors.New("from must be before to")
 	}
 
-	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	// UTC partitions always span 24 hours; no local DST arithmetic is needed.
+	day := from.Truncate(24 * time.Hour)
 	var result []domain.Bar
 	for day.Before(to) {
 		unlock, lockErr := retention.LockClosed(s.root, day, time.Now())
@@ -28,7 +29,7 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		}
 		var bars []domain.Bar
 		var err error
-		next := day.AddDate(0, 0, 1)
+		next := day.Add(24 * time.Hour)
 		// Keep live/current-day reads off the closed-session cache path.
 		if s.root == "" || instrumentID == "" || timeframe == "" {
 			bars, err = s.loadDay(instrumentID, timeframe, day, false)

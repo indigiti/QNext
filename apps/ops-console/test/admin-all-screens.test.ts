@@ -4,7 +4,7 @@ import { screenPlans } from '../src/admin-screens';
 
 const shell = readFileSync(new URL('../src/admin-shell.ts', import.meta.url), 'utf8');
 const scaffold = readFileSync(new URL('../src/admin-screens.ts', import.meta.url), 'utf8');
-const design = readFileSync(new URL('../src/admin-all-screens.css', import.meta.url), 'utf8');
+const design = readFileSync(new URL('../src/admin-workspaces.css', import.meta.url), 'utf8').split('/* Workspace rules, cascade section 4 */')[1].split('/* Workspace rules, cascade section ')[0];
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
 
@@ -37,7 +37,7 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(scaffold).not.toContain('replaceWith(');
     expect(scaffold).not.toContain('window.fetch(');
     expect(scaffold).not.toContain('WebSocket(');
-    expect(shell).toContain("import './admin-all-screens.css'");
+    expect(shell).toContain("import './admin-workspaces.css'");
     expect(shell).toContain("from './admin-screens'");
   });
 
