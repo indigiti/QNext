@@ -107,6 +107,9 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
     let emitted: AdaptiveEmaCalculation | undefined;
+    const emaId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'EMA', ordinal: 0});
+    const priceId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'Price', ordinal: 1});
+    const fillId = stableSeriesId({instanceId: prepared.instanceId, kind: 'fill', title: 'EMA Price Fill', ordinal: 0});
 
     const run = (skipUnchanged = false): void => {
       if (stopped) return;
@@ -116,19 +119,6 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         const settings = settingsFromInputs(values, defaults);
         const result = calculator.calculate(bars, settings);
         if (skipUnchanged && result === emitted) return;
-        const emaId = stableSeriesId({
-          instanceId: prepared.instanceId,
-          kind: 'line',
-          title: 'EMA',
-          ordinal: 0,
-        });
-        const priceId = stableSeriesId({
-          instanceId: prepared.instanceId,
-          kind: 'line',
-          title: 'Price',
-          ordinal: 1,
-        });
-
         const emaSeries: LineLikeSeries = {
           id: emaId,
           title: 'EMA',
@@ -171,12 +161,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         const upFill = colorWithOpacity(settings.upColor, 0.5);
         const downFill = colorWithOpacity(settings.downColor, 0.5);
         const fill: Fill = {
-          id: stableSeriesId({
-            instanceId: prepared.instanceId,
-            kind: 'fill',
-            title: 'EMA Price Fill',
-            ordinal: 0,
-          }),
+          id: fillId,
           paneId: '',
           fromSeriesId: emaId,
           toSeriesId: priceId,
@@ -185,6 +170,13 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           ),
         };
 
+        const barColors: NonNullable<IndicatorModel['barColors']> = [];
+        if (settings.colorBars) {
+          for (let i = 0; i < bars.length; i++) {
+            const trend = result.trend[i] ?? 0;
+            if (trend !== 0) barColors.push({time: bars[i]!.time, color: trend > 0 ? settings.upColor : settings.downColor});
+          }
+        }
         const model: IndicatorModel = {
           id: prepared.instanceId,
           title: definition.name,
@@ -195,16 +187,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           fills: [fill],
           backgrounds: [],
           priceLines: [],
-          barColors: settings.colorBars
-            ? bars.flatMap((bar, index) => {
-                const trend = result.trend[index] ?? 0;
-                if (trend === 0) return [];
-                return [{
-                  time: bar.time,
-                  color: trend > 0 ? settings.upColor : settings.downColor,
-                }];
-              })
-            : [],
+          barColors,
           inputs: schema,
           inputValues: { ...values },
         };
@@ -212,6 +195,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         // Keep immutable model times and calculation arrays; build the nine
         // diagnostic series only when a consumer reads plots. Never capture
         // mutable live bars for delayed context generation.
+        const times = bars.map(bar => bar.time);
         let plots: EngineContextSnapshot['plots'] | undefined;
         snapshot = {
           language: this.language,
@@ -224,64 +208,61 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           },
           get plots() {
             return plots ??= {
-            EMA: emaSeries.points.map((point) => ({
-              time: point.time,
-              value: point.value,
-            })),
-            PRICE: priceSeries.points.map((point, index) => ({
-              time: point.time,
+            EMA: times.map((time, index) => ({time, value: result.ema[index] ?? null})),
+            PRICE: times.map((time, index) => ({
+              time,
               value: result.source[index] ?? null,
             })),
-            ATR: priceSeries.points.map((point, index) => ({
-              time: point.time,
+            ATR: times.map((time, index) => ({
+              time,
               value: result.atr[index] ?? null,
             })),
-            STDDEV: priceSeries.points.map((point, index) => ({
-              time: point.time,
+            STDDEV: times.map((time, index) => ({
+              time,
               value: result.stddev[index] ?? null,
             })),
-            TREND: priceSeries.points.map((point, index) => ({
-              time: point.time,
+            TREND: times.map((time, index) => ({
+              time,
               value: result.trend[index] ?? 0,
             })),
-            EMA_DISTANCE_PCT: priceSeries.points.map((point, index) => {
+            EMA_DISTANCE_PCT: times.map((time, index) => {
               const price = result.source[index];
               const ema = result.ema[index];
               return {
-                time: point.time,
+                time,
                 value:
                   price !== undefined && ema !== undefined && ema !== 0
                     ? (price / ema) - 1
                     : null,
               };
             }),
-            EMA_SLOPE_PCT: priceSeries.points.map((point, index) => {
+            EMA_SLOPE_PCT: times.map((time, index) => {
               const current = result.ema[index];
               const previous = index > 0 ? result.ema[index - 1] : undefined;
               return {
-                time: point.time,
+                time,
                 value:
                   current !== undefined && previous !== undefined && previous !== 0
                     ? (current / previous) - 1
                     : null,
               };
             }),
-            ATR_PCT: priceSeries.points.map((point, index) => {
+            ATR_PCT: times.map((time, index) => {
               const price = result.source[index];
               const atr = result.atr[index];
               return {
-                time: point.time,
+                time,
                 value:
                   price !== undefined && price !== 0 && atr !== null && atr !== undefined
                     ? atr / price
                     : null,
               };
             }),
-            STDDEV_PCT: priceSeries.points.map((point, index) => {
+            STDDEV_PCT: times.map((time, index) => {
               const ema = result.ema[index];
               const stddev = result.stddev[index];
               return {
-                time: point.time,
+                time,
                 value:
                   ema !== undefined && ema !== 0 && stddev !== null && stddev !== undefined
                     ? stddev / ema
@@ -346,12 +327,13 @@ function calculateAdaptiveEmaSuffix(
   settings: AdaptiveEmaDefaults,
   start: number,
   previous?: AdaptiveEmaCalculation,
+  reuseMath = false,
 ): AdaptiveEmaCalculation {
-  const source = previous?.source.slice(0, start) ?? [];
-  for (let i = start; i < bars.length; i++) source.push(priceSourceValue(bars[i]!, settings.priceSource));
-  const ema = emaSeries(source, settings.emaLength, start, previous?.ema);
-  const stddev = rollingStdev(ema, settings.lookbackPeriod, start, previous?.stddev);
-  const atr = atrSeries(bars, settings.atrLength, start, previous?.atr);
+  const source = reuseMath ? previous!.source : previous?.source.slice(0, start) ?? [];
+  if (!reuseMath) for (let i = start; i < bars.length; i++) source.push(priceSourceValue(bars[i]!, settings.priceSource));
+  const ema = reuseMath ? previous!.ema : emaSeries(source, settings.emaLength, start, previous?.ema);
+  const stddev = reuseMath ? previous!.stddev : rollingStdev(ema, settings.lookbackPeriod, start, previous?.stddev);
+  const atr = reuseMath ? previous!.atr : atrSeries(bars, settings.atrLength, start, previous?.atr);
   const trend = previous?.trend.slice(0, start) ?? [];
 
   let state = trend.at(-1) ?? 0;
@@ -392,7 +374,8 @@ export function createAdaptiveEmaCalculator() {
   let previous: AdaptiveEmaCalculation | undefined;
   let priorBars: number[] = [];
   let priorSettings: string | undefined;
-  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; };
+  let priorMath: string | undefined;
+  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; priorMath = undefined; };
   return {
     clear,
     calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
@@ -400,10 +383,10 @@ export function createAdaptiveEmaCalculator() {
         clear();
         return calculateAdaptiveEma(bars, settings);
       }
-      const key = JSON.stringify([settings.priceSource, settings.emaLength, settings.lookbackPeriod,
-        settings.stddevMultiplier, settings.atrLength, settings.atrMultiplier]);
+      const mathKey = JSON.stringify([settings.priceSource, settings.emaLength, settings.lookbackPeriod, settings.atrLength]);
+      const key = JSON.stringify([settings.stddevMultiplier, settings.atrMultiplier]);
       let start = 0;
-      if (previous && key === priorSettings) {
+      if (previous && mathKey === priorMath) {
         const limit = Math.min(bars.length, priorBars.length / 5);
         while (start < limit) {
           const bar = bars[start]!, offset = start * 5;
@@ -414,8 +397,17 @@ export function createAdaptiveEmaCalculator() {
               !Object.is(bar.close, priorBars[offset + 4])) break;
           start++;
         }
-        if (start === bars.length && priorBars.length === bars.length * 5) return previous;
+        if (start === bars.length && priorBars.length === bars.length * 5) {
+          if (key === priorSettings) return previous;
+          const next = calculateAdaptiveEmaSuffix(bars, settings, 0, previous, true);
+          previous = next;
+          priorSettings = key;
+          return next;
+        }
       }
+      // Changed thresholds invalidate trend from zero; changed input data
+      // still uses the original exact suffix recurrence when settings match.
+      if (key !== priorSettings || mathKey !== priorMath) start = 0;
       const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
       priorBars.length = start * 5;
       for (let i = start; i < bars.length; i++) {
@@ -424,6 +416,7 @@ export function createAdaptiveEmaCalculator() {
       }
       previous = next;
       priorSettings = key;
+      priorMath = mathKey;
       return next;
     },
   };

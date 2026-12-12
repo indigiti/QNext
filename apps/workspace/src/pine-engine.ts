@@ -27,13 +27,22 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
   // A same-timestamp correction to the previous bar or a changed history
   // window must not be swallowed by the ordinary forming-bar tick dedupe.
   // O(1) per tick: do not hash or copy the full history in the UI thread.
-  const snapshotKey = (req: ExecutionRequest): string => {
+  const snapshotKey = (req: ExecutionRequest, previous?: Array<number | undefined>): Array<number | undefined> => {
     const bars = req.getBars?.() ?? req.bars;
     const closed = bars[bars.length - 2];
-    return JSON.stringify([
+    if (previous && previous[0] === bars.length &&
+        Object.is(previous[1], bars[0]?.time) &&
+        Object.is(previous[2], bars[bars.length - 1]?.time) &&
+        Object.is(previous[3], closed?.time) &&
+        Object.is(previous[4], closed?.open) &&
+        Object.is(previous[5], closed?.high) &&
+        Object.is(previous[6], closed?.low) &&
+        Object.is(previous[7], closed?.close) &&
+        Object.is(previous[8], closed?.volume)) return previous;
+    return [
       bars.length, bars[0]?.time, bars[bars.length - 1]?.time,
       closed?.time, closed?.open, closed?.high, closed?.low, closed?.close, closed?.volume,
-    ]);
+    ];
   };
 
   return {
@@ -72,10 +81,11 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
         ...session,
         notifyBars(reason) {
           if (reason === 'backfill') {
+            lastScheduled = snapshotKey(req, lastScheduled);
             session.notifyBars(reason);
             return;
           }
-          const current = snapshotKey(req);
+          const current = snapshotKey(req, lastScheduled);
           if (reason !== 'complete' && current === lastScheduled) return;
           lastScheduled = current;
           session.notifyBars(reason);

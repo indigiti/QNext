@@ -102,3 +102,20 @@ describe('confirmed MTF snapshot policy', () => {
     expect(execute.mock.calls[0]?.[0]).toBe(req);
   });
 });
+
+
+it('joins the backfill snapshot and preserves subsequent closed-bar revisions', async () => {
+  const {engine, session, bars, request, handlers} = setup();
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'backfill');
+  const active = engine.execute(request(prepared), handlers);
+  bars.unshift({...bars[0]!, time: 0});
+  active.notifyBars('backfill');
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  bars[0]!.volume = 7;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(3);
+  active.stop();
+});

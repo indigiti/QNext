@@ -57,10 +57,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     if (!(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLButtonElement>('button');
     if (!button) return;
-    const next = button.dataset.directoryTab as Tab | undefined;
-    if (next && next in rows) {
-      tab = next; page = 0; family = 'All'; renderDirectory();
-    } else if (button.id === 'universal-refresh') void refreshMarketDirectory(true);
+    if (button.id === 'universal-refresh') void refreshMarketDirectory(true);
     else if (button.id === 'universal-prev') {page = Math.max(0,page-1); renderDirectory();}
     else if (button.id === 'universal-next') {page++; renderDirectory();}
     else if (button.id === 'directory-open-okx') {
@@ -103,7 +100,6 @@ export function selectDirectoryPage(view: string): void {
 function renderDirectory(): void {
   const host = document.getElementById('universal-market-directory');
   if (!host) return;
-  host.querySelectorAll<HTMLButtonElement>('[data-directory-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.directoryTab === tab)));
   const category = host.querySelector<HTMLSelectElement>('#universal-family')!;
   host.querySelector<HTMLElement>('#directory-candidate-label')!.hidden = tab === 'symbols';
   const visible = filterRows(rows[tab], '', 'All', includeCandidates);

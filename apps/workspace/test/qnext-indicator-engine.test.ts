@@ -207,3 +207,18 @@ describe('IP unchanged native model deduplication', () => {
     session.stop();
   });
 });
+
+
+it('reuses immutable numeric series on threshold-only changes without reusing trend', () => {
+  const bars = Array.from({length:1500},(_,i)=>{const close=100+Math.sin(i/13)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const calc = createAdaptiveEmaCalculator();
+  const first = calc.calculate(bars,settings);
+  const changed = {...settings,atrMultiplier:4,stddevMultiplier:3};
+  const second = calc.calculate(bars,changed);
+  expect(second).toEqual(calculateAdaptiveEma(bars,changed));
+  for (const key of ['source','ema','atr','stddev'] as const) expect(second[key]).toBe(first[key]);
+  expect(second.trend).not.toBe(first.trend);
+  bars[4]!.high += 3;
+  expect(calc.calculate(bars,settings)).toEqual(calculateAdaptiveEma(bars,settings));
+  calc.clear();
+});
