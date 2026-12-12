@@ -550,6 +550,10 @@ export class OpsAPI {
     });
   }
 
+  configSnapshot(): Promise<{ config: Record<string, unknown>; version: string }> {
+    return this.request('/config-snapshot');
+  }
+
   getConfig(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>('/config');
   }
@@ -691,10 +695,10 @@ export class OpsAPI {
     });
   }
 
-  saveConfig(config: Record<string, unknown>): Promise<{ saved: boolean }> {
+  saveConfig(config: Record<string, unknown>, expectedVersion?: string): Promise<{ saved: boolean }> {
     return this.request('/config', {
       method: 'PUT',
-      body: JSON.stringify(config),
+      body: JSON.stringify(expectedVersion ? { config, expected_version: expectedVersion } : config),
     });
   }
 
