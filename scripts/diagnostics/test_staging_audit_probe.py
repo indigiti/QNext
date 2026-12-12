@@ -160,7 +160,7 @@ class StagingProbeTests(unittest.TestCase):
         for name in helpers:
             with self.subTest(name=name):
                 contents = (repo / name).read_text(encoding="utf-8")
-                if name.endswith(("intelligence-panel.mts", "intelligence-lab-panel.mts", "syn-plus-panel.ts")):
+                if not name.endswith("/api.ts"):
                     # These panels must delegate to the tested shared client,
                     # not maintain their own potentially header-less fetch.
                     self.assertIn("OpsAPI", contents)
