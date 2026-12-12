@@ -4,6 +4,20 @@ This phase adds **explicitly selected NSE equity and index 1-minute
 historical candles** without changing index/SYN+ calculations or requesting
 any new live Upstox WebSocket subscriptions.
 
+## Admin configuration
+
+Open Admin → Markets → All symbols → India discovery & 1m watchlist.
+Search NSE, add the desired equity/index results, enable 1m polling, save,
+then apply explicitly through System Health. Saving does not restart Market
+Core. The limit remains 12. BSE search is read-only. A saved setting is not
+proof of runtime activation or successful provider history. The revision
+check prevents stale edits overwriting the current market config.
+
+`nse_1m_enabled` is optional: absent retains legacy host opt-in; saved true
+or false controls activation unless the host explicitly sets
+`QNEXT_NSE_1M_SYNC=0`, which always disables the watchlist. Disable or remove
+symbols without deleting their stored history.
+
 ## Configuration (staging Market Core)
 
 Add a small watchlist to the existing JSON file pointed to by
@@ -65,8 +79,8 @@ through `active_markets` and should not be duplicated here.
 - Existing QNext `QNEXT_RAW_CAPTURE`, historical 1m index recovery,
   5s canonical pipeline and chart Pine engines are untouched.
 - The new historical poller is disabled by default. There are no
-  migrations and rollback is achieved by removing the flag and
-  restarting Market Core.
+  migrations and rollback is achieved by saving the watchlist OFF (or setting the host
+  override to 0) and restarting Market Core.
 - Not a substitute for a **true low-latency live stock 1-minute
   chart**, which needs a separate explicitly budgeted broker
   subscription/stream design and verification against provider history.
