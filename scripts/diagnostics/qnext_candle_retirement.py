@@ -836,7 +836,13 @@ def manual_remove_pass(root, now, h, online=False, schedule_daily=False):
                 "error": "Previous pass interrupted; counts may be partial. Refresh and submit again.",
                 "checked_at": now.isoformat()})
             return True
-        if request.get("state") not in ("QUEUED", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP"):
+        pending = ("QUEUED", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP")
+        # Reconfirmation is necessary only to expand the legacy scope online.
+        # A stopped runtime may still honor the original limited consent.
+        legacy_offline = (not online and request.get("state") == "RECONFIRM_REQUIRED"
+                          and request.get("scope") == "recycle"
+                          and request.get("include_expired_recovery") is not True)
+        if request.get("state") not in pending and not legacy_offline:
             return False
         symbol, day = request.get("symbol"), request.get("date")
         scope = request.get("scope", "candles")
