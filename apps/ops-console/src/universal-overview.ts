@@ -14,6 +14,8 @@ export function universalOverviewMarkup(): string {
       <span>Providers</span><span aria-hidden="true">→</span><span>Go Market Core</span><span aria-hidden="true">→</span><span>Canonical candles</span><span aria-hidden="true">→</span><span>Storage / Vela</span>
     </div>
     <div class="universal-quick">
+      <button type="button" data-flow-route="jobs"><strong>Operations &amp; jobs</strong><small id="universal-last-operation">Review execution receipts</small></button>
+      <button type="button" data-flow-route="runtime"><strong>System health</strong><small id="universal-supervisor">Supervisor identity unverified</small></button>
       <button type="button" data-flow-route="market"><strong>Markets &amp; symbols</strong><small>Manage enabled market routes</small></button>
       <button type="button" data-flow-route="candles"><strong>Candle history</strong><small>1s / 5s / 1m and recovery</small></button>
       <button type="button" data-flow-route="storage"><strong>Storage &amp; retention</strong><small>Inspect verified inventory</small></button>
@@ -32,6 +34,9 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
   set('universal-exchange-count', feed?.markets ? String(new Set(feed.markets.map(m => m.exchange).filter(Boolean)).size) : '—');
   set('universal-provider-count', feed?.telemetry?.providers ? String(Object.keys(feed.telemetry.providers).length) : '—');
   set('universal-runtime-state', freshStatus?.service.state ?? '—');
+  const operation = freshStatus?.service.operation;
+  set('universal-last-operation', operation ? operation.action + ' · ' + operation.state : 'Review execution receipts');
+  set('universal-supervisor', 'Supervisor · ' + (freshStatus?.host.supervisor_identity?.state ?? 'UNVERIFIED'));
   set('universal-client-count', String(feed?.telemetry?.runtime?.broker?.websocket_connections ?? '—'));
   set('universal-overview-evidence', feed ? 'Feed sample available · India session: ' + (feed.telemetry?.system_flow?.market_session?.cash_phase ?? 'Not reported') + '. Crypto session and adapter health are separate.' : 'Feed telemetry unavailable. Unknown values are not zero.');
 }
