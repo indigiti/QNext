@@ -158,6 +158,9 @@ def main():
 
 
                 def navigate(view):
+                    toggle = page.locator("#ops-sidebar-toggle")
+                    if toggle.is_visible() and not page.locator("body").evaluate("(el) => el.classList.contains('ops-nav-open')"):
+                        toggle.click()
                     target = page.locator(f'#ops-sidebar [data-ops-nav="{view}"]')
                     if not target.is_visible():
                         target.locator("..").locator("[data-workspace-toggle]").click()
@@ -194,15 +197,20 @@ def main():
                 assert ("/storage-policy", "POST") in calls
                 assert ("/service/stop", "POST") not in calls
 
-                for view in ["market", "directory", "providers", "symbols", "routing", "sessions",
-                             "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
-                             "jobs", "audit", "diagnostics", "settings", "security", "dashboard"]:
-                    navigate(view)
-                    # Every route must expose its own content without showing
-                    # another specialist route's top-level cards.
-                    assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, view
-                    assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, view
-                    assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, view
+                views = ["market", "directory", "providers", "symbols", "routing", "sessions",
+                         "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
+                         "jobs", "audit", "diagnostics", "settings", "security", "dashboard",
+                         "runtime", "releases", "storage"]
+                for width in (1440, 1024, 390):
+                    page.set_viewport_size({"width": width, "height": 1000})
+                    for view in views:
+                        navigate(view)
+                        # All 21 routes must retain ownership at desktop/tablet/mobile.
+                        assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, (width, view)
+                        assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, (width, view)
+                        assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, (width, view)
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), (width, view, page.evaluate("Array.from(document.querySelectorAll('main *')).filter(e => e.getBoundingClientRect().right > innerWidth + 2 && e.getBoundingClientRect().width).slice(0,12).map(e => [e.tagName,e.id,e.className])"))
+                page.set_viewport_size({"width": 1440, "height": 1000})
                 navigate("indicators")
                 expect(page.locator("#indicator-lab-host iframe")).to_have_count(0)
                 page.route("**/qnext/?indicator_lab=1", lambda r: r.fulfill(content_type="text/html", body="<h1>Fixture chart</h1>"))

@@ -2022,3 +2022,8 @@ body.ops-shell-ready #symbol-universes-card [hidden] { display: none !important;
 body.ops-shell-ready .ops-market-scope { display: flex; align-items: center; gap: .6rem; padding: .3rem .65rem; }
 body.ops-shell-ready #market-technical .feed-provider-grid { align-items: start; }
 body.ops-shell-ready #india-market-summary .storage-table th { text-transform: none; }
+
+/* Keep specialist forms and raw policy output inside the mobile grid. */
+body.ops-shell-ready .ops-screen-card .stack { grid-template-columns: minmax(0,1fr); }
+body.ops-shell-ready .ops-screen-card :is(.stack > *,pre) { min-width: 0; max-width: 100%; }
+body.ops-shell-ready .ops-screen-card pre { overflow: auto; }

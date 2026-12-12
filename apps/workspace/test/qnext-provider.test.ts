@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { QNextProvider } from '../src/qnext-provider';
+import { QNextProvider, normalizeBars } from '../src/qnext-provider';
 
 const symbolsPayload = {
   symbols: [
@@ -746,3 +746,14 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify(message) } as MessageEvent);
   }
 }
+
+it('normalizes chronological history without changing duplicate or out-of-order precedence', () => {
+  const bar = (time:number,close:number) => ({time,open:close,high:close+1,low:close-1,close,volume:2,revision:1});
+  const a = bar(1,10), b = bar(2,11), c = bar(3,12), corrected = {...b,close:12,revision:2};
+  expect(normalizeBars([a,b,corrected,c])).toEqual([a,corrected,c]);
+  expect(normalizeBars([c,b,a,corrected,{...c,open:NaN}])).toEqual([a,corrected,c]);
+  expect(normalizeBars([a,b,c])[0]).not.toBe(a);
+  const input = Array.from({length:12000},(_,i)=>bar(i,100+i));
+  expect(normalizeBars(input)).toEqual(input);
+  expect(normalizeBars([...input].reverse())).toEqual(input);
+});

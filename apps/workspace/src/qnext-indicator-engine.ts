@@ -372,9 +372,8 @@ const MAX_ADAPTIVE_CACHE_BARS = 12_000;
 export function createAdaptiveEmaCalculator() {
   let previous: AdaptiveEmaCalculation | undefined;
   let priorBars: number[] = [];
-  let priorSettings: string | undefined;
-  let priorMath: string | undefined;
-  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; priorMath = undefined; };
+  let priorSettings: AdaptiveEmaDefaults | undefined;
+  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; };
   return {
     clear,
     calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
@@ -382,10 +381,16 @@ export function createAdaptiveEmaCalculator() {
         clear();
         return calculateAdaptiveEma(bars, settings);
       }
-      const mathKey = JSON.stringify([settings.priceSource, settings.emaLength, settings.lookbackPeriod, settings.atrLength]);
-      const key = JSON.stringify([settings.stddevMultiplier, settings.atrMultiplier]);
+      const sameMath = priorSettings !== undefined &&
+        settings.priceSource === priorSettings.priceSource &&
+        settings.emaLength === priorSettings.emaLength &&
+        settings.lookbackPeriod === priorSettings.lookbackPeriod &&
+        settings.atrLength === priorSettings.atrLength;
+      const sameThresholds = priorSettings !== undefined &&
+        settings.stddevMultiplier === priorSettings.stddevMultiplier &&
+        settings.atrMultiplier === priorSettings.atrMultiplier;
       let start = 0;
-      if (previous && mathKey === priorMath) {
+      if (previous && sameMath) {
         const limit = Math.min(bars.length, priorBars.length / 5);
         while (start < limit) {
           const bar = bars[start]!, offset = start * 5;
@@ -397,16 +402,16 @@ export function createAdaptiveEmaCalculator() {
           start++;
         }
         if (start === bars.length && priorBars.length === bars.length * 5) {
-          if (key === priorSettings) return previous;
+          if (sameThresholds) return previous;
           const next = calculateAdaptiveEmaSuffix(bars, settings, 0, previous, true);
           previous = next;
-          priorSettings = key;
+          priorSettings = {...settings};
           return next;
         }
       }
       // Changed thresholds invalidate trend from zero; changed input data
       // still uses the original exact suffix recurrence when settings match.
-      if (key !== priorSettings || mathKey !== priorMath) start = 0;
+      if (!sameThresholds || !sameMath) start = 0;
       const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
       priorBars.length = start * 5;
       for (let i = start; i < bars.length; i++) {
@@ -414,8 +419,7 @@ export function createAdaptiveEmaCalculator() {
         priorBars.push(bar.time, bar.open, bar.high, bar.low, bar.close);
       }
       previous = next;
-      priorSettings = key;
-      priorMath = mathKey;
+      if (!sameMath || !sameThresholds) priorSettings = {...settings};
       return next;
     },
   };

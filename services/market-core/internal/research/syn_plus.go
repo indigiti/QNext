@@ -66,9 +66,23 @@ type SynPlusSnapshot struct {
 	Candidates              []SynPlusCandidate `json:"candidates,omitempty"`
 }
 
+// SYN+ needs only the best quote, LTP and observation timestamp. Do not
+// retain rich depth/Greeks pointers from the shared research envelope.
 type synPlusLeg struct {
-	state     upstox.MarketState
+	quote     upstox.Quote
+	ltp       float64
 	updatedAt time.Time
+}
+
+func captureSynPlusLeg(state upstox.MarketState, at time.Time) synPlusLeg {
+	leg := synPlusLeg{updatedAt: at}
+	if len(state.Depth) > 0 {
+		leg.quote = state.Depth[0]
+	}
+	if state.LTPC != nil {
+		leg.ltp = state.LTPC.LTP
+	}
+	return leg
 }
 
 type synPlusPair struct {
@@ -205,7 +219,7 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 		if !selected || contract.Expiry != plan.CurrentExpiry {
 			continue
 		}
-		c.legs[key] = synPlusLeg{state: entry.State, updatedAt: entry.UpdatedAt}
+		c.legs[key] = captureSynPlusLeg(entry.State, entry.UpdatedAt)
 	}
 	c.lastSource = update.SourceMS
 	return nil
@@ -276,8 +290,8 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		case absDuration(call.updatedAt.Sub(put.updatedAt)) > c.cfg.MaxLegTimeSkew:
 			candidate.RejectionReason = "LEG_TIME_SKEW"
 		default:
-			callPrice, callSource, okCall := synPlusFairPrice(call.state)
-			putPrice, putSource, okPut := synPlusFairPrice(put.state)
+			callPrice, callSource, okCall := call.fairPrice()
+			putPrice, putSource, okPut := put.fairPrice()
 			if !okCall || !okPut {
 				candidate.RejectionReason = "NO_FAIR_PRICE"
 				break
@@ -395,21 +409,23 @@ func (c *SynPlusCollector) preparePairs(plan upstox.ResearchPlan) (map[float64]s
 }
 
 func synPlusFairPrice(state upstox.MarketState) (float64, string, bool) {
-	if len(state.Depth) > 0 {
-		quote := state.Depth[0]
-		if quote.BidP > 0 && quote.AskP > 0 && quote.AskP >= quote.BidP {
-			quantity := quote.BidQ + quote.AskQ
-			if quantity > 0 {
-				microprice := (quote.AskP*float64(quote.BidQ) + quote.BidP*float64(quote.AskQ)) / float64(quantity)
-				if microprice > 0 {
-					return microprice, "MICROPRICE", true
-				}
+	return captureSynPlusLeg(state, time.Time{}).fairPrice()
+}
+
+func (leg synPlusLeg) fairPrice() (float64, string, bool) {
+	quote := leg.quote
+	if quote.BidP > 0 && quote.AskP > 0 && quote.AskP >= quote.BidP {
+		quantity := quote.BidQ + quote.AskQ
+		if quantity > 0 {
+			microprice := (quote.AskP*float64(quote.BidQ) + quote.BidP*float64(quote.AskQ)) / float64(quantity)
+			if microprice > 0 {
+				return microprice, "MICROPRICE", true
 			}
-			return (quote.BidP + quote.AskP) / 2, "MID", true
 		}
+		return (quote.BidP + quote.AskP) / 2, "MID", true
 	}
-	if state.LTPC != nil && state.LTPC.LTP > 0 {
-		return state.LTPC.LTP, "LTP", true
+	if leg.ltp > 0 {
+		return leg.ltp, "LTP", true
 	}
 	return 0, "", false
 }
