@@ -106,14 +106,16 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let stopped = false;
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
+    let emitted: AdaptiveEmaCalculation | undefined;
 
-    const run = (): void => {
+    const run = (skipUnchanged = false): void => {
       if (stopped) return;
 
       try {
         const bars = req.getBars?.() ?? req.bars;
         const settings = settingsFromInputs(values, defaults);
         const result = calculator.calculate(bars, settings);
+        if (skipUnchanged && result === emitted) return;
         const emaId = stableSeriesId({
           instanceId: prepared.instanceId,
           kind: 'line',
@@ -166,6 +168,8 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           },
         };
 
+        const upFill = colorWithOpacity(settings.upColor, 0.5);
+        const downFill = colorWithOpacity(settings.downColor, 0.5);
         const fill: Fill = {
           id: stableSeriesId({
             instanceId: prepared.instanceId,
@@ -177,9 +181,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           fromSeriesId: emaId,
           toSeriesId: priceId,
           colors: result.trend.map((trend) =>
-            trend > 0
-              ? colorWithOpacity(settings.upColor, 0.5)
-              : colorWithOpacity(settings.downColor, 0.5),
+            trend > 0 ? upFill : downFill,
           ),
         };
 
@@ -204,9 +206,13 @@ export class QNextIndicatorEngine implements ScriptingEngine {
               })
             : [],
           inputs: schema,
-          inputValues: values,
+          inputValues: { ...values },
         };
 
+        // Keep immutable model times and calculation arrays; build the nine
+        // diagnostic series only when a consumer reads plots. Never capture
+        // mutable live bars for delayed context generation.
+        let plots: EngineContextSnapshot['plots'] | undefined;
         snapshot = {
           language: this.language,
           phase: req.mode === 'live' ? 'streaming' : 'idle',
@@ -216,71 +222,73 @@ export class QNextIndicatorEngine implements ScriptingEngine {
             shorttitle: definition.name,
             overlay: true,
           },
-          plots: {
+          get plots() {
+            return plots ??= {
             EMA: emaSeries.points.map((point) => ({
               time: point.time,
               value: point.value,
             })),
-            PRICE: bars.map((bar, index) => ({
-              time: bar.time,
+            PRICE: priceSeries.points.map((point, index) => ({
+              time: point.time,
               value: result.source[index] ?? null,
             })),
-            ATR: bars.map((bar, index) => ({
-              time: bar.time,
+            ATR: priceSeries.points.map((point, index) => ({
+              time: point.time,
               value: result.atr[index] ?? null,
             })),
-            STDDEV: bars.map((bar, index) => ({
-              time: bar.time,
+            STDDEV: priceSeries.points.map((point, index) => ({
+              time: point.time,
               value: result.stddev[index] ?? null,
             })),
-            TREND: bars.map((bar, index) => ({
-              time: bar.time,
+            TREND: priceSeries.points.map((point, index) => ({
+              time: point.time,
               value: result.trend[index] ?? 0,
             })),
-            EMA_DISTANCE_PCT: bars.map((bar, index) => {
+            EMA_DISTANCE_PCT: priceSeries.points.map((point, index) => {
               const price = result.source[index];
               const ema = result.ema[index];
               return {
-                time: bar.time,
+                time: point.time,
                 value:
                   price !== undefined && ema !== undefined && ema !== 0
                     ? (price / ema) - 1
                     : null,
               };
             }),
-            EMA_SLOPE_PCT: bars.map((bar, index) => {
+            EMA_SLOPE_PCT: priceSeries.points.map((point, index) => {
               const current = result.ema[index];
               const previous = index > 0 ? result.ema[index - 1] : undefined;
               return {
-                time: bar.time,
+                time: point.time,
                 value:
                   current !== undefined && previous !== undefined && previous !== 0
                     ? (current / previous) - 1
                     : null,
               };
             }),
-            ATR_PCT: bars.map((bar, index) => {
+            ATR_PCT: priceSeries.points.map((point, index) => {
               const price = result.source[index];
               const atr = result.atr[index];
               return {
-                time: bar.time,
+                time: point.time,
                 value:
                   price !== undefined && price !== 0 && atr !== null && atr !== undefined
                     ? atr / price
                     : null,
               };
             }),
-            STDDEV_PCT: bars.map((bar, index) => {
+            STDDEV_PCT: priceSeries.points.map((point, index) => {
               const ema = result.ema[index];
               const stddev = result.stddev[index];
               return {
-                time: bar.time,
+                time: point.time,
                 value:
                   ema !== undefined && ema !== 0 && stddev !== null && stddev !== undefined
                     ? stddev / ema
                     : null,
               };
             }),
+            };
           },
           variables: {
             trend: result.trend.at(-1) ?? 0,
@@ -291,6 +299,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         };
 
         handlers.onModel(model);
+        emitted = result;
         if (req.mode === 'static') handlers.onDone?.();
       } catch (error) {
         handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
@@ -308,6 +317,8 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       stop: () => {
         stopped = true;
         calculator.clear();
+        emitted = undefined;
+        snapshot = null;
       },
       update: (next) => {
         Object.assign(values, next);
@@ -315,7 +326,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        if (reason !== 'backfill') run();
+        if (reason !== 'backfill') run(req.mode === 'live' && reason !== 'complete');
       },
     };
   }

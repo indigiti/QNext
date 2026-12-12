@@ -377,3 +377,23 @@ func TestMinuteOnlyIndianHistoryRetainsEquityVolume(t *testing.T) {
 		t.Fatal("historical minute watchlist cannot invent subminute data")
 	}
 }
+
+func TestDerivedCacheResidentBarBound(t *testing.T) {
+	r := &DerivedReader{cache: make(map[derivedDayKey]derivedDay)}
+	a := derivedDayKey{id: "a"}
+	b := derivedDayKey{id: "b"}
+	now := time.Now()
+	r.storeCached(a, derivedDay{bars: make([]domain.Bar, 20000), at: now})
+	r.storeCached(b, derivedDay{bars: make([]domain.Bar, 20000), at: now.Add(time.Second)})
+	if r.cachedBars != 20000 || len(r.cache) != 1 {
+		t.Fatal("resident record budget exceeded")
+	}
+	r.storeCached(b, derivedDay{bars: make([]domain.Bar, 10), at: now})
+	if r.cachedBars != 10 {
+		t.Fatal("replacement double counted")
+	}
+	r.removeCached(b)
+	if r.cachedBars != 0 || len(r.cache) != 0 {
+		t.Fatal("invalidation did not release accounting")
+	}
+}

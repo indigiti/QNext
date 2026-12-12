@@ -33,6 +33,7 @@ declare global {
     __QNEXT_WORKSPACE__?: VelaWorkspaceInstance;
     __QNEXT_LIGHTWEIGHT_WORKSPACE__?: QNextLightweightWorkspace;
     __QNEXT_PINE_TRACE__?: VelaSignalTraceInstance;
+    __QNEXT_INDICATOR_PROFILE__?: import('./indicator-profile').IndicatorProfile;
   }
 }
 
@@ -112,7 +113,15 @@ async function loadWorkspaceSettings(): Promise<WorkspaceSettings> {
   }
 }
 
-async function loadCustomIndicators() {
+let indicatorManifestRequest: ReturnType<typeof fetchCustomIndicators> | undefined;
+function loadCustomIndicators() {
+  if (!indicatorManifestRequest) {
+    indicatorManifestRequest = fetchCustomIndicators().finally(() => { indicatorManifestRequest = undefined; });
+  }
+  return indicatorManifestRequest;
+}
+
+async function fetchCustomIndicators() {
   const apiBase = (runtime.apiBase ?? defaultApiBase).replace(/\/+$/, '');
   try {
     const response = await fetch(`${apiBase}/api/v1/indicators/`, {
@@ -173,6 +182,10 @@ async function bootstrapVela(timeframes: string[]) {
     ? new VelaSignalTrace()
     : undefined;
   if (pineTrace) window.__QNEXT_PINE_TRACE__ = pineTrace;
+  const profile = new URLSearchParams(window.location.search).get('indicator_profile') === '1'
+    ? new (await import('./indicator-profile')).IndicatorProfile()
+    : undefined;
+  if (profile) window.__QNEXT_INDICATOR_PROFILE__ = profile;
   const recoveryMode = new URLSearchParams(window.location.search).get('chartRecovery') === '1';
   if (!recoveryMode) {
     await registerOptionalChartExtensions([
@@ -211,11 +224,17 @@ async function bootstrapVela(timeframes: string[]) {
       qnext: () => createProvider(pineTrace, quotes),
     },
     engines: {
-      qnext: () => withChartAlertSwitch(new QNextIndicatorEngine(), velaChartAlerts),
-      pine: () => withChartAlertSwitch(
-        withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace)),
-        velaChartAlerts,
-      ),
+      qnext: () => {
+        const engine = withChartAlertSwitch(new QNextIndicatorEngine(), velaChartAlerts);
+        return profile ? profile.wrap(engine, 'qnext') : engine;
+      },
+      pine: () => {
+        const engine = withChartAlertSwitch(
+          withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace)),
+          velaChartAlerts,
+        );
+        return profile ? profile.wrap(engine, 'pine') : engine;
+      },
     },
     indicators: loadCustomIndicators,
     persist: recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',

@@ -162,3 +162,48 @@ describe('AP8 incremental native indicator parity', () => {
     expect(result.stddev).toEqual(reference);
   });
 });
+
+
+describe('IP native context allocation', () => {
+  it('lazily snapshots plots with stable times and values across mutable live bars', async () => {
+    const engine = new QNextIndicatorEngine();
+    const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'lazy');
+    const bars = [10, 12, 15].map((close, i) => ({time:i+1,open:close,high:close+1,low:close-1,close}));
+    const handlers = {onModel:vi.fn()};
+    const session = engine.execute({prepared, market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+    const context = await session.getContext!();
+    expect(Object.getOwnPropertyDescriptor(context!, 'plots')?.get).toBeTypeOf('function');
+    const selected = await session.getContext!(['variables'] as never);
+    expect(selected).not.toHaveProperty('plots');
+    bars[0]!.time = 99; bars[0]!.close = 50;
+    expect(context?.plots.PRICE[0]).toEqual({time:1,value:10});
+    expect(context?.plots).toBe(context?.plots);
+    session.stop();
+    expect(await session.getContext!()).toBeNull();
+  });
+});
+
+
+describe('IP unchanged native model deduplication', () => {
+  it('skips only identical live updates, retains revisions and explicit input updates', async () => {
+    const engine = new QNextIndicatorEngine();
+    const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'dedup');
+    const bars = [10, 12, 15].map((close, i) => ({time:i+1,open:close,high:close+1,low:close-1,close,volume:1}));
+    const handlers = {onModel:vi.fn()};
+    const session = engine.execute({prepared, market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+    const first = handlers.onModel.mock.calls[0]![0];
+    session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
+    bars[2]!.volume++;
+    session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    bars[0]!.high += 2;
+    session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
+    expect(handlers.onModel).toHaveBeenCalledTimes(2);
+    session.update({upColor:'#112233'});
+    expect(handlers.onModel).toHaveBeenCalledTimes(3);
+    expect(first.inputValues.upColor).toBe(settings.upColor);
+    session.notifyBars('complete');
+    expect(handlers.onModel).toHaveBeenCalledTimes(4);
+    session.stop();
+  });
+});

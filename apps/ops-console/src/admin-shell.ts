@@ -52,7 +52,7 @@ const views: Record<View, ViewMeta> = {
   },
   candles: {
     title: 'Repair & History',
-    description: 'Candle formation, chart-visible intervals and historical recovery controls.',
+    description: 'Core candle recording and historical recovery.',
   },
   synthetic: {
     title: 'Synthetic',
@@ -60,7 +60,7 @@ const views: Record<View, ViewMeta> = {
   },
   indicators: {
     title: 'Indicators',
-    description: 'Custom indicator catalog, Pine v6 scripts and chart feature contracts.',
+    description: 'Native indicators, Pine v6 execution and Indie v5 source library.',
   },
   intelligence: {
     title: 'Quant Intelligence',
@@ -88,7 +88,7 @@ const views: Record<View, ViewMeta> = {
   },
   settings: {
     title: 'Settings',
-    description: 'Workspace defaults and preferences.',
+    description: 'Workspace defaults, chart visibility and preferences.',
   },
   security: {
     title: 'Security',
@@ -169,7 +169,7 @@ function classifyCards(): void {
   setCardView(document.querySelector<HTMLElement>('#symbol-universes-card'), 'market');
 
   setCardView(document.querySelector<HTMLElement>('#candle-timeframes-card'), 'candles');
-  setCardView(document.querySelector<HTMLElement>('#chart-timeframes-card'), 'candles');
+  setCardView(document.querySelector<HTMLElement>('#chart-timeframes-card'), 'settings');
   setCardView(document.querySelector<HTMLElement>('#historical-repair-card'), 'candles');
 
   setCardView(document.querySelector<HTMLElement>('#syn-plus-status-card'), 'synthetic');
