@@ -53,12 +53,13 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 	if len(source) == 0 {
 		return nil, 0, nil
 	}
-	day := source[0].OpenTime.UTC().Format("2006-01-02")
+	day := source[0].OpenTime.UTC().Truncate(24 * time.Hour)
+	dayEnd := day.Add(24 * time.Hour)
 	// Source expiry evidence is required for the same session policy used
 	// in live synthetic formation. Use a fresh engine per audit.
 	for _, bar := range source {
 		if bar.InstrumentID != instrumentID || bar.Timeframe != sourceTF || !bar.Final ||
-			bar.OpenTime.IsZero() || bar.OpenTime.UTC().Format("2006-01-02") != day ||
+			bar.OpenTime.IsZero() || bar.OpenTime.Before(day) || !bar.OpenTime.Before(dayEnd) ||
 			!ValidHistoricalPrices(bar) {
 			return nil, 0, errors.New("invalid canonical source bar")
 		}
@@ -68,6 +69,10 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 	incomplete := 0
 	var group []domain.Bar
 	var open, closeAt time.Time
+	// The group maps are private to this reconstruction. Reuse their
+	// storage across complete buckets; returned bars contain only values.
+	var seconds subminuteState
+	var minutes rollupState
 	flush := func() {
 		if len(group) == 0 {
 			return
@@ -99,20 +104,28 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 		}
 		var derived domain.Bar
 		if sourceTF == "5s" {
-			state := &subminuteState{
-				open: open, close: closeAt, expected: expected,
-				children: make(map[int64]domain.Bar, expected), finals: expected,
+			children := seconds.children
+			if children == nil {
+				children = make(map[int64]domain.Bar, expected)
 			}
+			clear(children)
+			seconds = subminuteState{open: open, close: closeAt, expected: expected, children: children, finals: expected}
 			for _, bar := range group {
-				state.children[bar.OpenTime.UnixMilli()] = bar
+				seconds.children[bar.OpenTime.UnixMilli()] = bar
 			}
-			derived = aggregateSubminute(state, target)
+			derived = aggregateSubminute(&seconds, target)
 		} else {
-			state := newRollupState(open, closeAt, target, instrumentID, policy)
-			for _, bar := range group {
-				state.applyMinute(bar)
+			children := minutes.minutes
+			if children == nil {
+				children = make(map[int64]domain.Bar, expected)
 			}
-			derived = aggregateRollup(state, target, "candle-rollup-v2-incremental")
+			clear(children)
+			minutes = rollupState{open: open, close: closeAt,
+				expected: expectedMinuteCount(open, closeAt, target, instrumentID, policy), minutes: children}
+			for _, bar := range group {
+				minutes.applyMinute(bar)
+			}
+			derived = aggregateRollup(&minutes, target, "candle-rollup-v2-incremental")
 		}
 		// A direct REST source may carry an explicit observed volume unit.
 		// Preserve that label only when every child agrees. Never infer a

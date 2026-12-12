@@ -1,6 +1,9 @@
 package history
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -413,5 +416,66 @@ func TestDerivedCacheExpiresIdleRecords(t *testing.T) {
 	r.expireCached(now.Add(10 * time.Second))
 	if r.cachedBars != 1 {
 		t.Fatal("valid closed-day cache was removed")
+	}
+}
+
+func TestDerivedDecodedBudgetIncludesGzipAndPlainOverlay(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	path := store.dayPath(derivedFixtureID, "1m", day)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zipped bytes.Buffer
+	writer := gzip.NewWriter(&zipped)
+	if _, err := writer.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".gz", zipped.Bytes(), 0640); err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.SplitN(raw, []byte("\n"), 2)[0]
+	var row barRecord
+	if err := json.Unmarshal(first, &row); err != nil {
+		t.Fatal(err)
+	}
+	row.Volume = 99
+	row.Revision = 1
+	overlay, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay = append(overlay, '\n')
+	if err := os.WriteFile(path, overlay, 0640); err != nil {
+		t.Fatal(err)
+	}
+	budget := int64(len(raw) + len(overlay))
+	bars, err := store.loadDayDisk(derivedFixtureID, "1m", day, &budget)
+	if err != nil || budget != 0 || len(bars) != 375 || bars[0].Volume != 99 {
+		t.Fatalf("exact combined budget/overlay failed: %d %d %v", budget, len(bars), err)
+	}
+	budget = int64(len(raw) + len(overlay) - 1)
+	if bars, err := store.loadDayDisk(derivedFixtureID, "1m", day, &budget); err == nil || bars != nil {
+		t.Fatal("partial budget-exhausted result was accepted")
+	}
+	// Ordinary canonical reads remain unchanged.
+	bars, err = store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(bars) != 375 || bars[0].Volume != 99 {
+		t.Fatal("ordinary read changed")
+	}
+	if err := os.WriteFile(path+".ref", []byte("{}"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := derivedSourceFiles(path); ok {
+		t.Fatal("retired canonical source admitted")
+	}
+	budget = int64(derivedMaxSourceBytes)
+	if _, err := store.loadDayDisk(derivedFixtureID, "1m", day, &budget); err == nil {
+		t.Fatal("bounded read followed retired source")
 	}
 }
