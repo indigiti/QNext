@@ -26,9 +26,9 @@ final class OpsConfig
 
         if ($helper === '') {
             $candidates = [
-                $privateRoot . '/deploy/qnext-ops-user',
-                $privateRoot . '/private/deploy/qnext-ops-user',
                 $privateRoot . '/current/private/deploy/qnext-ops-user',
+                $privateRoot . '/private/deploy/qnext-ops-user',
+                $privateRoot . '/deploy/qnext-ops-user',
                 '/usr/local/bin/qnext-ops-web',
             ];
             foreach ($candidates as $candidate) {
@@ -154,9 +154,9 @@ final class OpsConfig
         $candidates = [];
 
         foreach ([
-            $this->privateRoot . '/bin',
-            $this->privateRoot . '/private/bin',
             $this->privateRoot . '/current/private/bin',
+            $this->privateRoot . '/private/bin',
+            $this->privateRoot . '/bin',
         ] as $binRoot) {
             $pointer = $binRoot . '/qnext-market-core.current';
             if (is_file($pointer)) {
