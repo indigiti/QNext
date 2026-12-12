@@ -267,3 +267,14 @@ This is a direct-market pilot, not an automatic global switch for Indian
 index/SYN/SYN+ formation, collector, recovery, or historical repair. Those
 writers require separate parity and a unified storage authority. Existing
 retention policy and calendar history remain protected.
+
+
+After #241, registered NSE/BSE historical watchlist symbols can reconstruct
+independently complete intraday minute buckets with provider equity volume
+and no new persistent derived files. Fractional subminute volume aggregation
+now uses canonical child time order to make live and historical computations
+deterministic. Previously finalized terminal buckets no longer inflate
+incomplete counts across sessions. The offline retirement candidate set
+includes supported 45s files; existing parity, backup and offline gates
+remain mandatory. No change to live writer activation, original SYN/SYN+
+pricing, physical retention or calendar-history storage is implied.

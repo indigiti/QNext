@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGETS = ("10s", "15s", "30s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h")
+TARGETS = ("10s", "15s", "30s", "45s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h")
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 20000
 CONFIRM = "CANDLE RETIREMENT READERS BACKUP AND ROLLBACK VERIFIED"

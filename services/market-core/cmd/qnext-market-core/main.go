@@ -361,6 +361,13 @@ func main() {
 			}
 		}
 		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		if nseMinuteSync != nil {
+			minuteIDs := make(map[string]bool, len(nseMinuteSync.Symbols))
+			for _, entry := range nseMinuteSync.Symbols {
+				minuteIDs[entry.InstrumentID()] = true
+			}
+			reader.RegisterMinuteOnlyInstruments(minuteIDs)
+		}
 		if !directDerivedFrom.IsZero() {
 			if err := reader.EnableUTCPartialTargetsFrom(directDerivedFrom); err != nil {
 				log.Printf("direct canonical read cutover unavailable: %v", err)

@@ -340,3 +340,40 @@ func TestDerivedReaderUTCRecoveredVolumeAndQualityGaps(t *testing.T) {
 		t.Fatalf("recovered direct volume or quality gap incorrect: %+v %v", bars, err)
 	}
 }
+
+func TestMinuteOnlyIndianHistoryRetainsEquityVolume(t *testing.T) {
+	store := New(t.TempDir())
+	id := "BSE:RELIANCE"
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	start, _ := candle.InstrumentSessionBounds(id, day.Add(10*time.Hour))
+	var source []domain.Bar
+	for i := 0; i < 15; i++ {
+		if i == 7 {
+			continue
+		}
+		at := start.Add(time.Duration(i) * time.Minute)
+		source = append(source, domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 3, VolumeSource: "UPSTOX_EQUITY_HISTORICAL", VolumeStatus: "OBSERVED",
+			Final: true, Quality: domain.QualityRecovered, AuthorityProvider: "upstox", Recovered: true})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if got, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour)); err != nil || len(got) != 0 {
+		t.Fatal("unregistered Indian historical source must keep existing strict policy")
+	}
+	reader.RegisterMinuteOnlyInstruments(map[string]bool{id: true})
+	got, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(got) != 2 || got[0].Volume != 15 || got[0].VolumeSource != "UPSTOX_EQUITY_HISTORICAL" ||
+		got[0].VolumeStatus != "OBSERVED" || !got[1].OpenTime.Equal(start.Add(10*time.Minute)) {
+		t.Fatalf("equity history rollup or gap incorrect: %+v %v", got, err)
+	}
+	if !reader.targetAbsent(id, "5m", day) {
+		t.Fatal("historical watchlist created an unnecessary derived file")
+	}
+	if bars, err := reader.LoadRange(id, "15s", day, day.Add(24*time.Hour)); err != nil || len(bars) != 0 {
+		t.Fatal("historical minute watchlist cannot invent subminute data")
+	}
+}

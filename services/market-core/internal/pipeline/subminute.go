@@ -54,10 +54,12 @@ func (r *subminuteRollupEngine) Apply(source domain.Bar, timeframe string) ([]do
 	var updates []domain.Bar
 
 	if state != nil && !open.Equal(state.open) {
-		if subminuteComplete(state) && !state.terminalFinalEmitted {
-			final := aggregateSubminute(state, timeframe)
-			final.Final = true
-			updates = append(updates, final)
+		if subminuteComplete(state) {
+			if !state.terminalFinalEmitted {
+				final := aggregateSubminute(state, timeframe)
+				final.Final = true
+				updates = append(updates, final)
+			}
 		} else if len(state.children) > 0 {
 			r.incomplete[timeframe]++
 		}
@@ -122,7 +124,14 @@ func aggregateSubminute(state *subminuteState, timeframe string) domain.Bar {
 	var futuresProxy bool
 	initialized := false
 
-	for key, bar := range state.children {
+	// Read canonical children in time order. Map iteration order can change
+	// floating-point volume summation between live formation and history
+	// reconstruction, causing false parity failures for fractional trades.
+	for key, end := state.open.UnixMilli(), state.close.UnixMilli(); key < end; key += 5000 {
+		bar, ok := state.children[key]
+		if !ok {
+			continue
+		}
 		if !initialized {
 			first, last = bar, bar
 			firstKey, lastKey = key, key

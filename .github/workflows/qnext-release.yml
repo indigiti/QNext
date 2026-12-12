@@ -267,6 +267,53 @@ jobs:
           control_output="$(/bin/bash "$runtime_root/deploy/qnext-ops-user" stop)"
           grep -qx stopped <<< "$control_output"
           grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
+          # A long-running ordinary model command must not block runtime
+          # controls or be claimed by another cron reconciliation.
+          mkdir -p "$runtime_root/intelligence/qnext_intelligence"
+          cat > "$runtime_root/intelligence/qnext_intelligence/admin_worker.py" <<'PY'
+          import os, pathlib, time
+          root = pathlib.Path(os.environ["QNEXT_PRIVATE_ROOT"])
+          with (root / "run/worker-started").open("a") as handle:
+              handle.write("started\n")
+          deadline = time.monotonic() + 20
+          while not (root / "run/worker-release").exists() and time.monotonic() < deadline:
+              time.sleep(0.05)
+          PY
+          printf '%s\n' '{"action":"train","request_id":"fixture"}' > "$runtime_root/run/intelligence-request.json"
+          QNEXT_PRIVATE_ROOT="$runtime_root" /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >"$runtime_root/reconcile.log" 2>&1 &
+          worker_pid=$!
+          for attempt in {1..100}; do
+            [[ -s "$runtime_root/run/worker-started" ]] && break
+            sleep 0.05
+          done
+          test -s "$runtime_root/run/worker-started"
+          test ! -e "$runtime_root/run/supervisor.lock"
+          control_output="$(timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" stop)"
+          grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
+          timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >/dev/null
+          test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
+          test -s "$runtime_root/run/intelligence-request.json"
+          touch "$runtime_root/run/worker-release"
+          wait "$worker_pid"
+          for attempt in {1..100}; do
+            [[ ! -e "$runtime_root/run/intelligence-request.json" ]] && break
+            sleep 0.05
+          done
+          test ! -e "$runtime_root/run/intelligence-request.json"
+          # Wait for the independent worker lock, not the lifecycle lock.
+          flock -w 5 "$runtime_root/run/intelligence-worker.lock" true
+          # Interrupted worker with an uncertain side effect is not replayed.
+          printf '%s\n' '{"action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-request.json"
+          printf '%s\n' '{"state":"RUNNING","action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-result.json"
+          timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" intelligence-reconcile >/dev/null
+          test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
+          test ! -e "$runtime_root/run/intelligence-request.json"
+          python3 - "$runtime_root/run/intelligence-result.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as handle:
+              result = json.load(handle)
+          assert result["state"] == "UNVERIFIED" and result["request_id"] == "interrupted"
+          PY
           rm -rf "$runtime_root"
 
       - name: Assemble public/private release bundle
