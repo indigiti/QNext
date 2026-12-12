@@ -94,6 +94,22 @@ describe('confirmed MTF snapshot policy', () => {
     }
   });
 
+  it('does not schedule a duplicate static rebuild immediately after backfill', async () => {
+    const { engine, session, bars, request, handlers } = setup();
+    const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'fvg');
+    const active = engine.execute(request(prepared), handlers);
+    bars.unshift({ ...bars[0]!, time: 0 });
+    active.notifyBars('backfill');
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledTimes(1);
+    bars[0]!.volume = 7;
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledTimes(2);
+    active.notifyBars('complete');
+    expect(session.notifyBars).toHaveBeenCalledTimes(3);
+    active.stop();
+  });
+
   it('leaves unrelated live scripts streaming', async () => {
     const { engine, execute, session, request, handlers } = setup();
     const prepared = await engine.prepare('//@version=6', 'ema');
