@@ -404,3 +404,12 @@ button.compact { padding: .45rem .7rem; font-size: .82rem; }
 #okx-swap-runtime-status {font-weight:600;}
 #okx-swap-message {overflow-wrap:anywhere;}
 @media(max-width:700px) {.okx-swap-admin {grid-template-columns:1fr;}}
+
+/* Storage lifecycle overview: keep progress above the historical inventory. */
+.storage-recycle-panel { margin: 1rem 0; padding: 1rem; border: 1px solid #354256; border-radius: .65rem; }
+.storage-recycle-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.storage-recycle-head h3 { margin: 0; }
+.storage-recycle-head strong { font-size: .85rem; font-weight: 600; }
+.storage-recycle-panel p { margin: .65rem 0 0; overflow-wrap: anywhere; }
+#recycle-metrics { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+#recycle-metrics strong { font-variant-numeric: tabular-nums; }
