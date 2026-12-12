@@ -121,6 +121,7 @@ final class StorageDays
             'manual_remove_min_age_days' => self::MANUAL_AGE_DAYS,
             'manual_remove' => $report,
             'manual_pending' => $this->manualPending($report),
+            'recycle_dispatch' => $this->recycleDispatch(),
             'actions_enabled' => $this->actionsEnabled,
             'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
             'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
@@ -174,21 +175,36 @@ final class StorageDays
         if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal is disabled by the host.');
         return $this->locked(function () use ($includeExpiredRecovery): array {
             $previous = $this->manualReport();
-            // A newly confirmed expanded request may supersede a legacy recycle
-            // only after its optional pass has stopped and released this lock.
+            // Explicit reconfirmation may retry a blocked recycle under the same lock.
             $upgrade = $includeExpiredRecovery && ($previous['scope'] ?? '') === 'recycle'
-                && ($previous['state'] ?? '') === 'WAITING_FOR_STOP'
-                && ($previous['include_expired_recovery'] ?? false) !== true;
+                && in_array($previous['state'] ?? '', ['WAITING_FOR_STOP', 'WAITING_FOR_WRITERS', 'RECONFIRM_REQUIRED'], true);
             if ($this->manualPending($previous) && !$upgrade) throw new RuntimeException('A removal request is already pending.');
             $cutoff = gmdate('Y-m-d', time() - 29 * 86400);
             $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
                 'scope' => 'recycle', 'symbol' => 'all', 'date' => $cutoff, 'requested_at' => gmdate('c'),
                 'include_expired_recovery' => $includeExpiredRecovery,
-                'reclaimed_bytes' => 0, 'deleted_files' => 0];
+                'reclaimed_bytes' => ($previous['scope'] ?? '') === 'recycle' && ($previous['date'] ?? '') === $cutoff ? (int) ($previous['reclaimed_bytes'] ?? 0) : 0,
+                'deleted_files' => ($previous['scope'] ?? '') === 'recycle' && ($previous['date'] ?? '') === $cutoff ? (int) ($previous['deleted_files'] ?? 0) : 0];
             $this->audit('recycle-30-day-request', 'all', $cutoff, 0);
             AtomicFile::writeJson($this->privateRoot . '/run/storage-manual-remove.json', $request, 0640);
             return $request + ['ok' => true];
         });
+    }
+
+    private function recycleDispatch(): array
+    {
+        $run = $this->privateRoot . '/run/';
+        $heartbeat = @filemtime($run . 'cron-heartbeat');
+        $age = $heartbeat === false ? null : max(0, time() - $heartbeat);
+        $path = $run . 'storage-recycle-dispatch.json';
+        $raw = !is_link($path) && is_file($path) ? @file_get_contents($path, false, null, 0, 1025) : false;
+        $data = is_string($raw) && strlen($raw) <= 1024 ? json_decode($raw, true) : null;
+        $states = ['WORKER_MISSING', 'RUNTIME_UNAVAILABLE', 'RUNNING', 'DISPATCHED', 'WORKER_ERROR', 'BINARY_MISMATCH'];
+        $valid = is_array($data) && ($data['protocol'] ?? null) === 2
+            && in_array($data['state'] ?? '', $states, true)
+            && is_string($data['checked_at'] ?? null) && strtotime($data['checked_at']) !== false;
+        return ['heartbeat_age_seconds' => $age, 'state' => $valid ? $data['state'] : 'NOT_OBSERVED',
+            'checked_at' => $valid ? $data['checked_at'] : null];
     }
 
     private function manualPending(?array $previous): bool
