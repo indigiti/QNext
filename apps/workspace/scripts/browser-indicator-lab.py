@@ -26,7 +26,8 @@ def main():
                 "volume": 10, "final": True, "quality": "GOOD"}
                for i in range(1500)]
     native = json.dumps({"schema": "QNEXT.INDICATOR/1", "id": "adaptive-ema-qalg",
-                         "kind": "adaptive-ema-qalg", "name": "Native fixture", "defaults": {}})
+                         "kind": "adaptive-ema-qalg", "name": "Native fixture",
+                         "defaults": {"emaLength": 9, "priceSource": "close"}})
     pine = '//@version=6\nindicator("Pine fixture", overlay=true)\nplot(ta.ema(close, 9), "Test EMA")'
     symbols = {"symbols": [{"instrument_id": "NSE:NIFTY", "ticker": "NIFTY",
                             "description": "NIFTY fixture", "exchange": "NSE", "prefix": "NSE",
@@ -75,6 +76,7 @@ def main():
                 results = page.evaluate("""async ({native, pine}) => {
                     const chart = window.__QNEXT_WORKSPACE__.chart;
                     const out = [];
+                    const tails = [];
                     for (const [language, source, title] of [['qnext', native, 'EMA'], ['pine', pine, 'Test EMA']]) {
                       const start = performance.now();
                       const result = await chart.runScript(source, {language});
@@ -82,12 +84,17 @@ def main():
                       try {
                         const points = await result.run.series(title);
                         if (!Array.isArray(points) || !points.length) throw Error(language + ' produced no series');
+                        const tail = points.slice(-100).map(p => p !== null && typeof p === 'object' ? p.value : p);
+                        if (tail.length !== 100 || !tail.every(v => typeof v === 'number' && Number.isFinite(v))) throw Error(language + ' incomplete numerical tail');
+                        tails.push(tail);
                         out.push({language, points: points.length, elapsed_ms: performance.now() - start});
                       } finally { result.remove?.(); }
                     }
-                    return out;
+                    const maxError = Math.max(...tails[0].map((v,i) => Math.abs(v - tails[1][i])));
+                    if (maxError > 1e-8) throw Error('Native/Pine EMA parity: ' + maxError);
+                    return {series: out, compared: 100, max_error: maxError};
                 }""", {"native": native, "pine": pine})
-                assert all(row["points"] > 0 and math.isfinite(row["elapsed_ms"]) for row in results), results
+                assert all(row["points"] > 0 and math.isfinite(row["elapsed_ms"]) for row in results["series"]), results
                 assert "bars" in calls
                 assert not sockets, sockets
                 assert page.title() == "QNeXT Indicator Lab (historical)"
