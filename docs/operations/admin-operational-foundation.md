@@ -177,3 +177,21 @@ Regression tests cover revision conflicts, direct execution receipts and
 concurrent read coalescing. Exact-head CI and live authenticated verification
 remain mandatory. No runtime state or saved host configuration was changed by
 these repository edits.
+
+
+## Independent Intelligence worker lifecycle after #241
+
+Ordinary Quant and Lab jobs, Shadow observations and CaliCells research run
+under a separate nonblocking worker flock, dispatched by the existing cron
+helper after releasing the runtime lifecycle lock. Cron can return without
+waiting for training; duplicate claims are blocked, and execution has a
+30-minute bound. Offline quarantine and explicitly confirmed Lab removal
+retain lifecycle ownership and also acquire the worker lock without waiting.
+The lock order is lifecycle then worker; independent model execution never
+acquires lifecycle ownership. A terminal receipt with a matching request ID
+is consumed without replay. A matching interrupted RUNNING receipt is
+settled UNVERIFIED, not retried automatically. Missing runtime and unknown
+completion preserve request identity. The packaged release fixture holds a
+model worker open while testing verified runtime stop and a second cron
+invocation. Upgrade/rollback must avoid overlap with legacy supervisor
+workers; live-host verification is still required.
