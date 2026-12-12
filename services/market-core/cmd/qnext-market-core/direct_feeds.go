@@ -68,7 +68,7 @@ func configuredDirectFeeds(path string, reserved ...string) ([]directfeed.Spec, 
 	return specs, nil
 }
 
-func runDirectFeeds(ctx context.Context, states []directFeedState, store *history.Store, broker *stream.Broker, observe func(domain.Tick)) error {
+func runDirectFeeds(ctx context.Context, states []directFeedState, store *history.Store, broker *stream.Broker, observe func(domain.Tick), canonicalFrom ...time.Time) error {
 	ids := make(map[string]bool)
 	oneSecondIDs := make(map[string]bool)
 	for _, state := range states {
@@ -91,6 +91,12 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 	clock, err := pipeline.NewWithOneSecondSelection(candle.NewWithUTCInstruments("okx-gold-trades-v1", ids), store, timeframes, oneSecondIDs)
 	if err != nil {
 		return err
+	}
+	if len(canonicalFrom) > 0 && !canonicalFrom[0].IsZero() {
+		if err := clock.EnableDerivedOnlyPersistence(canonicalFrom[0]); err != nil {
+			return err
+		}
+		log.Printf("direct derived-only final persistence configured from %s", canonicalFrom[0].Format("2006-01-02"))
 	}
 	sink := &qruntime.MarketSink{
 		Pipeline: clock, Publisher: broker, DirectInstruments: ids,
