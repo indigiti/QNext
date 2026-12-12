@@ -184,3 +184,16 @@ func TestCarryFinalizerStopsCleanlyAtSessionClose(t *testing.T) {
 		t.Fatalf("clock generated bars after session close: %+v err=%v", repeated, err)
 	}
 }
+
+func TestMixedDirectInstrumentProvenance(t *testing.T) {
+	ids := map[string]bool{"OKX:BTC-USDT-SWAP": true, "BITUNIX:BTCUSDT": true}
+	versions := map[string]string{"BITUNIX:BTCUSDT": "bitunix-trades-v1"}
+	engine := NewWithUTCInstruments("okx-gold-trades-v1", ids, versions)
+	versions["BITUNIX:BTCUSDT"] = "mutated"
+	for id, want := range map[string]string{"OKX:BTC-USDT-SWAP": "okx-gold-trades-v1", "BITUNIX:BTCUSDT": "bitunix-trades-v1"} {
+		bars, err := engine.Apply(domain.Tick{InstrumentID: id, EventTime: time.Now().UTC(), Price: 100, Quality: domain.QualityGood}, "5s")
+		if err != nil || len(bars) != 1 || bars[0].CandleEngineVersion != want {
+			t.Fatalf("%s provenance: %+v %v", id, bars, err)
+		}
+	}
+}

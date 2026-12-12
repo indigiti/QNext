@@ -486,3 +486,21 @@ func TestDerivedOnlyPersistenceRequiresCanonicalSources(t *testing.T) {
 		t.Fatal("non-UTC-day cutover accepted")
 	}
 }
+
+func TestDerivedPersistenceDoesNotExtendToNewProvider(t *testing.T) {
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	p := &Pipeline{hasCanonical5s: true, subminuteDerived: []string{"1m"}}
+	ids := map[string]bool{"OKX:BTC-USDT-SWAP": true}
+	if err := p.EnableDerivedOnlyPersistence(day, ids); err != nil {
+		t.Fatal(err)
+	}
+	ids["BITUNIX:BTCUSDT"] = true
+	bar := domain.Bar{InstrumentID: "OKX:BTC-USDT-SWAP", OpenTime: day, Timeframe: "15s", Final: true, Quality: domain.QualityGood}
+	if !p.omitDerivedFinal(bar) {
+		t.Fatal("certified OKX omission disabled")
+	}
+	bar.InstrumentID = "BITUNIX:BTCUSDT"
+	if p.omitDerivedFinal(bar) {
+		t.Fatal("new provider inherited unverified persistence cutover")
+	}
+}

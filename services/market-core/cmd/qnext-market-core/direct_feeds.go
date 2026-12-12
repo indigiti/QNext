@@ -71,9 +71,18 @@ func configuredDirectFeeds(path string, reserved ...string) ([]directfeed.Spec, 
 func runDirectFeeds(ctx context.Context, states []directFeedState, store *history.Store, broker *stream.Broker, observe func(domain.Tick), canonicalFrom ...time.Time) error {
 	ids := make(map[string]bool)
 	oneSecondIDs := make(map[string]bool)
+	versions := make(map[string]string)
+	canonicalIDs := make(map[string]bool)
 	for _, state := range states {
 		if state.Active {
 			ids[state.Spec.InstrumentID] = true
+			if state.Binding.EngineVersion != "" {
+				versions[state.Spec.InstrumentID] = state.Binding.EngineVersion
+			}
+			// Canonical cutover remains restricted to the established OKX lane.
+			if state.Binding.Provider == "okx" {
+				canonicalIDs[state.Spec.InstrumentID] = true
+			}
 			if state.Spec.Record1s {
 				oneSecondIDs[state.Spec.InstrumentID] = true
 			}
@@ -88,12 +97,12 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 	if len(oneSecondIDs) > 0 {
 		timeframes = append([]string{"1s"}, timeframes...)
 	}
-	clock, err := pipeline.NewWithOneSecondSelection(candle.NewWithUTCInstruments("okx-gold-trades-v1", ids), store, timeframes, oneSecondIDs)
+	clock, err := pipeline.NewWithOneSecondSelection(candle.NewWithUTCInstruments("okx-gold-trades-v1", ids, versions), store, timeframes, oneSecondIDs)
 	if err != nil {
 		return err
 	}
-	if len(canonicalFrom) > 0 && !canonicalFrom[0].IsZero() {
-		if err := clock.EnableDerivedOnlyPersistence(canonicalFrom[0]); err != nil {
+	if len(canonicalIDs) > 0 && len(canonicalFrom) > 0 && !canonicalFrom[0].IsZero() {
+		if err := clock.EnableDerivedOnlyPersistence(canonicalFrom[0], canonicalIDs); err != nil {
 			return err
 		}
 		log.Printf("direct derived-only final persistence configured from %s", canonicalFrom[0].Format("2006-01-02"))
@@ -149,6 +158,9 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 	// from recovering. Cancellation still stops both lanes.
 	var failures []error
 	for _, tf := range []string{"1m", "5s"} {
+		if !binding.SupportsHistory(tf) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}

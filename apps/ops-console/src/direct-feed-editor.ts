@@ -9,16 +9,16 @@ export function availableDirectSymbols(catalog: DirectCatalog, config: DirectFee
 export function addDirectSymbol(config: DirectFeedConfig, catalog: DirectCatalog, id: string): DirectFeedConfig {
   const item = catalog.instruments.find(row => row.instrument_id === id);
   if (!item || config.feeds.length >= config.max_feeds || config.feeds.some(row => row.instrument_id === id)) return config;
-  return {...config, feeds: [...config.feeds, {adapter: catalog.adapter, instrument_id: id, provider_key: item.provider_key, enabled: false, record_1s: false}]};
+  return {...config, feeds: [...config.feeds, {adapter: item.adapter ?? catalog.adapter, instrument_id: id, provider_key: item.provider_key, enabled: false, record_1s: false}]};
 }
 
 export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.className = 'direct-feed-editor';
   panel.innerHTML = `
-    <summary>OKX — discover and manage additional symbols</summary>
-    <p class="muted">5s / 1m protected. 1s optional. Save settings, then restart from service controls. History is not removed.</p>
-    <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Discovered contracts <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
+    <summary>Direct feeds — manage OKX and Bitunix</summary>
+    <p class="muted">5s / 1m protected. 1s optional. Bitunix staging pairs require verification at restart; no 5s backfill. Save, then restart. History retained.</p>
+    <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Contracts / staging candidates <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Desired enabled</th><th>Recent data</th><th>1s</th><th>Remove config</th></tr></thead><tbody data-direct="rows"></tbody></table></div>
     <div class="universal-tabs"><button type="button" data-direct="on">Enable all</button><button type="button" data-direct="off">Disable all</button><button type="button" data-direct="save">Save settings</button><button type="button" data-direct="reload" class="secondary">Reload</button></div>
     <p data-direct="status" role="status" class="muted">Open to load settings.</p>`;
@@ -34,7 +34,7 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   function render(): void {
     const previous = new Set(Array.from(select.selectedOptions, option => option.value));
     const results = config && catalog ? availableDirectSymbols(catalog, config, search.value) : [];
-    select.replaceChildren(...results.map(row => new Option(row.instrument_id, row.instrument_id)));
+    select.replaceChildren(...results.map(row => new Option(row.instrument_id + (row.candidate ? ' · staging' : ''), row.instrument_id)));
     for (const option of Array.from(select.options)) option.selected = previous.has(option.value);
     if (!select.selectedOptions.length && select.options.length) select.options[0].selected = true;
     select.disabled = busy || !results.length;
@@ -82,10 +82,13 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
         }
       }
       config = settings.status === 'fulfilled' ? settings.value : undefined;
-      catalog = discovery.status === 'fulfilled' ? discovery.value : undefined;
+      const discovered: DirectCatalog = discovery.status === 'fulfilled' ? discovery.value : {adapter:'okx-linear-swap',discovered_at:'',instruments:[]};
+      catalog = {...discovered,instruments:[...discovered.instruments,...['BTCUSDT','ETHUSDT'].map(key=>({
+        adapter:'bitunix-perpetual' as const,instrument_id:'BITUNIX:'+key,provider_key:key,candidate:true
+      }))]};
       dirty = false; loaded = true;
-      status(!config ? 'Configuration unavailable or externally managed.' : !catalog ? 'Discovery unavailable. Existing settings can still be edited.' :
-        config.feeds.length + '/' + config.max_feeds + ' configured · ' + catalog.instruments.length + ' compatible contracts · Desired settings, not live state');
+      status(!config ? 'Configuration unavailable or externally managed.' :
+        config.feeds.length + '/' + config.max_feeds + ' configured · ' + (discovery.status === 'fulfilled' ? discovered.instruments.length + ' discovered OKX' : 'OKX discovery unavailable') + ' · 2 Bitunix staging pairs');
     } finally {busy = false; render();}
   }
   panel.addEventListener('toggle', () => {if (panel.open && !loaded) void load();});

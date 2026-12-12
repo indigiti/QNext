@@ -44,6 +44,16 @@ expect($audit->events() === [], 'empty audit');
 expect($audit->record('PUT', 'config', 200) && $audit->record('POST', 'service', 400), 'audit writes');
 expect(count($audit->events()) === 2 && $audit->events()[0]['http_status'] === 400, 'audit response order');
 unlink($auditFile);
+$stagedDirect = new \QNext\Ops\DirectFeedConfig($root . '/config/qnext-bitunix-test.json');
+$stagedRow = ['adapter' => 'bitunix-perpetual', 'instrument_id' => 'BITUNIX:BTCUSDT', 'provider_key' => 'BTCUSDT', 'enabled' => false, 'record_1s' => false];
+$stagedSaved = $stagedDirect->save(['expected_version' => $stagedDirect->read()['version'], 'feeds' => [$stagedRow]]);
+expect($stagedSaved['feeds'] === [$stagedRow], 'Bitunix staging config roundtrip');
+try {
+    $stagedDirect->save(['expected_version' => $stagedSaved['version'], 'feeds' => [array_replace($stagedRow, ['provider_key' => 'XAUUSDT', 'instrument_id' => 'BITUNIX:XAUUSDT'])]]);
+    throw new LogicException('unreviewed Bitunix pair accepted');
+} catch (RuntimeException $expected) {
+    // Expected rejection.
+}
 $direct = new \QNext\Ops\DirectFeedConfig($root . '/config/qnext-direct-feeds.json');
 $directInitial = $direct->read();
 expect($directInitial['feeds'] === [] && $directInitial['max_feeds'] === 8, 'direct defaults must be empty');

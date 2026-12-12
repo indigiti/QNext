@@ -40,7 +40,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     <div class="directory-layout"><div class="directory-registry">
     <div class="universal-tabs" role="group" aria-label="Directory">
       <button type="button" data-directory-route="candles">Recording settings</button>
-      <button type="button" id="directory-open-okx">Manage OKX</button>
+      <button type="button" id="directory-open-okx">Manage direct feeds</button>
       <button type="button" id="directory-open-india">India 1m watchlist</button>
     </div>
     <label id="directory-candidate-label"><input id="directory-candidates" type="checkbox"> Show candidate catalog</label>
@@ -193,7 +193,7 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
       detail: [symbol.ticker ?? symbol.symbol, symbol.data_mode, symbol.asset_class ?? symbol.type].filter(Boolean).join(' · ') || 'Market Core registry',
       state: 'Registered',
       route: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode) === 'nse-minute' ? 'minute-editor' :
-        symbol.instrument_id.startsWith('OKX:') && !['OKX:XAUUSD-XPERP','OKX:XAU-USDT-SWAP'].includes(symbol.instrument_id) ? 'direct-editor' : 'market',
+        (symbol.instrument_id.startsWith('BITUNIX:') || (symbol.instrument_id.startsWith('OKX:') && !['OKX:XAUUSD-XPERP','OKX:XAU-USDT-SWAP'].includes(symbol.instrument_id))) ? 'direct-editor' : 'market',
       scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
     }));
     if (includeSettings) {

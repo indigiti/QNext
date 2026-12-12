@@ -356,7 +356,8 @@ func main() {
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		utcIDs := make(map[string]bool)
 		for _, state := range directStates {
-			if state.Active {
+			// Only the established OKX lane has the derived-read contract.
+			if state.Active && state.Binding.Provider == okx.ProviderName {
 				utcIDs[state.Spec.InstrumentID] = true
 			}
 		}

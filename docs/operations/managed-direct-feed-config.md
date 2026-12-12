@@ -20,3 +20,5 @@ Only OKX linear swaps supported by the existing adapter are managed here.
 This is not arbitrary exchange activation, a universal provider catalog,
 or a replacement for the existing NSE historical watchlist controls.
 The dashboard editing UI and staging feed verification remain separate.
+
+Bitunix staging pairs BTCUSDT and ETHUSDT are explicit candidates in the shared editor, not discovered or live contracts. They save disabled by default; startup exact public discovery is required before registration. History capability is 1m only, with no fabricated 5s recovery. They share UTC formation and persistence but keep separate engine provenance. Existing OKX canonical-only persistence and derived reads do not extend to this unverified provider. All additional feeds still share the eight-symbol bound. Public-only market data, no order/account integration.

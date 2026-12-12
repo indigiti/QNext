@@ -32,8 +32,23 @@ type Binding struct {
 	Instrument symbol.Instrument
 	Provider   string
 	Key        string
-	History    func(context.Context, string, time.Time, time.Time) ([]domain.Bar, error)
-	Run        func(context.Context, func(domain.Tick) error, func(context.Context) error) error
+	// Nil retains the existing 1m/5s repair contract.
+	HistoryTimeframes []string
+	EngineVersion     string
+	History           func(context.Context, string, time.Time, time.Time) ([]domain.Bar, error)
+	Run               func(context.Context, func(domain.Tick) error, func(context.Context) error) error
+}
+
+func (b Binding) SupportsHistory(tf string) bool {
+	if b.HistoryTimeframes == nil {
+		return tf == "1m" || tf == "5s"
+	}
+	for _, supported := range b.HistoryTimeframes {
+		if tf == supported {
+			return true
+		}
+	}
+	return false
 }
 
 type Adapter func(context.Context, Spec) (Binding, error)
@@ -145,6 +160,14 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 		(spec.ProviderKey != "" && spec.ProviderKey != binding.Key) ||
 		binding.Instrument.Synthetic || binding.Instrument.DataMode != "stream" {
 		return Binding{}, errors.New("adapter returned incompatible direct binding")
+	}
+	if binding.HistoryTimeframes != nil && !binding.SupportsHistory("1m") {
+		return Binding{}, errors.New("direct binding requires minute history")
+	}
+	for _, tf := range binding.HistoryTimeframes {
+		if tf != "1m" && tf != "5s" {
+			return Binding{}, errors.New("unsupported direct history capability")
+		}
 	}
 	cal, ok := calendars.Definition(binding.Instrument.CalendarID)
 	if !ok || cal.Timezone != binding.Instrument.Timezone {
