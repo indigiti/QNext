@@ -27,6 +27,12 @@ func FullyExpired(frame string, at, now time.Time) bool {
 		day = day.AddDate(0, 0, 8)
 	case "1M":
 		day = day.AddDate(0, 0, 32)
+	case "3M":
+		day = day.AddDate(0, 0, 93)
+	case "6M":
+		day = day.AddDate(0, 0, 185)
+	case "12M":
+		day = day.AddDate(0, 0, 367)
 	case "1s", "5s", "10s", "15s", "30s", "45s",
 		"1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
 		"1h", "2h", "3h", "4h":
