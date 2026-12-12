@@ -1091,6 +1091,7 @@ async function loadStorageHealth(): Promise<void> {
 }
 
 document.querySelector('#refresh-storage')!.addEventListener('click', () => {
+  void loadStorageReceipt();
   void loadStorageHealth();
   void loadStoragePolicy();
   if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')) {
@@ -1427,24 +1428,13 @@ let latestStorageInventory: StorageDayInventory | null = null;
 let storageReadGeneration = 0;
 let storageMutationPending = false;
 
-function renderStorageDays(data: StorageDayInventory): void {
-  latestStorageInventory = data;
-  renderDatedDatasets();
+type StorageReceipt = Awaited<ReturnType<typeof api.storageOperation>>;
+let latestStorageReceipt: StorageReceipt | undefined;
+let receiptGeneration = 0;
+
+function renderStorageReceipt(data: StorageReceipt): void {
+  latestStorageReceipt = data;
   const manual = data.manual_actions_enabled ?? data.actions_enabled;
-  const picker = document.querySelector<HTMLSelectElement>('#storage-symbol-select')!;
-  const previous = picker.value;
-  picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
-  picker.value = data.symbol ?? previous;
-  const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Expired candles can be removed online.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
-  const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
-  const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
-  const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
-  from.disabled = to.disabled = period !== 'custom';
-  const { rows: visibleDays, invalidRange } = filterStorageDates(data.days, period, from.value, to.value);
-  const selection = document.querySelector<HTMLElement>('#storage-days-selection')!;
-  selection.textContent = invalidRange ? 'From date must not be later than To date.' :
-    `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
   const upgradeRecycle = report?.scope === 'recycle' && ['WAITING_FOR_STOP', 'WAITING_FOR_WRITERS', 'RECONFIRM_REQUIRED'].includes(report.state);
@@ -1465,6 +1455,42 @@ function renderStorageDays(data: StorageDayInventory): void {
   document.getElementById('recycle-dispatch-status')!.textContent = (dispatchLabels[dispatch?.state ?? 'NOT_OBSERVED'] ?? '') + (dispatch?.checked_at ? ' Last dispatch: ' + dispatch.checked_at : '') + (isRecycle && report.checked_at ? ' Last job check: ' + report.checked_at : '');
   recycle.textContent = upgradeRecycle ? 'Retry / confirm cleanup' : 'Recycle expired history';
   recycleStatus.textContent = !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Previous request is waiting under the old cleanup flow. Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
+  recycle.title = !manual ? 'Manual cleanup is disabled by the host' : storageMutationPending ? 'Submitting cleanup request' : recycle.disabled ? 'Another removal request is pending' : '';
+}
+
+async function loadStorageReceipt(): Promise<void> {
+  const generation = ++receiptGeneration;
+  try {
+    const receipt = await api.storageOperation();
+    if (generation === receiptGeneration) renderStorageReceipt(receipt);
+  } catch (error) {
+    if (generation !== receiptGeneration) return;
+    latestStorageReceipt = undefined;
+    document.querySelector<HTMLButtonElement>('#recycle-storage')!.disabled = true;
+    document.getElementById('recycle-storage-status')!.textContent = 'Cleanup status unavailable: ' + (error as Error).message;
+  }
+}
+
+function renderStorageDays(data: StorageDayInventory): void {
+  latestStorageInventory = data;
+  renderDatedDatasets();
+  const manual = data.manual_actions_enabled ?? data.actions_enabled;
+  const picker = document.querySelector<HTMLSelectElement>('#storage-symbol-select')!;
+  const previous = picker.value;
+  picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
+  picker.value = data.symbol ?? previous;
+  const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
+  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Expired candles can be removed online.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
+  const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
+  const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
+  from.disabled = to.disabled = period !== 'custom';
+  const { rows: visibleDays, invalidRange } = filterStorageDates(data.days, period, from.value, to.value);
+  const selection = document.querySelector<HTMLElement>('#storage-days-selection')!;
+  selection.textContent = invalidRange ? 'From date must not be later than To date.' :
+    `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
+  const report = data.manual_remove;
+  const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   if (report && report.scope !== 'recycle') notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
@@ -1494,7 +1520,10 @@ async function loadStorageDays(symbol?: string): Promise<void> {
   document.querySelector<HTMLDivElement>('#storage-days-list')!.textContent = 'Loading selected symbol…';
   try {
     const data = await api.storageDays(symbol);
-    if (generation === storageReadGeneration) renderStorageDays(data);
+    if (generation === storageReadGeneration) {
+      renderStorageDays(data);
+      // Inventory is not the authority for command permission or job state.
+    }
   } catch (error) {
     if (generation !== storageReadGeneration) return;
     document.querySelector<HTMLDivElement>('#storage-days-notes')!.textContent =
@@ -1517,20 +1546,21 @@ document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventLis
 });
 
 document.querySelector('#recycle-storage')!.addEventListener('click', async () => {
-  if (storageMutationPending || !latestStorageInventory) return;
+  if (storageMutationPending || !latestStorageReceipt) return;
   const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, fully expired calendar candles, raw captures, option snapshots and SYN+ journals dated before ${cutoff} UTC? Keeps latest 30 calendar days, overlapping calendar periods, Keep pins, current recovery data, volume ledgers and backups. Expired history and journal replay will be lost. Raw/options cleanup requires recording OFF. Expired candle/journal cleanup uses the shared retention lock while QNext runs. Does not stop live feeds.`)) return;
   storageMutationPending = true;
   const button = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
   button.disabled = true;
   try {
+    ++receiptGeneration;
     await api.recycleStorage();
-    toast('30-day recycle queued. Refresh storage for progress.');
+    toast('30-day recycle requested. Follow the verified cleanup receipt.');
   } catch (error) {
     toast((error as Error).message, true);
   } finally {
     storageMutationPending = false;
-    await loadStorageDays(latestStorageInventory?.symbol ?? undefined);
+    await loadStorageReceipt();
   }
 });
 
@@ -2675,6 +2705,7 @@ function refreshStorageOnEntry(): void {
   if (view === lastStorageView) return;
   lastStorageView = view;
   if (view === 'storage') {
+    void loadStorageReceipt();
     void loadStorageHealth();
     void loadStoragePolicy();
     void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
@@ -2709,25 +2740,13 @@ pollPage('runtime', 5000, async () => {
     document.getElementById('runtime-operation-result')!.textContent = 'Runtime verification unavailable: ' + (error as Error).message;
   }
 });
-let recyclePolling = false;
 pollPage('storage', 15000, async () => {
-  if (recyclePolling || storageMutationPending || !cleanupVisible() || !latestStorageInventory?.manual_pending) return;
-  recyclePolling = true;
-  const generation = storageReadGeneration;
-  const previous = latestStorageInventory.manual_remove;
-  try {
-    const receipt = await api.storageOperation();
-    if (generation !== storageReadGeneration || storageMutationPending || !cleanupVisible() || !latestStorageInventory) return;
-    const changed = previous?.deleted_files !== receipt.manual_remove?.deleted_files || previous?.state !== receipt.manual_remove?.state;
-    if (changed) {
-      await Promise.all([loadStorageDays(latestStorageInventory.symbol ?? undefined), loadStorageHealth()]);
-    } else {
-      renderStorageDays({ ...latestStorageInventory, ...receipt });
-    }
-  } catch {
-    // Explicit refresh remains available; avoid overlapping polling requests.
-  } finally {
-    recyclePolling = false;
+  if (storageMutationPending || !cleanupVisible()) return;
+  const previous = latestStorageReceipt?.manual_remove;
+  await loadStorageReceipt();
+  const receipt = latestStorageReceipt?.manual_remove;
+  if (previous?.deleted_files !== receipt?.deleted_files || previous?.state !== receipt?.state) {
+    await Promise.all([loadStorageDays(latestStorageInventory?.symbol ?? undefined), loadStorageHealth()]);
   }
 });
 let marketOverviewPending = false;
