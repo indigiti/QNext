@@ -152,3 +152,19 @@ Inventory coalesces refresh to 60 seconds after a recorded removal (otherwise
 15 minutes). This does not certify unmanaged external writers, online candle
 recovery locks, or automatic expiry. Actual reclaimed space requires host
 verification. Existing scope exclusions remain unchanged.
+
+### Expanded expired-history recycle
+
+New explicit confirmation includes expired SYN+ journals and fully expired
+1D/1W/1M calendar candle partitions. Legacy requests retain their original
+scope; a new confirmation can replace a legacy WAITING_FOR_STOP request.
+ReadSynPlusDay uses the UTC journal day for recovery; retain every journal in
+the last 30 calendar days and every pinned day. Expired journal replay is
+intentionally lost. Calendar partitions are only removed when conservative
+coverage bounds (2/8/32 days respectively) end at or before the cutoff and
+do not overlap a Keep pin for that symbol. This may retain additional edge
+calendar records. Raw/options cleanup remains online when active writers are
+OFF; candles and journals still require stopped maintenance. Volume ledger,
+archives, unknown paths and configuration remain untouched. This does not
+prevent old backfill from recreating history, certify all recovery consumers,
+or activate automatic expiry. No live host deletion is performed by CI.
