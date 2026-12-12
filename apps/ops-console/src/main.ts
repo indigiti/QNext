@@ -1209,16 +1209,22 @@ async function loadStoragePolicy(): Promise<void> {
     updatePolicyButtons();
   }
 }
-async function savePolicy(p: SavedStoragePolicy['policy'], message: string): Promise<void> {
-  if (policyBusy || !savedPolicy) return;
+async function savePolicy(p: SavedStoragePolicy['policy'], message: string): Promise<boolean> {
+  if (policyBusy || !savedPolicy?.version) {
+    policyMessage.textContent = 'Reload the current storage policy before saving.';
+    return false;
+  }
   policyBusy = true;
   updatePolicyButtons();
   try {
-    const response = await api.saveStoragePolicy({ ...p, confirm: 'APPLY STORAGE POLICY' });
+    const response = await api.saveStoragePolicy({ ...p, expected_version: savedPolicy.version, confirm: 'APPLY STORAGE POLICY' });
     applyStoragePolicyResponse(response);
     policyMessage.textContent = message;
+    return true;
   } catch (error) {
-    policyMessage.textContent = 'Policy not confirmed saved: ' + (error as Error).message;
+    savedPolicy = null;
+    policyMessage.textContent = 'Policy not confirmed saved: ' + (error as Error).message + '. Reload before retrying.';
+    return false;
   } finally {
     policyBusy = false;
     updatePolicyButtons();
@@ -1240,8 +1246,9 @@ policyLean.addEventListener('click', () => {
 });
 policyVerify.addEventListener('click', async () => {
   if (!savedPolicy || policyBusy || !window.confirm('Stop market feeds and optional recording, then verify closed historical candles? Keep services stopped until cleanup finishes.')) return;
-  await savePolicy({ ...savedPolicy.policy, option_sampling: 'off', raw_capture: 'off', research_auto_retire: false, chart_cleanup: 'verify', chart_cleanup_run: String(Date.now()) }, 'Verification requested.');
-  if (savedPolicy?.policy.chart_cleanup === 'verify') {
+  const run = String(Date.now());
+  const saved = await savePolicy({ ...savedPolicy.policy, option_sampling: 'off', raw_capture: 'off', research_auto_retire: false, chart_cleanup: 'verify', chart_cleanup_run: run }, 'Verification requested.');
+  if (saved && savedPolicy?.policy.chart_cleanup === 'verify' && savedPolicy.policy.chart_cleanup_run === run) {
     try { await api.service('stop'); } catch (error) { policyMessage.textContent = 'Stop failed: ' + (error as Error).message; }
   }
 });
