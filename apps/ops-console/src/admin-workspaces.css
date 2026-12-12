@@ -2001,7 +2001,8 @@ body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-templ
 body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div { min-height: 64px; padding: .65rem; border-radius: 8px; }
 body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle { min-height: 56px; padding: .65rem; border-radius: 8px; }
 body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table :is(th,td) { padding: .55rem; }
-body.ops-shell-ready .ops-screen-toolbar:has(.ops-screen-sections[hidden]) { display: none; }
+body.ops-shell-ready .ops-screen-toolbar:has(.ops-screen-sections[hidden]),
+body.ops-shell-ready .ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]) { display: none; }
 body.ops-shell-ready .storage-task { margin: .85rem 0; padding: .85rem; border: 1px solid var(--ops-screen-outline); border-radius: 8px; }
 body.ops-shell-ready .storage-task h3 { margin: 0 0 .4rem; font-size: 1rem; }
 body.ops-shell-ready .storage-task p { margin: .4rem 0; }

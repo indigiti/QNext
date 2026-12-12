@@ -77,3 +77,31 @@ func TestHistoryBatchRejectsMixedFilesBeforeWriting(t *testing.T) {
 		t.Fatalf("invalid batch mutated history: %+v %v", bars, err)
 	}
 }
+
+func TestRecoveryBatchDurabilityAndBounds(t *testing.T) {
+	store := New(t.TempDir())
+	at := time.Now().UTC().Truncate(24 * time.Hour).Add(time.Hour)
+	first := testBar(at, 25101, 0)
+	invalid := first
+	invalid.Final = false
+	if err := store.AppendRecoveryBatch([]domain.Bar{first, invalid}); err == nil {
+		t.Fatal("invalid batch accepted")
+	}
+	if bars, err := store.LoadDay(first.InstrumentID, first.Timeframe, at); err != nil || len(bars) != 0 {
+		t.Fatalf("invalid batch changed history: %+v %v", bars, err)
+	}
+	if err := store.AppendRecoveryBatch(make([]domain.Bar, MaxRecoveryBatch+1)); err == nil {
+		t.Fatal("unbounded batch accepted")
+	}
+	second := testBar(at.Add(30*time.Second), 25103, 0)
+	corrected := testBar(at, 25102, 1)
+	if err := store.AppendRecoveryBatch([]domain.Bar{first, second, corrected}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []*Store{store, New(store.root)} {
+		bars, err := reader.LoadDay(first.InstrumentID, first.Timeframe, at)
+		if err != nil || len(bars) != 2 || bars[0].Revision != 1 || bars[0].Close != 25102 || bars[1].Close != 25103 {
+			t.Fatalf("recovery batch revision parity: %+v %v", bars, err)
+		}
+	}
+}

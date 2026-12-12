@@ -202,6 +202,7 @@ def main():
                     # another specialist route's top-level cards.
                     assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, view
                     assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, view
+                    assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, view
                 navigate("indicators")
                 expect(page.locator("#indicator-lab-host iframe")).to_have_count(0)
                 page.route("**/qnext/?indicator_lab=1", lambda r: r.fulfill(content_type="text/html", body="<h1>Fixture chart</h1>"))

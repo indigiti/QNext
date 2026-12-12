@@ -145,9 +145,13 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 		return errors.New("history and broker required")
 	}
 
-	// Keep source exchange final candles authoritative if an overlapping
-	// locally formed bar is subsequently emitted with a lower revision.
+	// A failed history endpoint must not prevent the other canonical lane
+	// from recovering. Cancellation still stops both lanes.
+	var failures []error
 	for _, tf := range []string{"1m", "5s"} {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		start := from
 		if tf == "5s" && to.Sub(start) > 5*time.Minute {
 			start = to.Add(-5 * time.Minute)
@@ -155,51 +159,83 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 		if !start.Before(to) {
 			continue
 		}
-		bars, err := binding.History(ctx, tf, start, to)
-		if err != nil {
-			return fmt.Errorf("direct feed %s backfill: %w", tf, err)
+		if err := repairDirectLane(ctx, binding, history, broker, tf, start, to); err != nil {
+			failures = append(failures, fmt.Errorf("direct feed %s backfill: %w", tf, err))
 		}
-		previous, err := history.LoadRange(binding.Instrument.ID, tf, start, to)
-		if err != nil {
-			return fmt.Errorf("direct feed read %s prior bars: %w", tf, err)
+	}
+	return errors.Join(failures...)
+}
+
+func repairDirectLane(ctx context.Context, binding directfeed.Binding, store *history.Store, broker *stream.Broker, tf string, start, to time.Time) error {
+	bars, err := binding.History(ctx, tf, start, to)
+	if err != nil {
+		return err
+	}
+	// Reject incompatible provider responses before committing any batch.
+	for _, bar := range bars {
+		if bar.InstrumentID != binding.Instrument.ID || bar.Timeframe != tf ||
+			bar.AuthorityProvider != binding.Provider || !bar.Final ||
+			bar.OpenTime.Before(start) || !bar.OpenTime.Before(to) || bar.CloseTime.After(to) {
+			return errors.New("direct history returned mismatched or unconfirmed bar")
 		}
-		byOpen := make(map[int64]domain.Bar, len(previous))
-		for _, prior := range previous {
-			byOpen[prior.OpenTime.UnixMilli()] = prior
-		}
-		changed := false
-		for _, bar := range bars {
-			if bar.InstrumentID != binding.Instrument.ID || bar.Timeframe != tf ||
-				bar.AuthorityProvider != binding.Provider || !bar.Final ||
-				bar.OpenTime.Before(start) || !bar.OpenTime.Before(to) || bar.CloseTime.After(to) {
-				return errors.New("direct history returned mismatched or unconfirmed bar")
-			}
-			key := bar.OpenTime.UnixMilli()
-			if prior, ok := byOpen[key]; ok {
-				if prior.Final && prior.Open == bar.Open && prior.High == bar.High &&
-					prior.Low == bar.Low && prior.Close == bar.Close && prior.Volume == bar.Volume {
-					continue
-				}
-				if prior.Revision == ^uint32(0) {
-					return errors.New("direct feed candle revision overflow")
-				}
-				bar.Revision = prior.Revision + 1
-				bar.Corrected = true
-				bar.CorrectedAt = time.Now().UTC()
-			} else {
-				bar.Revision = 1
-			}
-			if err := history.AppendBar(bar); err != nil {
-				return err
-			}
-			byOpen[key] = bar
-			changed = true
-		}
-		// Historical bars are retrieved through REST. Do not inject an older
-		// recovered bar into the monotonic live WebSocket bar stream.
+	}
+	if len(bars) == 0 {
+		return nil
+	}
+	previous, err := store.LoadRange(binding.Instrument.ID, tf, start, to)
+	if err != nil {
+		return err
+	}
+	byOpen := make(map[int64]domain.Bar, len(previous))
+	for _, prior := range previous {
+		byOpen[prior.OpenTime.UnixMilli()] = prior
+	}
+	changed := false
+	// If a later batch fails, earlier durable records still need resync.
+	defer func() {
 		if changed {
 			broker.PublishResync(binding.Instrument.ID, tf, binding.Provider+"_history_repair")
 		}
+	}()
+	batch := make([]domain.Bar, 0, history.MaxRecoveryBatch)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := store.AppendRecoveryBatch(batch); err != nil {
+			return err
+		}
+		changed = true
+		batch = batch[:0]
+		return nil
 	}
-	return nil
+	for _, bar := range bars {
+		key := bar.OpenTime.UnixMilli()
+		if prior, ok := byOpen[key]; ok {
+			if prior.Final && prior.Open == bar.Open && prior.High == bar.High &&
+				prior.Low == bar.Low && prior.Close == bar.Close && prior.Volume == bar.Volume {
+				continue
+			}
+			if prior.Revision == ^uint32(0) {
+				return errors.New("direct feed candle revision overflow")
+			}
+			bar.Revision = prior.Revision + 1
+			bar.Corrected = true
+			bar.CorrectedAt = time.Now().UTC()
+		} else {
+			bar.Revision = 1
+		}
+		if len(batch) == history.MaxRecoveryBatch || (len(batch) > 0 &&
+			!batch[0].OpenTime.UTC().Truncate(24*time.Hour).Equal(bar.OpenTime.UTC().Truncate(24*time.Hour))) {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		batch = append(batch, bar)
+		byOpen[key] = bar
+	}
+	return flush()
 }
