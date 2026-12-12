@@ -569,6 +569,10 @@ export class OpsAPI {
     return this.request<Record<string, unknown>>('/config');
   }
 
+  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch'>> {
+    return this.request('/storage-operation');
+  }
+
   storageDays(symbol?: string): Promise<StorageDayInventory> {
     return this.request<StorageDayInventory>('/storage-days' + (symbol ? '/' + symbol : ''));
   }
