@@ -110,7 +110,8 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('id="india-market-summary"');
     expect(indicatorPage).toContain('id="market-technical"');
     expect(indicatorPage).toContain('body.markets ?? []');
-    expect(observability).toContain('if (technicalOpen()) void refreshObservability()');
+    expect(observability).toContain("pollPage('market', 5000");
+    expect(observability).toContain('if (technicalOpen()) await refreshObservability()');
     expect(indicatorPage).toContain('id="active-option-recording"');
   });
 
