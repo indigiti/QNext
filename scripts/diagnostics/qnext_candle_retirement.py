@@ -730,7 +730,7 @@ def recycle_pass(root, request, now, h, online=False):
         if report["state"] not in ("FAILED", "QUEUED"):
             if len(available) > limit:
                 report["state"] = "QUEUED"
-            elif online and (blocked or not history_online):
+            elif online and not history_online:
                 report["state"] = "WAITING_FOR_WRITERS" if blocked or history_blocked else "WAITING_FOR_STOP"
                 report["error"] = ("; ".join(blocked.values()) or history_blocked or
                                    "Legacy request excludes online candle cleanup; submit expanded Recycle.")
@@ -749,6 +749,8 @@ def recycle_pass(root, request, now, h, online=False):
                     report.update(state="FAILED", error=result.get("error", "candle deletion failed"))
                 elif result.get("eligible_days", 0) > result.get("deleted_days", 0) and result.get("deleted_days", 0) > 0:
                     report["state"] = "QUEUED"
+                elif blocked:
+                    report.update(state="WAITING_FOR_WRITERS", error="; ".join(blocked.values()))
                 elif held or result.get("held_days", 0) or result["state"] == "EXPIRY_HELD":
                     report["state"] = "COMPLETED_WITH_HELD"
                 else:
@@ -832,8 +834,13 @@ def manual_remove_pass(root, now, h, online=False, schedule_daily=False):
             return False
         symbol, day = request.get("symbol"), request.get("date")
         scope = request.get("scope", "candles")
-        if online and scope == "recycle" and request.get("state") == "WAITING_FOR_STOP" and request.get("include_expired_recovery") is not True:
-            return False
+        # Legacy consent is not silently expanded. Report the actionable state
+        # rather than keeping the old stopped-maintenance status indefinitely.
+        if online and scope == "recycle" and request.get("include_expired_recovery") is not True and request.get("state") == "WAITING_FOR_STOP":
+            write_manual_report(path, {**request, "state": "RECONFIRM_REQUIRED",
+                "error": "Confirm Recycle again to include online expired candle and journal cleanup.",
+                "checked_at": now.isoformat()})
+            return True
         if scope == "recycle":
             try:
                 if not online:
