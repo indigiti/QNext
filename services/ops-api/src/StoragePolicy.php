@@ -80,8 +80,33 @@ final class StoragePolicy
         return self::validate($data);
     }
 
+    public static function version(array $policy): string
+    {
+        return hash('sha256', json_encode($policy, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    public function snapshot(): array
+    {
+        $policy = $this->read();
+        return ['policy' => $policy, 'version' => self::version($policy)];
+    }
+
     public function save(array $data, bool $actionsEnabled, bool $manualActionsEnabled = false): array
     {
+        return AtomicFile::withLock($this->root . '/config/storage-policy.json', function () use ($data, $actionsEnabled, $manualActionsEnabled): array {
+            return $this->saveUnlocked($data, $actionsEnabled, $manualActionsEnabled);
+        });
+    }
+
+    private function saveUnlocked(array $data, bool $actionsEnabled, bool $manualActionsEnabled): array
+    {
+        if (array_key_exists('expected_version', $data)) {
+            $version = $data['expected_version'];
+            if (!is_string($version) || !hash_equals(self::version($this->read()), $version)) {
+                throw new RuntimeException('Storage policy changed; reload before saving');
+            }
+            unset($data['expected_version']);
+        }
         $confirm = $data['confirm'] ?? null;
         unset($data['confirm']);
         $value = self::validate($data);
