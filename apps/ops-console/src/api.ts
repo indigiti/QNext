@@ -564,7 +564,7 @@ export class OpsAPI {
 
   recycleStorage(): Promise<{ state: string; date: string }> {
     return this.request<{ state: string; date: string }>('/storage-days/recycle', {
-      method: 'POST', body: JSON.stringify({ confirm: 'PERMANENTLY REMOVE EXPIRED HISTORY' }),
+      method: 'POST', body: JSON.stringify({ confirm: 'PERMANENTLY REMOVE EXPIRED HISTORY AND JOURNALS' }),
     });
   }
 
