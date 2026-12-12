@@ -40,7 +40,7 @@ func FullyExpired(frame string, at, now time.Time) bool {
 // Closed partitions are the only ones the maintenance worker may remove.
 // Include yesterday in the unlocked hot window; it is never an expiry target.
 func LockClosed(root string, day, now time.Time) (func(), error) {
-	if !Enabled() || !day.UTC().Before(now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)) {
+	if root == "" || !Enabled() || !day.UTC().Before(now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)) {
 		return func() {}, nil
 	}
 	return sharedLock(root)
