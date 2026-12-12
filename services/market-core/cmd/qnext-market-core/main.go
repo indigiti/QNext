@@ -237,7 +237,7 @@ func main() {
 			Symbols:     append([]marketconfig.NSEMinuteSymbol(nil), config.NSEOneMinute...),
 			Interval:    5 * time.Minute,
 		}
-		log.Printf("NSE 1m historical watchlist enabled: %d instruments, 5m refresh, no live equity WS subscriptions", len(config.NSEOneMinute))
+		log.Printf("NSE/BSE 1m historical watchlist enabled: %d instruments, 5m refresh, no live equity WS subscriptions", len(config.NSEOneMinute))
 	}
 
 	var historicalRepairer *upstox.HistoricalRepairer
@@ -644,8 +644,8 @@ func buildRegistry(config *marketconfig.Config) (*symbol.Registry, error) {
 				Name:       entry.Name,
 				AssetClass: assetClass,
 				DataMode:   "historical_1m",
-				Exchange:   "NSE", Currency: "INR", Timezone: "Asia/Kolkata",
-				CalendarID: "NSE_EQ", Visible: true,
+				Exchange:   entry.Exchange(), Currency: "INR", Timezone: "Asia/Kolkata",
+				CalendarID: entry.Exchange() + "_EQ", Visible: true,
 			}); err != nil {
 				return nil, err
 			}
