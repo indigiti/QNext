@@ -697,6 +697,12 @@ reconcile() {
   case "$desired" in
     running)
       start_service
+      # Process confirmed optional cleanup even while feeds run. Refresh the
+      # managed PID files under the lifecycle lock before verifying active OFF.
+      if [[ -f "$PRIVATE_ROOT/run/storage-manual-remove.json" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]] && is_running; then
+        collector_running || true
+        nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1 || true
+      fi
       process_calicells_research
       if [[ -f "$PRIVATE_ROOT/config/research-post-close-certified" && -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
         # Certified optional option files only, after session, with active OFF proof.

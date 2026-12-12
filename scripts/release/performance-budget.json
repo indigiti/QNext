@@ -41,8 +41,8 @@
     },
     "deployment-tools": {
       "baseline_bytes": 41564,
-      "max_bytes": 151000,
-      "budget_reason": "Release #225 measured 118969 bytes. Bounded 8531-byte allowance for incremental source-scope audit and verified archive conversion; total cap unchanged. SP07/SP08 add guarded intraday expiry and 1s compression to the existing workers. Provisional 7.5 KB component allowance; exact candidate bytes must pass release verification. Overall runtime cap unchanged. Bounded allowance for explicit date-wise manual removal and result reporting; candidate measured by CI; total cap unchanged. Bounded incremental allowance for scoped raw/options manual removal; exact release verification required; total cap unchanged. Bounded provisional allowance for bulk 30-day recycle; exact release verification required; total cap unchanged."
+      "max_bytes": 157500,
+      "budget_reason": "Release #225 measured 118969 bytes. Bounded 8531-byte allowance for incremental source-scope audit and verified archive conversion; total cap unchanged. SP07/SP08 add guarded intraday expiry and 1s compression to the existing workers. Provisional 7.5 KB component allowance; exact candidate bytes must pass release verification. Overall runtime cap unchanged. Bounded allowance for explicit date-wise manual removal and result reporting; candidate measured by CI; total cap unchanged. Bounded incremental allowance for scoped raw/options manual removal; exact release verification required; total cap unchanged. Bounded provisional allowance for bulk 30-day recycle; exact release verification required; total cap unchanged. Bounded provisional 6500-byte allowance for live optional recycle dispatch, active writer guard and inventory refresh; total cap unchanged."
     },
     "release-metadata": {
       "baseline_bytes": 3418,

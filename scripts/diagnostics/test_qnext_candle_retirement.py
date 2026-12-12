@@ -265,6 +265,59 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h))
 
 
+    def test_live_recycle_waits_for_active_off_proof_and_keeps_candles(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        old = cutoff - dt.timedelta(days=1)
+        def put(base, day):
+            path = self.root / "storage" / base / day.strftime("%Y/%m") / (day.isoformat() + ".jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            os.utime(path, (self.now.timestamp()-172800,)*2)
+            return path
+        options = put("research/options/1s", old)
+        raw = put("raw/upstox", old)
+        recent = put("research/options/1s", cutoff)
+        journal = put("research/synthetic/1s", old)
+        path = self.root / "run/storage-manual-remove.json"
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "QUEUED",
+                   "scope": "recycle", "symbol": "all", "date": cutoff.isoformat(),
+                   "requested_at": self.now.isoformat()}
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        expected = sum(p.stat().st_blocks * 512 for p in (options, raw, self.source))
+        # No actual producer PID: the real guard fails closed.
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "WAITING_FOR_WRITERS")
+        self.assertTrue(all(p.exists() for p in (options, raw, self.source)))
+        def guard(root, scope, helpers):
+            if scope == "raw":
+                raise ValueError("raw capture still ON")
+        with patch.object(retirement, "online_optional_guard", side_effect=guard):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        partial = json.loads(path.read_text())
+        self.assertEqual(partial["state"], "WAITING_FOR_WRITERS")
+        self.assertEqual(partial["deleted_files"], 1)
+        self.assertFalse(options.exists())
+        self.assertTrue(raw.exists())
+        with patch.object(retirement, "online_optional_guard", return_value=None):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "WAITING_FOR_STOP")
+        self.assertEqual(report["deleted_files"], 2)
+        self.assertTrue(report["last_removal_at"])
+        self.assertTrue(self.source.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(journal.exists())
+        self.assertFalse(raw.exists())
+        self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        (self.root / "run/desired-state").write_text("stopped")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "COMPLETED")
+        self.assertEqual(report["deleted_files"], 3)
+        self.assertEqual(report["reclaimed_bytes"], expected)
+
+
 
 if __name__ == "__main__":
     unittest.main()
