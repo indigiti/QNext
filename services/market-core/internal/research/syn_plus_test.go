@@ -112,8 +112,8 @@ func testPlan() upstox.ResearchPlan {
 
 func addPair(collector *SynPlusCollector, plan *upstox.ResearchPlan, at time.Time, prefix string, strike, callPrice, putPrice float64, expiry string) {
 	callKey, putKey := addContractPair(plan, prefix, strike, expiry)
-	collector.legs[callKey] = synPlusLeg{state: microState(callPrice), updatedAt: at.Add(-100 * time.Millisecond)}
-	collector.legs[putKey] = synPlusLeg{state: microState(putPrice), updatedAt: at.Add(-100 * time.Millisecond)}
+	collector.legs[callKey] = captureSynPlusLeg(microState(callPrice), at.Add(-100*time.Millisecond))
+	collector.legs[putKey] = captureSynPlusLeg(microState(putPrice), at.Add(-100*time.Millisecond))
 }
 
 func addContractPair(plan *upstox.ResearchPlan, prefix string, strike float64, expiry string) (string, string) {
@@ -149,4 +149,30 @@ func testEnvelope(at time.Time, spot, call, put float64) upstox.DecodedEnvelope 
 
 func statePtr(state upstox.MarketState) *upstox.MarketState {
 	return &state
+}
+
+func TestSynPlusLegCapturesOnlyImmutablePricingInputs(t *testing.T) {
+	at := time.Now().UTC()
+	for _, tc := range []struct {
+		state  upstox.MarketState
+		price  float64
+		source string
+	}{
+		{marketState(100, 102, 3, 1, 99), 101.5, "MICROPRICE"},
+		{marketState(100, 102, 0, 0, 99), 101, "MID"},
+		{marketState(102, 100, 3, 1, 99), 99, "LTP"},
+		{upstox.MarketState{}, 0, ""},
+	} {
+		leg := captureSynPlusLeg(tc.state, at)
+		if len(tc.state.Depth) > 0 {
+			tc.state.Depth[0] = upstox.Quote{}
+		}
+		if tc.state.LTPC != nil {
+			tc.state.LTPC.LTP = 0
+		}
+		price, source, ok := leg.fairPrice()
+		if price != tc.price || source != tc.source || ok != (tc.source != "") || !leg.updatedAt.Equal(at) {
+			t.Fatalf("captured fair price changed: %v %s %v", price, source, ok)
+		}
+	}
 }

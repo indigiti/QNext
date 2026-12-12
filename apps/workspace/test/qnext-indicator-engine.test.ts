@@ -261,3 +261,17 @@ it('single-pass native model preserves series, fills, colors and prior snapshots
   expect(first.series[0].points[0].time).toBe(0);
   session.stop();
 });
+
+it('detects in-place setting changes without serializing settings on every live update', () => {
+  const cache = createAdaptiveEmaCalculator();
+  const opts = {...settings};
+  const bars = Array.from({length:100},(_,i)=>{const close=100+Math.sin(i/3)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const first = cache.calculate(bars,opts);
+  expect(cache.calculate(bars,opts)).toBe(first);
+  opts.atrMultiplier += 1;
+  const next = cache.calculate(bars,opts);
+  expect(next).toEqual(calculateAdaptiveEma(bars,opts));
+  expect(next.ema).toBe(first.ema);
+  opts.emaLength += 1;
+  expect(cache.calculate(bars,opts)).toEqual(calculateAdaptiveEma(bars,opts));
+});

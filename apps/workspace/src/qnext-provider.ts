@@ -893,20 +893,25 @@ export class QNextProvider {
 }
 
 export function normalizeBars(bars: QNextBar[]): QNextBar[] {
-  const byTime = new Map<number, QNextBar>();
+  const ordered: QNextBar[] = [];
+  let byTime: Map<number, QNextBar> | undefined;
   for (const raw of bars) {
     const bar = normalizeBar(raw);
-    if (
-      Number.isFinite(bar.time) &&
-      Number.isFinite(bar.open) &&
-      Number.isFinite(bar.high) &&
-      Number.isFinite(bar.low) &&
-      Number.isFinite(bar.close)
-    ) {
+    if (!Number.isFinite(bar.time) || !Number.isFinite(bar.open) ||
+        !Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.close)) continue;
+    if (byTime) { byTime.set(bar.time, bar); continue; }
+    const last = ordered.at(-1);
+    if (!last || bar.time > last.time) ordered.push(bar);
+    else if (bar.time === last.time) ordered[ordered.length - 1] = bar;
+    else {
+      // Rare out-of-order corrections use the original last-record-wins
+      // map/sort semantics. Ordered history needs neither extra structure.
+      byTime = new Map(ordered.map(item => [item.time, item]));
+      ordered.length = 0;
       byTime.set(bar.time, bar);
     }
   }
-  return [...byTime.values()].sort((a, b) => a.time - b.time);
+  return byTime ? [...byTime.values()].sort((a, b) => a.time - b.time) : ordered;
 }
 
 function normalizeCanonicalBar(

@@ -5,6 +5,7 @@ import {
   augmentPineIntelligenceContracts,
   discoverPineScalarFeatures,
   instrumentPineSource,
+  recoverPineFeatureRuns,
 } from '../src/pine-intelligence-contract';
 
 describe('Pine Intelligence Lab auto-contract', () => {
@@ -63,4 +64,17 @@ it('does not fetch history for scripts without discoverable scalar features', as
   const fetchBars = vi.fn(async()=>[]);
   expect(await augmentPineIntelligenceContracts(snapshot,fetchBars)).toBe(snapshot);
   expect(fetchBars).not.toHaveBeenCalled();
+});
+
+it('isolates rejected grouped and individual Pine runs while preserving successful features', async () => {
+  const candidates = [{name:'good',kind:'number' as const},{name:'bad',kind:'boolean' as const},{name:'alsoGood',kind:'number' as const}];
+  const run = vi.fn(async (selected:typeof candidates) => {
+    if (selected.length > 1 || selected[0]!.name === 'bad') throw new Error('unsupported plot');
+    return new Map([[selected[0]!.name,[{time:1,value:2}]]]);
+  });
+  expect([...await recoverPineFeatureRuns(candidates,run)].map(([key])=>key)).toEqual(['good','alsoGood']);
+  expect(run).toHaveBeenCalledTimes(4);
+  const partial = vi.fn(async(selected:typeof candidates)=>new Map(selected.filter(c=>c.name!=='bad').map(c=>[c.name,[{time:1,value:2}]])));
+  await recoverPineFeatureRuns(candidates,partial);
+  expect(partial).toHaveBeenCalledTimes(2);
 });

@@ -159,16 +159,29 @@ async function runOffscreenContract(
   try {
     chart = new Vela(host, {data: bars, timeframe, live: false, theme: 'dark'});
     chart.registerEngine('pine', new PineWorkerEngine());
-    const recovered = await runInstrumented(chart, indicator, candidates, bars);
-    for (const candidate of candidates) {
-      if (recovered.has(candidate.name)) continue;
-      const single = await runInstrumented(chart, indicator, [candidate], bars);
-      for (const [name, points] of single) recovered.set(name, points);
-    }
-    return recovered;
+    return await recoverPineFeatureRuns(candidates, selected => runInstrumented(chart!, indicator, selected, bars));
   } finally {
     try { chart?.destroy(); } finally { host.remove(); }
   }
+}
+
+// A rejected compile/run must not discard other recoverable feature series.
+type ExtractedFeatures = Map<string, Array<{time:number;value:number}>>;
+export async function recoverPineFeatureRuns(
+  candidates: PineScalarFeature[],
+  run: (selected: PineScalarFeature[]) => Promise<ExtractedFeatures>,
+): Promise<ExtractedFeatures> {
+  let recovered: ExtractedFeatures;
+  try { recovered = await run(candidates); } catch { recovered = new Map(); }
+  if (candidates.length <= 1) return recovered;
+  for (const candidate of candidates) {
+    if (recovered.has(candidate.name)) continue;
+    try {
+      const single = await run([candidate]);
+      for (const [name, points] of single) recovered.set(name, points);
+    } catch { /* Unsupported individual feature remains absent. */ }
+  }
+  return recovered;
 }
 
 async function runInstrumented(

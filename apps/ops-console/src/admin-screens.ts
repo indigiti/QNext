@@ -63,7 +63,7 @@ function createFrame(plan: ScreenPlan): HTMLElement {
 
   section.innerHTML = `
     <h2 class="ops-compact-title" id="${section.id}-title" tabindex="-1">${textSafe(plan.title)}</h2>
-    ${plan.route === 'market' ? `<label class="ops-market-scope">Market <select id="ops-market-scope"><option value="india">India · NSE / BSE</option><option value="other">Other exchanges · OKX</option><option value="nse-minute">Other NSE symbols · 1m</option></select></label>` : ''}
+    ${plan.route === 'market' ? `<label class="ops-market-scope">Market <select id="ops-market-scope"><option value="india">India · NSE / BSE</option><option value="other">Other exchanges</option><option value="nse-minute">Other NSE/BSE · 1m</option></select></label>` : ''}
     <div class="ops-screen-toolbar">
       <nav class="ops-screen-sections" aria-label="${textSafe(plan.route)} page sections" hidden></nav>
     </div>
