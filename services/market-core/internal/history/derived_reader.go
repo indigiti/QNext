@@ -216,35 +216,54 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		return nil
 	}
-	// Keep the existing global one-build resource bound, but coalesce
-	// identical concurrent requests instead of returning empty history.
-	r.mu.Lock()
-	if r.buildDone != nil {
-		done := r.buildDone
+	// Retain the one-builder resource bound. A distinct concurrent chart
+	// request can wait for the slot instead of immediately losing its
+	// entire derived day. All waiters share one bounded deadline.
+	var done chan struct{}
+	var timer *time.Timer
+	for {
+		r.mu.Lock()
+		if r.buildDone == nil {
+			done = make(chan struct{})
+			r.buildKey, r.buildDone = key, done
+			r.mu.Unlock()
+			break
+		}
+		waiting := r.buildDone
 		same := r.buildKey == key
 		r.mu.Unlock()
-		if !same {
+		if same {
+			r.joined.Add(1)
+		}
+		if timer == nil {
+			timer = time.NewTimer(500 * time.Millisecond)
+			defer timer.Stop()
+		}
+		select {
+		case <-waiting:
+			after, stable := derivedSourceFiles(path)
+			if !stable || !r.targetAbsent(id, target, day) {
+				return nil
+			}
+			if bars, ok := r.cached(key, after, time.Now()); ok {
+				return bars
+			}
+			// A joined but unsuccessful reconstruction should not repeat
+			// the same expensive scan. A distinct request may claim the slot.
+			if same {
+				return nil
+			}
+			info = after
+		case <-timer.C:
 			return nil
 		}
-		r.joined.Add(1)
-		timer := time.NewTimer(500 * time.Millisecond)
-		defer timer.Stop()
+		// Even if a sequence of short builds completes, respect the deadline.
 		select {
-		case <-done:
-			// Re-read identity: a concurrent correction invalidates the result.
-			after, stable := derivedSourceFiles(path)
-			if stable && r.targetAbsent(id, target, day) {
-				if bars, ok := r.cached(key, after, time.Now()); ok {
-					return bars
-				}
-			}
 		case <-timer.C:
+			return nil
+		default:
 		}
-		return nil
 	}
-	done := make(chan struct{})
-	r.buildKey, r.buildDone = key, done
-	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
 		r.buildDone = nil
