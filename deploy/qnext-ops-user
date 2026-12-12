@@ -701,7 +701,7 @@ reconcile() {
       start_service
       # Process confirmed optional cleanup even while feeds run. Refresh the
       # managed PID files under the lifecycle lock before verifying active OFF.
-      if [[ -f "$PRIVATE_ROOT/run/storage-manual-remove.json" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]] && is_running; then
+      if [[ ( -f "$PRIVATE_ROOT/run/storage-manual-remove.json" || -f "$PRIVATE_ROOT/config/storage-policy.json" ) && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]] && is_running; then
         collector_running || true
         # Never authorize a stale executable to use the new maintenance protocol.
         if runtime_binary_current && { ! collector_running || collector_binary_current; }; then
