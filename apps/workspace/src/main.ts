@@ -43,8 +43,9 @@ interface WorkspaceSettings {
   lightweightSync: boolean;
 }
 
+const indicatorLabMode = new URLSearchParams(window.location.search).get('indicator_lab') === '1';
 const screenAwake = createScreenAwakeController();
-screenAwake.start();
+if (!indicatorLabMode) screenAwake.start();
 
 const runtime = window.__QNEXT_CONFIG__ ?? {};
 const defaultApiBase = window.location.pathname.replace(/\/+$/, '');
@@ -187,7 +188,7 @@ async function bootstrapVela(timeframes: string[]) {
     : undefined;
   if (profile) window.__QNEXT_INDICATOR_PROFILE__ = profile;
   const recoveryMode = new URLSearchParams(window.location.search).get('chartRecovery') === '1';
-  if (!recoveryMode) {
+  if (!recoveryMode && !indicatorLabMode) {
     await registerOptionalChartExtensions([
       { name: 'CaliCells', load: async () => (await import('./charts/calicells/vela-calicells')).registerCaliCells },
       { name: 'Captured Footprint', load: async () => (await import('./charts/calicells/vela-footprint')).registerCapturedFootprint },
@@ -196,13 +197,13 @@ async function bootstrapVela(timeframes: string[]) {
   }
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
-  registerVelaScreenAwakeAction(screenAwake);
+  if (!indicatorLabMode) registerVelaScreenAwakeAction(screenAwake);
   registerVelaChartAlertAction(velaChartAlerts);
   const disposeWheelZoom = installVelaWheelZoomControl(document.getElementById('app')!);
   window.addEventListener('pagehide', disposeWheelZoom, { once: true });
   const quotes = new BrowserTabQuotes();
   let workspace: VelaWorkspaceInstance;
-  registerIndicatorTemplates(() => workspace);
+  if (!indicatorLabMode) registerIndicatorTemplates(() => workspace);
   const catalogProvider = createProvider();
   const search = createSymbolSearch(() => catalogProvider.listCatalog(), async entry => {
     const chart = workspace.chart;
@@ -217,7 +218,7 @@ async function bootstrapVela(timeframes: string[]) {
     timeframe: resolveInitialTimeframe(timeframes),
     bars: VELA_INITIAL_HISTORY,
     timeframes,
-    live: true,
+    live: !indicatorLabMode,
     theme: currentTheme(),
     timezone: 'exchange',
     providers: {
@@ -237,15 +238,20 @@ async function bootstrapVela(timeframes: string[]) {
       },
     },
     indicators: loadCustomIndicators,
-    persist: recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',
+    persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',
     topbar: {
-      left: ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
+      left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo'] : ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
       // Zoom action sits immediately before the Data Window / Object Tree buttons.
-      right: ['actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'],
+      right: indicatorLabMode ? ['qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'] : ['actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'],
     },
   });
 
   window.__QNEXT_WORKSPACE__ = workspace;
+  if (indicatorLabMode) {
+    document.title = 'QNeXT Indicator Lab (historical)';
+    installVelaPanHistory(workspace);
+    return; // No tab quote subscriptions or Shadow-Live observations in the lab.
+  }
   const tab = installBrowserTab(quotes, () => workspace.chart.market);
   // Selection changes are immediate; regular updates are limited to 1 Hz.
   const tabCharts = new Map<typeof workspace.chart, () => void>();
@@ -348,7 +354,7 @@ async function bootstrap() {
     loadEnabledTimeframes(),
     loadWorkspaceSettings(),
   ]);
-  const engine = resolveChartEngine(runtime.chartEngine ?? settings.chartEngine);
+  const engine = indicatorLabMode ? 'vela' : resolveChartEngine(runtime.chartEngine ?? settings.chartEngine);
 
   if (engine === 'lightweight') {
     await bootstrapLightweight(timeframes, settings);

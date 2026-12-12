@@ -403,13 +403,20 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Charts</p>
             <h2>Custom Indicators</h2>
-            <p class="muted">Manage native indicators, Pine v6 and Indie v5 in one library. Pine runs through Vela's worker; Indie is stored for editing and external validation only.</p>
+            <p class="muted">Native and Pine run locally. Indie source is edited here and validated in the official IDE.</p>
           </div>
           <div class="actions indicator-head-actions">
             <button id="add-pine-indicator" type="button">+ Add Pine Script</button>
             <button id="add-indie-indicator" type="button" class="secondary">+ Add Indie Script</button>
             <button id="reload-custom-indicators" type="button" class="secondary">Reload</button>
           </div>
+        </div>
+        <div class="actions">
+          <button id="indicator-lab-open" type="button" class="secondary" aria-expanded="false" aria-controls="indicator-lab-host">Open test chart</button>
+          <a href="https://charting.com/platform" target="_blank" rel="noopener noreferrer">Official Indie IDE</a>
+        </div>
+        <div id="indicator-lab-host" hidden>
+          <p class="muted">Historical Vela test chart. Select a symbol and add an enabled Pine/native companion. Indie itself does not execute here. Production layout and live collection are unchanged.</p>
         </div>
         <div class="indicator-workspace">
           <section class="indicator-library-pane" aria-labelledby="indicator-library-title">
@@ -2310,6 +2317,27 @@ async function loadConfig() {
 document.querySelector<HTMLInputElement>('#custom-indicator-search')?.addEventListener('input', () => {
   renderCustomIndicators(cachedIndicatorCatalog.indicators, cachedIndicatorCatalog.revision);
 });
+const labButton = document.querySelector<HTMLButtonElement>('#indicator-lab-open')!;
+const labHost = document.querySelector<HTMLDivElement>('#indicator-lab-host')!;
+function closeIndicatorChart(): void {
+  labHost.querySelector('iframe')?.remove();
+  labHost.hidden = true;
+  labButton.setAttribute('aria-expanded', 'false');
+  labButton.textContent = 'Open test chart';
+}
+labButton.addEventListener('click', () => {
+  if (!labHost.hidden) { closeIndicatorChart(); return; }
+  const chart = document.createElement('iframe');
+  chart.title = 'Historical QNeXT Indicator Lab';
+  chart.src = '/qnext/?indicator_lab=1';
+  labHost.append(chart);
+  labHost.hidden = false;
+  labButton.setAttribute('aria-expanded', 'true');
+  labButton.textContent = 'Close test chart';
+});
+new MutationObserver(() => {
+  if (document.body.dataset.opsView !== 'indicators' && !labHost.hidden) closeIndicatorChart();
+}).observe(document.body, {attributes:true, attributeFilter:['data-ops-view']});
 document.querySelector('#reload-custom-indicators')!.addEventListener('click', () => void loadCustomIndicators());
 document.querySelector('#add-pine-indicator')!.addEventListener('click', () => {
   fillCustomIndicatorForm(undefined, 'pine-v6');

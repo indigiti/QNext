@@ -195,3 +195,5 @@
   #custom-indicators-card .indicator-pane-heading { flex-wrap: wrap; }
   #custom-indicators-card .pine-code-editor { min-height: 21rem; }
 }
+
+#indicator-lab-host iframe { display:block; width:100%; height:clamp(340px,65vh,720px); border:1px solid var(--indicator-divider); border-radius:8px; }

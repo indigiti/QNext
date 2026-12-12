@@ -22,7 +22,7 @@ describe('Vela 0.10.14 / chart stack upgrade safety', () => {
     );
     expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
     expect(workspaceSource).toContain('installVelaPanHistory(workspace)');
-    expect(workspaceSource).toContain("persist: recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2'");
+    expect(workspaceSource).toContain("persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2'");
     expect(workspaceSource).toContain("get('chartRecovery') === '1'");
   });
 
@@ -48,4 +48,14 @@ describe('Vela 0.10.14 / chart stack upgrade safety', () => {
     expect(providerSource).toContain('CORE_GROUP_ID');
     expect(providerSource).toContain('NSE_MINUTE_GROUP_ID');
   });
+});
+
+
+it('isolates the on-demand historical Indicator Lab from production charts and Shadow-Live', () => {
+  expect(workspaceSource).toContain("get('indicator_lab') === '1'");
+  expect(workspaceSource).toContain('live: !indicatorLabMode');
+  expect(workspaceSource).toContain("const engine = indicatorLabMode ? 'vela'");
+  expect(workspaceSource).toContain('if (!indicatorLabMode) screenAwake.start()');
+  expect(workspaceSource).toContain("persist: indicatorLabMode ? 'qnext-indicator-lab-v1'");
+  expect(workspaceSource.indexOf('return; // No tab quote subscriptions')).toBeLessThan(workspaceSource.indexOf('mountIntelligenceLabShadowBridge('));
 });
