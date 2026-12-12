@@ -436,6 +436,43 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual((self.root / "run/desired-state").read_text(), "running")
 
 
+    def test_recycle_removes_candles_even_when_optional_recording_is_active(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        old = cutoff - dt.timedelta(days=50)
+        option = self.root / "storage/research/options/1s" / old.strftime("%Y/%m") / (old.isoformat() + ".jsonl")
+        option.parent.mkdir(parents=True, exist_ok=True)
+        option.write_bytes(b"fixture")
+        os.utime(option, (self.now.timestamp()-172800,)*2)
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "WAITING_FOR_STOP",
+                   "scope": "recycle", "symbol": "all", "date": cutoff.isoformat(),
+                   "requested_at": self.now.isoformat(), "include_expired_recovery": True}
+        path = self.root / "run/storage-manual-remove.json"
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        with patch.object(retirement, "online_history_guard", return_value=[]), \
+                patch.object(retirement, "online_optional_guard", side_effect=ValueError("options recording active")):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "WAITING_FOR_WRITERS")
+        self.assertFalse(self.source.exists())
+        self.assertTrue(option.exists())
+        self.assertGreater(report["deleted_files"], 0)
+        self.assertEqual((self.root / "run/desired-state").read_text(), "running")
+
+    def test_legacy_waiting_request_requires_reconfirmation(self):
+        path = self.root / "run/storage-manual-remove.json"
+        path.write_text(json.dumps({"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1",
+            "state": "WAITING_FOR_STOP", "scope": "recycle", "symbol": "all",
+            "date": (self.now.date()-dt.timedelta(days=29)).isoformat(),
+            "requested_at": self.now.isoformat(), "deleted_files": 3}))
+        (self.root / "run/desired-state").write_text("running")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "RECONFIRM_REQUIRED")
+        self.assertEqual(report["deleted_files"], 3)
+        self.assertTrue(self.source.exists())
+
+
 
 if __name__ == "__main__":
     unittest.main()
