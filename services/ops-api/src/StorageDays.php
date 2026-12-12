@@ -163,6 +163,8 @@ final class StorageDays
     {
         $report = $this->manualReport();
         return ['manual_remove' => $report, 'manual_pending' => $this->manualPending($report),
+            'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
+            'actions_enabled' => $this->actionsEnabled,
             'recycle_dispatch' => $this->recycleDispatch()];
     }
 
