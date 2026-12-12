@@ -340,7 +340,13 @@ func main() {
 	go streamHandler.RunCloseClock(ctx)
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
-		derivedHistory = history.NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+		utcIDs := make(map[string]bool)
+		for _, state := range directStates {
+			if state.Active {
+				utcIDs[state.Spec.InstrumentID] = true
+			}
+		}
+		derivedHistory = history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
 	}
 	handler := httpapi.New(store, httpapi.Options{
 		DerivedHistory:   derivedHistory,
