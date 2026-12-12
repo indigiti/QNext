@@ -171,12 +171,22 @@ func repairDirectLane(ctx context.Context, binding directfeed.Binding, store *hi
 	if err != nil {
 		return err
 	}
-	// Reject incompatible provider responses before committing any batch.
+	step, err := candle.ParseTimeframe(tf)
+	if err != nil || step <= 0 {
+		return errors.New("invalid direct repair timeframe")
+	}
+	// Validate the entire response before committing any batch.
 	for _, bar := range bars {
 		if bar.InstrumentID != binding.Instrument.ID || bar.Timeframe != tf ||
 			bar.AuthorityProvider != binding.Provider || !bar.Final ||
-			bar.OpenTime.Before(start) || !bar.OpenTime.Before(to) || bar.CloseTime.After(to) {
+			bar.OpenTime.Before(start) || !bar.OpenTime.Before(to) || bar.CloseTime.After(to) ||
+			!bar.OpenTime.Equal(bar.OpenTime.Truncate(step)) ||
+			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
+			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) {
 			return errors.New("direct history returned mismatched or unconfirmed bar")
+		}
+		if !pipeline.ValidHistoricalPrices(bar) {
+			return errors.New("direct history returned invalid OHLCV")
 		}
 	}
 	if len(bars) == 0 {
@@ -216,7 +226,10 @@ func repairDirectLane(ctx context.Context, binding directfeed.Binding, store *hi
 		key := bar.OpenTime.UnixMilli()
 		if prior, ok := byOpen[key]; ok {
 			if prior.Final && prior.Open == bar.Open && prior.High == bar.High &&
-				prior.Low == bar.Low && prior.Close == bar.Close && prior.Volume == bar.Volume {
+				prior.Low == bar.Low && prior.Close == bar.Close && prior.Volume == bar.Volume &&
+				prior.CloseTime.Equal(bar.CloseTime) && prior.AuthorityProvider == bar.AuthorityProvider &&
+				prior.VolumeSource == bar.VolumeSource && prior.VolumeStatus == bar.VolumeStatus &&
+				(prior.Quality == domain.QualityGood || prior.Quality == domain.QualityRecovered) {
 				continue
 			}
 			if prior.Revision == ^uint32(0) {

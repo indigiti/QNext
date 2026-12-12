@@ -41,3 +41,52 @@ func TestDirectRepairIndependentCanonicalLanes(t *testing.T) {
 		t.Fatalf("5s recovery did not survive minute failure: %+v %v", bars, err)
 	}
 }
+
+func TestDirectRepairRejectsInvalidResponseBeforeWriteAndUpgradesEvidence(t *testing.T) {
+	store := history.New(t.TempDir())
+	to := time.Now().UTC().Truncate(time.Minute)
+	step := 5 * time.Second
+	at := to.Add(-step)
+	id := "OKX:BTC-USDT-SWAP"
+	bar := domain.Bar{InstrumentID: id, Timeframe: "5s", OpenTime: at,
+		CloseTime: to, Open: 100, High: 102, Low: 99, Close: 101, Volume: 3,
+		Final: true, Quality: domain.QualityRecovered, AuthorityProvider: "okx",
+		VolumeSource: "OKX_BTC_CONTRACT_TRADES", VolumeStatus: "OBSERVED"}
+	invalid := bar
+	invalid.High = 90
+	response := []domain.Bar{bar, invalid}
+	binding := directfeed.Binding{
+		Instrument: symbol.Instrument{ID: id}, Provider: "okx",
+		History: func(_ context.Context, _ string, _, _ time.Time) ([]domain.Bar, error) {
+			return response, nil
+		},
+	}
+	broker := stream.NewBroker(32, 8)
+	repair := func() error {
+		return repairDirectLane(context.Background(), binding, store, broker, "5s", at, to)
+	}
+	if err := repair(); err == nil {
+		t.Fatal("invalid response accepted")
+	}
+	if bars, err := store.LoadRange(id, "5s", at, to); err != nil || len(bars) != 0 {
+		t.Fatalf("invalid response wrote history: %+v %v", bars, err)
+	}
+	prior := bar
+	prior.Quality = domain.QualityDegraded
+	prior.VolumeSource = ""
+	prior.VolumeStatus = ""
+	if err := store.AppendBar(prior); err != nil {
+		t.Fatal(err)
+	}
+	response = []domain.Bar{bar}
+	for i := 0; i < 2; i++ {
+		if err := repair(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bars, err := store.LoadRange(id, "5s", at, to)
+	if err != nil || len(bars) != 1 || bars[0].Revision != 1 || bars[0].Quality != domain.QualityRecovered ||
+		bars[0].VolumeSource != bar.VolumeSource || bars[0].VolumeStatus != "OBSERVED" {
+		t.Fatalf("metadata recovery failed: %+v %v", bars, err)
+	}
+}
