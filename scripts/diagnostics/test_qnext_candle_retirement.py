@@ -399,6 +399,43 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual((self.root / "run/desired-state").read_text(), "running")
 
 
+    def test_daily_recycle_is_explicit_and_runs_once_per_utc_day(self):
+        path = self.root / "run/storage-manual-remove.json"
+        policy = self.root / "config/storage-policy.json"
+        (self.root / "run/desired-state").write_text("running")
+        self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+        self.assertTrue(self.source.exists())
+        policy.write_text(json.dumps({"online_recycle_daily": True}))
+        with patch.object(retirement, "online_history_guard", return_value=[]):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+            report = json.loads(path.read_text())
+            self.assertTrue(report["automatic_daily"])
+            self.assertEqual(report["state"], "COMPLETED")
+            self.assertFalse(self.source.exists())
+            self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+            tomorrow = self.now + dt.timedelta(days=1)
+            self.assertTrue(retirement.manual_remove_pass(self.root, tomorrow, self.h, online=True, schedule_daily=True))
+            self.assertEqual(json.loads(path.read_text())["date"], (tomorrow.date()-dt.timedelta(days=29)).isoformat())
+
+    def test_online_individual_expiry_and_interrupted_report(self):
+        path = self.root / "run/storage-manual-remove.json"
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "RUNNING",
+                   "scope": "candles", "symbol": "NSE_NIFTY50", "date": "2026-10-01",
+                   "requested_at": self.now.isoformat()}
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "FAILED")
+        self.assertTrue(self.source.exists())
+        request["state"] = "QUEUED"
+        path.write_text(json.dumps(request))
+        with patch.object(retirement, "online_history_guard", return_value=[]):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "EXPIRED")
+        self.assertFalse(self.source.exists())
+        self.assertEqual((self.root / "run/desired-state").read_text(), "running")
+
+
 
 if __name__ == "__main__":
     unittest.main()
