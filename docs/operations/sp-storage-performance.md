@@ -278,3 +278,7 @@ incomplete counts across sessions. The offline retirement candidate set
 includes supported 45s files; existing parity, backup and offline gates
 remain mandatory. No change to live writer activation, original SYN/SYN+
 pricing, physical retention or calendar-history storage is implied.
+
+### Compressed closed-day retirement
+
+The offline retirement worker now recognizes a sole `.jsonl.gz` partition as well as a sole plain `.jsonl` partition. A correction overlay or existing reference blocks candidate retirement. It bounds decoded bytes before certification, retains the canonical day audit, separate-filesystem backup and explicit 1s consent, and reuses compressed bytes without recompression. Backup content and physical identity are checked before the reference is published. An interrupted gzip retirement can be restored with a verified identical local gzip base and later plain correction overlay; mismatching local gzip is held. This does not enable canonical-only writes or delete existing production data.
