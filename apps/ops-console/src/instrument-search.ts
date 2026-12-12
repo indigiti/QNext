@@ -2,16 +2,16 @@ import type {OpsAPI, InstrumentSearchResult, InstrumentSearchRow, MinuteWatchlis
 
 export function canAddMinuteSymbol(row: InstrumentSearchRow, config: MinuteWatchlist): boolean {
   const ticker = row.trading_symbol.trim().toUpperCase();
-  return config.symbols.length < config.max_symbols && /^NSE_(EQ|INDEX)\|.+$/.test(row.instrument_key)
+  return config.symbols.length < config.max_symbols && /^(NSE|BSE)_(EQ|INDEX)\|.+$/.test(row.instrument_key)
     && /^[A-Z0-9_.&-]{1,32}$/.test(ticker)
-    && !config.symbols.some(item => item.symbol === ticker || item.provider_key === row.instrument_key);
+    && !config.symbols.some(item => (item.symbol === ticker && item.provider_key.split('_')[0] === row.instrument_key.split('_')[0]) || item.provider_key === row.instrument_key);
 }
 
 export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.id = 'indian-instrument-search'; panel.className = 'direct-feed-editor'; panel.hidden = true;
   panel.innerHTML = `<summary>India discovery &amp; 1m watchlist</summary>
-    <p class="muted">NSE: 1m history only (12 symbols). BSE: search only.</p>
+    <p class="muted">NSE/BSE: 1m history only (12 symbols combined).</p>
     <div class="universal-filters"><label><input type="checkbox" data-minute="enabled" disabled> Enable 1m polling</label><button type="button" data-minute="reload">Reload settings</button><button type="button" data-minute="save" disabled>Save watchlist</button><button type="button" data-minute="apply">Apply saved settings</button></div>
     <p data-minute="status" role="status">Open to load.</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Selected symbol</th><th>Provider key</th><th>Manage</th></tr></thead><tbody data-minute="rows"></tbody></table></div>
@@ -35,7 +35,7 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
     get('rows').replaceChildren();
     for (const item of config?.symbols ?? []) {
       const row = document.createElement('tr');
-      for (const value of [item.symbol, item.provider_key]) { const td = document.createElement('td'); td.textContent = value; row.append(td); }
+      for (const value of [item.provider_key.split('_')[0] + ':' + item.symbol, item.provider_key]) { const td = document.createElement('td'); td.textContent = value; row.append(td); }
       const td = document.createElement('td'), button = document.createElement('button');
       button.type = 'button'; button.textContent = 'Remove'; button.disabled = busy;
       button.onclick = () => { if (!config || busy) return; config.symbols = config.symbols.filter(s => s !== item); changed(); };
