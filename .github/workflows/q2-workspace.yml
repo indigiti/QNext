@@ -67,7 +67,8 @@ jobs:
         run: go build ./cmd/qnext-market-core
 
   workspace:
-    runs-on: ubuntu-latest
+    # Match the supported Playwright 1.51 runner used by Q6.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apps/workspace
