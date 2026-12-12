@@ -298,7 +298,17 @@ expect(
     && ($labRequest['action'] ?? '') === 'import',
     'Intelligence Lab queue must be schema-bound and action-bound'
 );
+AtomicFile::writeJson($flatRoot . '/run/intelligence-lab-result.json', ['state' => 'RUNNING', 'request_id' => 'unrelated']);
+expect($labControl->status()['operation']['state'] === 'QUEUED', 'Unrelated result must not mask queued request');
+AtomicFile::writeJson($flatRoot . '/run/intelligence-lab-result.json', ['state' => 'RUNNING', 'request_id' => $labRequest['request_id'], 'action' => 'import']);
+expect($labControl->status()['operation']['state'] === 'RUNNING', 'Matching worker receipt proves actual execution started');
+$duplicateRejected = false;
+try { $labControl->importSnapshot(['snapshot' => $labSnapshot]); } catch (RuntimeException $error) { $duplicateRejected = true; }
+expect($duplicateRejected, 'Running request cannot be overwritten');
 unlink($flatRoot . '/run/intelligence-lab-request.json');
+expect($labControl->status()['operation']['state'] === 'UNVERIFIED', 'Orphaned worker receipt cannot imply completion');
+unlink($flatRoot . '/run/intelligence-lab-result.json');
+
 
 $shadowStart = $labControl->startShadow([
     'experimentId' => 'lab-shadow-smoke',
