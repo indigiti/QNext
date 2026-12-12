@@ -222,3 +222,19 @@ it('reuses immutable numeric series on threshold-only changes without reusing tr
   expect(calc.calculate(bars,settings)).toEqual(calculateAdaptiveEma(bars,settings));
   calc.clear();
 });
+
+
+it('refreshes native model immediately for a historical prepend while skipping an identical backfill', async () => {
+  const engine = new QNextIndicatorEngine();
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'history');
+  const bars = [{time:5,open:10,high:11,low:9,close:10}];
+  const handlers = {onModel:vi.fn()};
+  const session = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  session.notifyBars('backfill');
+  expect(handlers.onModel).toHaveBeenCalledTimes(1);
+  bars.unshift({time:0,open:8,high:9,low:7,close:8});
+  session.notifyBars('backfill');
+  expect(handlers.onModel).toHaveBeenCalledTimes(2);
+  expect((await session.getContext!())?.plots.EMA).toHaveLength(2);
+  session.stop();
+});
