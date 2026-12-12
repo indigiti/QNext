@@ -12,6 +12,7 @@ const root = '/qnext/api/v1/';
 type Catalog = { symbols?: { instrument_id: string; ticker: string; type?: string; synthetic?: boolean }[] };
 let selected = 'QNEXT:NIFTY-SYN+';
 let symbols: NonNullable<Catalog['symbols']> = [];
+let registeredCatalog: Catalog['symbols'];
 let feed: FlowFeed | undefined;
 let health: FlowHealthResponse | undefined;
 let inFlight = false;
@@ -169,7 +170,7 @@ function render(): void {
     issue ? 'Inspect ' + issue.title + ' · ' + issue.detail : 'All measured stages reporting');
   const incident = document.getElementById('flow-incident');
   if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : issue?.state ?? 'live';
-  renderUniversalOverview(liveFeed, opsStatus, identityAt, now);
+  renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog);
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
   const wire = t?.system_flow?.upstox;
@@ -202,7 +203,8 @@ function render(): void {
 }
 async function loadSymbols(): Promise<void> {
   const result = await json<Catalog>(new URL(root + 'symbols/', location.origin));
-  symbols = (result.symbols ?? []).filter(s => /^(NIFTY|BANKNIFTY|MIDCPNIFTY|FINNIFTY|SENSEX|BANKEX)(-SYN\+?)?$/.test(s.ticker) && /^(NSE|BSE|QNEXT):/.test(s.instrument_id));
+  registeredCatalog = Array.isArray(result.symbols) ? result.symbols : undefined;
+  symbols = (registeredCatalog ?? []).filter(s => /^(NIFTY|BANKNIFTY|MIDCPNIFTY|FINNIFTY|SENSEX|BANKEX)(-SYN\+?)?$/.test(s.ticker) && /^(NSE|BSE|QNEXT):/.test(s.instrument_id));
   if (!symbols.length) return;
   const control = document.querySelector<HTMLSelectElement>('#flow-symbol');
   if (!control) return;
