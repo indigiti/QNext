@@ -20,6 +20,18 @@ if [[ -L "$PRIVATE_ROOT/current" ]]; then
   fi
 fi
 
+# A stable cron path may still point to the previous helper. Delegate to
+# the active staged release rather than executing stale maintenance code.
+# Resolve real paths so the active script cannot recursively delegate itself.
+if [[ -n "$CURRENT_PRIVATE" && -f "$CURRENT_PRIVATE/deploy/qnext-ops-user" ]]; then
+  active_helper="$(readlink -f "$CURRENT_PRIVATE/deploy/qnext-ops-user")"
+  this_helper="$(readlink -f "${BASH_SOURCE[0]}")"
+  if [[ "$active_helper" != "$this_helper" ]]; then
+    export QNEXT_PRIVATE_ROOT="$PRIVATE_ROOT"
+    exec /bin/bash "$active_helper" "$@"
+  fi
+fi
+
 PAYLOAD_PRIVATE="$PRIVATE_ROOT"
 if [[ -n "$CURRENT_PRIVATE" ]]; then
   PAYLOAD_PRIVATE="$CURRENT_PRIVATE"
