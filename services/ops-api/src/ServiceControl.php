@@ -99,6 +99,9 @@ final class ServiceControl
         }
 
         if ($this->processControlAvailable()) {
+            if ($this->controlRequestPath !== '' && in_array($action, ['start', 'stop', 'restart'], true)) {
+                return $this->runTrackedDirect($action);
+            }
             return $this->runDirect($action, $argument);
         }
 
@@ -121,6 +124,35 @@ final class ServiceControl
         throw new RuntimeException('QNext direct process control is unavailable for this action');
     }
 
+    private function runTrackedDirect(string $action): array
+    {
+        $operation = AtomicFile::withLock($this->controlRequestPath, function () use ($action): array {
+            $previous = $this->operation();
+            if (is_file($this->controlRequestPath) || in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)) {
+                throw new RuntimeException('A runtime operation is pending; inspect its result before submitting another');
+            }
+            $receipt = ['request_id' => bin2hex(random_bytes(16)), 'action' => $action, 'state' => 'RUNNING',
+                'requested_at' => gmdate('c'), 'checked_at' => gmdate('c')];
+            AtomicFile::writeJson($this->operationPath(), $receipt);
+            return $receipt;
+        });
+        try {
+            $result = $this->runDirect($action, null);
+        } catch (RuntimeException $error) {
+            $result = ['ok' => false, 'action' => $action, 'exitCode' => -1, 'output' => '', 'error' => $error->getMessage()];
+        }
+        $operation['state'] = !$result['ok'] ? 'FAILED'
+            : (in_array('QNEXT_CONTROL_VERIFIED', explode("\n", $result['output']), true) ? 'SUCCEEDED' : 'UNVERIFIED');
+        $operation['checked_at'] = gmdate('c');
+        AtomicFile::withLock($this->controlRequestPath, function () use ($operation): array {
+            if (($this->operation()['request_id'] ?? '') === $operation['request_id']) {
+                AtomicFile::writeJson($this->operationPath(), $operation);
+            }
+            return $operation;
+        });
+        return $result + ['operation' => $operation];
+    }
+
     private function operationPath(): string
     {
         return dirname($this->controlRequestPath) . '/control-operation.json';
@@ -136,7 +168,7 @@ final class ServiceControl
         if (!is_array($data) || !is_string($data['request_id'] ?? null)
             || !preg_match('/^[a-f0-9]{32}$/D', $data['request_id'])
             || !in_array($data['action'] ?? '', ['start', 'stop', 'restart'], true)
-            || !in_array($data['state'] ?? '', ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'], true)
+            || !in_array($data['state'] ?? '', ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'UNVERIFIED'], true)
             || !is_string($data['checked_at'] ?? null) || strtotime($data['checked_at']) === false) {
             return null;
         }
