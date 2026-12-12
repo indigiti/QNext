@@ -91,8 +91,9 @@ export interface StorageDayInventory {
   minimum_age_days: number;
   manual_remove_min_age_days?: number;
   manual_pending?: boolean;
+  recycle_dispatch?: { state: string; heartbeat_age_seconds: number | null; checked_at: string | null };
   manual_actions_enabled?: boolean;
-  manual_remove?: { state: string; symbol: string; date: string; scope?: string; include_expired_recovery?: boolean; reclaimed_bytes?: number; deleted_files?: number; error?: string } | null;
+  manual_remove?: { state: string; symbol: string; date: string; scope?: string; include_expired_recovery?: boolean; checked_at?: string; requested_at?: string; reclaimed_bytes?: number; deleted_files?: number; error?: string } | null;
   actions_enabled: boolean;
   notice: string;
 }
