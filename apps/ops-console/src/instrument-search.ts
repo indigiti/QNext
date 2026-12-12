@@ -10,13 +10,13 @@ export function canAddMinuteSymbol(row: InstrumentSearchRow, config: MinuteWatch
 export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.id = 'indian-instrument-search'; panel.className = 'direct-feed-editor'; panel.hidden = true;
-  panel.innerHTML = `<summary>NSE / BSE discovery &amp; NSE 1m watchlist</summary>
-    <p class="muted">NSE stocks and indices: historical 1m polling only, up to 12 symbols. No live tick subscription or SYN/SYN+. BSE discovery only.</p>
-    <div class="universal-filters"><label><input type="checkbox" data-minute="enabled" disabled> Enable NSE 1m polling</label><button type="button" data-minute="reload">Reload settings</button><button type="button" data-minute="save" disabled>Save watchlist</button><button type="button" data-minute="apply">Apply saved settings</button></div>
-    <p data-minute="status" role="status">Open to load settings.</p>
+  panel.innerHTML = `<summary>India discovery &amp; 1m watchlist</summary>
+    <p class="muted">NSE: 1m history only (12 symbols). BSE: search only.</p>
+    <div class="universal-filters"><label><input type="checkbox" data-minute="enabled" disabled> Enable 1m polling</label><button type="button" data-minute="reload">Reload settings</button><button type="button" data-minute="save" disabled>Save watchlist</button><button type="button" data-minute="apply">Apply saved settings</button></div>
+    <p data-minute="status" role="status">Open to load.</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Selected symbol</th><th>Provider key</th><th>Manage</th></tr></thead><tbody data-minute="rows"></tbody></table></div>
     <form class="universal-filters"><label>Exchange <select><option>NSE</option><option>BSE</option></select></label><label>Symbol or ISIN <input type="search" required minlength="2" maxlength="50"></label><button>Search</button></form>
-    <p data-search-status role="status" class="muted">Search exchange metadata.</p>
+    <p data-search-status role="status" class="muted">Search instruments.</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Segment</th><th>Provider key</th><th>Manage</th></tr></thead><tbody data-search-rows></tbody></table></div>
     <div class="universal-tabs"><button type="button" data-prev disabled>Previous</button><button type="button" data-next disabled>Next</button></div>`;
   host.append(panel);
@@ -57,7 +57,7 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
   }
   function changed(): void { dirty = true; render(); status((config?.symbols.length ?? 0) + '/12 selected · Unsaved changes'); }
   async function loadSettings(): Promise<void> {
-    if (busy || (dirty && !window.confirm('Discard unsaved watchlist changes?'))) return;
+    if (busy || (dirty && !window.confirm('Discard changes?'))) return;
     busy = true; render();
     try {
       const [settings, feed] = await Promise.allSettled([api.minuteWatchlist(), api.feedStatus()]);
@@ -65,7 +65,7 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
       config = settings.value; dirty = false;
       const running = feed.status === 'fulfilled' && feed.value.ok ? feed.value.body?.nse_1m?.enabled : undefined;
       enabled.checked = config.enabled ?? running ?? false;
-      status(config.symbols.length + '/' + config.max_symbols + ' configured · Saved: ' + (config.enabled === null ? 'host legacy setting' : config.enabled ? 'ON' : 'OFF') + ' · Runtime: ' + (running === undefined ? 'unverified' : running ? 'ON' : 'OFF') + '. Explicit host disable overrides saved ON.');
+      status(config.symbols.length + '/' + config.max_symbols + ' configured · Saved: ' + (config.enabled === null ? 'host legacy setting' : config.enabled ? 'ON' : 'OFF') + ' · Runtime: ' + (running === undefined ? 'unverified' : running ? 'ON' : 'OFF') + '. Host OFF overrides ON.');
     } catch (error) { config = undefined; dirty = false; status('Settings unavailable: ' + (error as Error).message); }
     finally { busy = false; render(); }
   }
@@ -75,8 +75,8 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
   get('save').onclick = async () => {
     if (!config || busy || !dirty) return;
     busy = true; render();
-    try { config = await api.saveMinuteWatchlist(config, enabled.checked); dirty = false; status('Watchlist saved. Restart explicitly from System Health; live activation not verified.'); }
-    catch (error) { status('Save not confirmed: ' + (error as Error).message + '. Reload before retrying.'); }
+    try { config = await api.saveMinuteWatchlist(config, enabled.checked); dirty = false; status('Watchlist saved. Apply via System Health.'); }
+    catch (error) { status('Save unconfirmed: ' + (error as Error).message + '. Reload first.'); }
     finally { busy = false; render(); }
   };
   panel.addEventListener('toggle', () => { if (panel.open && !config && !busy) void loadSettings(); });
