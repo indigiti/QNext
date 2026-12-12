@@ -97,7 +97,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Canonical market candles only</p>
             <h2>Manage storage by date</h2>
-            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Stop QNext first. Quarantine hides candles from charts but frees no disk space.</p>
+            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
@@ -1407,7 +1407,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Stop QNext before removal.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Expired candles can be removed online.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
   const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
@@ -1496,12 +1496,12 @@ document.querySelector('#storage-dated-datasets')!.addEventListener('click', asy
   const scope = button?.dataset.datasetRemove;
   const date = button?.dataset.day;
   if (!button || !date || (scope !== 'raw' && scope !== 'options') || storageMutationPending) return;
-  if (!window.confirm(`Permanently delete all active ${scope === 'raw' ? 'raw captures' : 'optional option snapshots'} for ${date} across all providers? Historical replay/research may be lost. Candles, SYN+ journals and backups are excluded. Stop QNext first.`)) return;
+  if (!window.confirm(`Permanently delete all active ${scope === 'raw' ? 'raw captures' : 'optional option snapshots'} for ${date} across all providers? Historical replay/research may be lost. Candles, SYN+ journals and backups are excluded. Online removal requires the relevant recording OFF.`)) return;
   storageMutationPending = true;
   button.disabled = true;
   try {
     await api.removeStorageDay(scope, date, scope);
-    toast('Removal queued. Refresh storage after stopped maintenance to verify reclaimed bytes.');
+    toast('Removal queued. Refresh storage to verify reclaimed bytes.');
     await loadStorageDays(latestStorageInventory?.symbol ?? undefined);
   } catch (error) {
     toast((error as Error).message, true);
@@ -1524,7 +1524,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
     confirmed = true;
   } else if (action === 'remove') {
     confirmed = window.confirm(
-      `Permanently delete all eligible intraday candles (including 1s, 5s and 1m) for ${symbol} on ${date}? This is irreversible locally and charts/backtests may lose this date. QNext must already be stopped. Calendar candles and external backups are excluded.`,
+      `Permanently delete all eligible intraday candles (including 1s, 5s and 1m) for ${symbol} on ${date}? This is irreversible locally and charts/backtests may lose this date. Expired dates can be removed online; dates within the retained 30-day window require stopped maintenance. Calendar candles and external backups are excluded.`,
     );
   } else if (action === 'quarantine') {
     confirmed = window.confirm(
@@ -1549,7 +1549,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
       await api.moveStorageDay(symbol, date, action);
     }
     await Promise.all([loadStorageDays(symbol), loadStorageHealth()]);
-    toast(action === 'remove' ? `Removal requested for ${symbol} on ${date}. Refresh after the stopped maintenance pass to verify the result.` : `Storage retention updated for ${symbol} on ${date}.`);
+    toast(action === 'remove' ? `Removal requested for ${symbol} on ${date}. Refresh storage to verify the result.` : `Storage retention updated for ${symbol} on ${date}.`);
   } catch (error) {
     button.disabled = false;
     toast((error as Error).message, true);
