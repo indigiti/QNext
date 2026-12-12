@@ -30,6 +30,7 @@ def main():
                    "date": "2026-11-13", "include_expired_recovery": True, "deleted_files": 3,
                    "reclaimed_bytes": 4096, "error": "Legacy request"}
         calls = []
+        saved_minute = []
         stamp = "2026-12-12T00:00:00Z"
 
         def api(route):
@@ -90,10 +91,11 @@ def main():
                         {"symbol": "RELIANCE", "name": "Reliance Industries", "provider_key": "NSE_EQ|INE002A01018"},
                         {"symbol": "RELIANCE", "name": "Reliance BSE", "provider_key": "BSE_EQ|INE002A01018"}
                     ]
+                    saved_minute[:] = submitted["symbols"]
                     data = {"version": "minute-saved", "enabled": True, "symbols": submitted["symbols"],
                             "max_symbols": 12, "activation": "restart_required"}
                 else:
-                    data = {"version": "minute-fixture", "enabled": False, "symbols": [],
+                    data = {"version": "minute-saved" if saved_minute else "minute-fixture", "enabled": bool(saved_minute), "symbols": saved_minute,
                             "max_symbols": 12, "activation": "restart_required"}
             elif name.startswith("/instrument-search/NSE/"):
                 data = {"instruments": [{"name": "Reliance Industries", "exchange": "NSE", "segment": "NSE_EQ",
@@ -243,6 +245,8 @@ def main():
                 panel.locator('[data-minute="enabled"]').check()
                 panel.locator('[data-minute="save"]').click()
                 expect(panel.locator('[data-minute="status"]')).to_contain_text("Watchlist saved")
+                expect(page.locator("#universal-directory-rows")).to_contain_text("BSE:RELIANCE")
+                expect(page.locator("#universal-directory-rows")).to_contain_text("Saved ON")
                 assert ("/minute-watchlist", "PUT") in calls
                 assert calls.count(("/service/restart", "POST")) == 1
                 browser.close()

@@ -199,7 +199,7 @@ async function bootstrapVela(timeframes: string[]) {
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
   if (!indicatorLabMode) registerVelaScreenAwakeAction(screenAwake);
-  registerVelaChartAlertAction(velaChartAlerts);
+  if (!indicatorLabMode) registerVelaChartAlertAction(velaChartAlerts);
   const disposeWheelZoom = installVelaWheelZoomControl(document.getElementById('app')!);
   window.addEventListener('pagehide', disposeWheelZoom, { once: true });
   const quotes = new BrowserTabQuotes();
@@ -228,13 +228,13 @@ async function bootstrapVela(timeframes: string[]) {
     },
     engines: {
       qnext: () => {
-        const engine = withChartAlertSwitch(new QNextIndicatorEngine(), velaChartAlerts);
+        const engine = withChartAlertSwitch(new QNextIndicatorEngine(), velaChartAlerts, indicatorLabMode);
         return profile ? profile.wrap(engine, 'qnext') : engine;
       },
       pine: () => {
         const engine = withChartAlertSwitch(
           withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace)),
-          velaChartAlerts,
+          velaChartAlerts, indicatorLabMode,
         );
         return profile ? profile.wrap(engine, 'pine') : engine;
       },

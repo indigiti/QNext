@@ -48,7 +48,7 @@ export class ChartAlertSwitch {
  * while a PineWorkerEngine session is running takes effect immediately.
  * Models, markers, bgcolor/fill, warnings and error handling are untouched.
  */
-export function withChartAlertSwitch(engine: ScriptingEngine, control: ChartAlertSwitch): ScriptingEngine {
+export function withChartAlertSwitch(engine: ScriptingEngine, control: ChartAlertSwitch, historicalOnly = false): ScriptingEngine {
   return {
     language: engine.language,
     capabilities: engine.capabilities,
@@ -56,7 +56,7 @@ export function withChartAlertSwitch(engine: ScriptingEngine, control: ChartAler
     execute: (req, handlers) => engine.execute(req, {
       ...handlers,
       onAlert: (alert) => {
-        if (control.enabled) handlers.onAlert?.(alert);
+        if (!historicalOnly && control.enabled) handlers.onAlert?.(alert);
       },
     }),
   };

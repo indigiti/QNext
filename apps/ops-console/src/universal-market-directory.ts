@@ -9,7 +9,7 @@ const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase });
 let tab: Tab = 'exchanges';
 let rows: Record<Tab, DirectoryRow[]> = {exchanges: [], providers: [], symbols: []};
 let page = 0;
-let busy = false;
+let busy = false, refreshPending = false;
 let loadedAt = 0;
 let settingsAt = 0;
 let search = '';
@@ -23,7 +23,7 @@ function text(id: string, value: string): void {
 }
 
 function candidateRows(): void {
-  rows.exchanges = exchangeCandidates.map(item => ({name: item.name, family: item.family, detail: 'Adapter and entitlement not certified by this catalog', state: 'Candidate'}));
+  rows.exchanges = exchangeCandidates.map(item => ({name: item.name, family: item.family, detail: 'Adapter / entitlement unverified', state: 'Candidate'}));
   rows.providers = providerCandidates.map(name => ({name, family: 'Data provider', detail: 'Requires capability and entitlement verification', state: 'Candidate'}));
 }
 candidateRows();
@@ -127,7 +127,7 @@ function renderDirectory(): void {
   }
   if (!matched.length) {
     const tr = document.createElement('tr'); const td = document.createElement('td');
-    td.colSpan = 5; td.textContent = busy ? 'Loading…' : 'No matching operational entries. Use catalog toggle for candidates.'; tr.append(td); fragment.append(tr);
+    td.colSpan = 5; td.textContent = busy ? 'Loading…' : 'No matching entries.'; tr.append(td); fragment.append(tr);
   }
   target.replaceChildren(fragment);
   text('universal-directory-count', matched.length ? 'Showing ' + (page * PAGE_SIZE + 1) + '–' + Math.min((page + 1) * PAGE_SIZE, matched.length) + ' of ' + matched.length : '0 entries');
@@ -154,17 +154,18 @@ function evidenceFromFeed(feed: FeedStatusBody | undefined): void {
   }
   rows.exchanges = mergeDirectory(rows.exchanges, exchangeEvidence);
   const providerEvidence: DirectoryRow[] = Object.keys(feed.telemetry?.providers ?? {}).map(name => ({
-    name, family: 'Data provider', detail: 'Telemetry record observed; connection health not implied', state: 'Observed', route: 'settings',
+    name, family: 'Data provider', detail: 'Telemetry observed; health unverified', state: 'Observed', route: 'settings',
   }));
   rows.providers = mergeDirectory(rows.providers, providerEvidence);
 }
 
 export async function refreshMarketDirectory(force = false): Promise<void> {
   const includeSettings = tab === 'symbols';
-  if (busy || (!force && loadedAt && Date.now() - loadedAt < 60000 && (!includeSettings || settingsAt && Date.now()-settingsAt<60000))) return;
+  if (busy) { refreshPending ||= force; return; }
+  if (!force && loadedAt && Date.now()-loadedAt<60000 && (!includeSettings || settingsAt && Date.now()-settingsAt<60000)) return;
   if (!document.getElementById('universal-market-directory')) return;
   busy = true;
-  text('universal-directory-status', 'Reading configured markets and registered instruments…');
+  text('universal-directory-status', 'Reading registry…');
   try {
     const [feed, symbols, active, gold, swap, direct, minute] = await Promise.allSettled([
       api.feedStatus(), registeredSymbols(), api.activeMarkets(), api.okxGold(), api.okxSwap(),
@@ -179,7 +180,7 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
         const previous = rows.exchanges.find(row => row.name === exchange);
         if (previous?.state !== 'Configured') rows.exchanges = mergeDirectory(rows.exchanges, [{
           name: exchange, family: 'Traditional', state: 'Configured',
-          detail: 'Core market controls available; see active market selection', route: 'market', scope: 'india',
+          detail: 'Core market controls available', route: 'market', scope: 'india',
         }]);
       }
     }
@@ -207,5 +208,9 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
       (available ? symbols.value.length + ' registered' : 'Registry unavailable') + (includeSettings ? ' · '+rows.symbols.length+' listed'+(direct.status==='rejected'||minute.status==='rejected'?' · Settings incomplete':'') : '') + ' · ' +
       (feedOK ? 'Feed telemetry received' : 'Feed telemetry unavailable') + ' · ' +
       (configOK ? 'Market settings received' : 'Market settings unavailable') + '.');
-  } finally {busy = false; renderDirectory(); if (tab === 'symbols' && !includeSettings) void refreshMarketDirectory();}
+  } finally {
+    busy = false; renderDirectory();
+    const again = refreshPending; refreshPending = false;
+    if (again || (tab === 'symbols' && !includeSettings)) void refreshMarketDirectory(again);
+  }
 }

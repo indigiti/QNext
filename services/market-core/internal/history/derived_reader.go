@@ -107,6 +107,7 @@ type DerivedStats struct {
 func (r *DerivedReader) Stats() DerivedStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.expireCached(time.Now())
 	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load()}
 }
 
@@ -233,15 +234,27 @@ func sameDerivedFile(a, b os.FileInfo) bool {
 	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
+func derivedTTL(key derivedDayKey) time.Duration {
+	if key.current {
+		return 5 * time.Second
+	}
+	return derivedCacheTTL
+}
+
+// Caller owns r.mu. Bounded map scan; no extra timer or disk I/O.
+func (r *DerivedReader) expireCached(now time.Time) {
+	for key, entry := range r.cache {
+		if now.Sub(entry.at) >= derivedTTL(key) {
+			r.removeCached(key)
+		}
+	}
+}
+
 func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, now time.Time) ([]domain.Bar, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.cache[key]
-	ttl := derivedCacheTTL
-	if key.current {
-		ttl = 5 * time.Second
-	}
-	if !ok || now.Sub(entry.at) >= ttl || !entry.info.equal(info) {
+	if !ok || now.Sub(entry.at) >= derivedTTL(key) || !entry.info.equal(info) {
 		r.removeCached(key)
 		return nil, false
 	}
@@ -422,6 +435,7 @@ func (r *DerivedReader) removeCached(key derivedDayKey) {
 }
 
 func (r *DerivedReader) storeCached(key derivedDayKey, entry derivedDay) {
+	r.expireCached(entry.at)
 	r.removeCached(key)
 	if len(entry.bars) > derivedMaxCachedBars {
 		return
