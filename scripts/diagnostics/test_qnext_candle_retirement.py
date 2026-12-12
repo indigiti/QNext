@@ -1,5 +1,6 @@
 import datetime as dt
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,6 +60,60 @@ class CandleRetirementTests(unittest.TestCase):
                 self.assertEqual(self.source.read_bytes(), self.raw + overlay)
                 self.assertFalse(reference.exists())
                 self.assertTrue(archive.exists())
+
+    def test_compressed_retirement_preserves_exact_content_and_interrupted_restore(self):
+        raw = b"".join(json.dumps({"instrument_id": "NSE:NIFTY50", "timeframe": "5m",
+                                  "fixture": hashlib.sha256(str(i).encode()).hexdigest()}).encode() + b"\n"
+                       for i in range(500))
+        source = Path(str(self.source) + ".gz")
+        source.write_bytes(gzip.compress(raw, mtime=0))
+        os.utime(source, (self.now.timestamp()-172800,)*2)
+        # Coexisting correction overlays and retired references must be held.
+        self.assertEqual(retirement.candidates(self.root, self.now, self.h), [])
+        self.source.unlink()
+        self.assertIn(source, [row[1] for row in retirement.candidates(self.root, self.now, self.h)])
+        with patch.object(retirement, "certify", return_value=self.audit):
+            report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+            self.assertEqual(report["state"], "PARITY_CERTIFIED_AWAITING_BACKUP_GATE")
+            (self.root / "config/candle-retirement-enabled").write_text(retirement.CONFIRM)
+            archive = self.root / "backup.gz"
+            with patch.object(retirement, "backup_path", return_value=archive):
+                report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+                self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+                self.assertGreater(report["reclaimed_bytes"], 0)
+                self.assertFalse(source.exists())
+                self.assertEqual(gzip.decompress(archive.read_bytes()), raw)
+                reference = Path(str(self.source) + ".ref")
+                self.assertTrue(reference.exists())
+                # Simulate a crash between reference publication and unlink.
+                source.write_bytes(gzip.compress(raw + b"wrong", mtime=0))
+                with self.assertRaises(ValueError):
+                    retirement.restore_day(self.root, str(self.source.relative_to(self.root)), self.h)
+                self.assertTrue(reference.exists())
+                self.assertTrue(source.exists())
+                source.write_bytes(gzip.compress(raw, mtime=0))
+                overlay = b'{"correction":1}\n'
+                self.source.write_bytes(overlay)
+                result = retirement.restore_day(self.root, str(self.source.relative_to(self.root)), self.h)
+                self.assertEqual(result["state"], "RESTORED")
+                self.assertEqual(self.source.read_bytes(), raw + overlay)
+                self.assertFalse(source.exists())
+                self.assertFalse(reference.exists())
+
+    def test_gzip_audit_bounds_and_corruption_hold_original(self):
+        source = Path(str(self.source) + ".gz")
+        self.source.unlink()
+        source.write_bytes(gzip.compress(b"x" * 8192, mtime=0))
+        with patch.object(retirement, "MAX_BYTES", 4096):
+            # The explicit limit passed by callers is tested separately; a
+            # small compressed payload cannot bypass a decoded byte limit.
+            with self.h["regular_open"](source) as handle:
+                with self.assertRaises(ValueError):
+                    retirement.gzip_digest(handle, 4096)
+        source.write_bytes(b"not gzip")
+        with self.assertRaises(OSError):
+            retirement.certify(self.root, "fixture", source, self.now.date(), self.h)
+        self.assertTrue(source.exists())
 
     def test_one_second_requires_separate_gate_and_age(self):
         source = self.root / "storage/market/NSE_NIFTY50/1s/2026/10/2026-10-01.jsonl"

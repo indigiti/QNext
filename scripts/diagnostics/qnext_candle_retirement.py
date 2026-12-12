@@ -89,6 +89,34 @@ def kept_days(root, h):
     return result
 
 
+def base_jsonl(source):
+    return source.with_suffix("") if source.suffix == ".gz" else source
+
+
+def single_base(source):
+    base = base_jsonl(source)
+    sibling = base if source != base else Path(str(base) + ".gz")
+    return not os.path.lexists(sibling) and not os.path.lexists(str(base) + ".ref")
+
+
+def bounded_digest(handle, output=None, limit=MAX_BYTES):
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := handle.read(min(1024 * 1024, limit - size + 1)):
+        size += len(chunk)
+        if size > limit:
+            raise ValueError("decoded candle partition exceeds bound")
+        digest.update(chunk)
+        if output is not None:
+            output.write(chunk)
+    return digest.hexdigest(), size
+
+
+def gzip_digest(handle, limit=MAX_BYTES):
+    with gzip.GzipFile(fileobj=handle) as decoded:
+        return bounded_digest(decoded, limit=limit)
+
+
 def candidates(root, now, h):
     market = root / "storage/market"
     if not market.is_dir() or market.is_symlink() or market.parent.is_symlink():
@@ -120,10 +148,10 @@ def candidates(root, now, h):
                         entries += 1
                         if entries > MAX_ENTRIES:
                             raise ValueError("retirement scan exceeds entry budget")
-                        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl", source.name):
+                        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.jsonl(?:\.gz)?", source.name):
                             continue
                         try:
-                            date = dt.date.fromisoformat(source.name[:-6])
+                            date = dt.date.fromisoformat(base_jsonl(source).name[:-6])
                             if date.strftime("%Y/%m") != year.name + "/" + month.name or (symbol.name, date.isoformat()) in pins:
                                 continue
                             if target == "1s" and date >= now.date() - dt.timedelta(days=seconds - 1):
@@ -133,23 +161,37 @@ def candidates(root, now, h):
                             continue
                         if info.st_dev != device or not 0 < info.st_size <= MAX_BYTES or info.st_blocks * 512 <= 4096:
                             continue
-                        if any(os.path.lexists(str(source) + suffix) for suffix in (".gz", ".ref")):
+                        if not single_base(source):
                             continue
                         rows.append((str(source.relative_to(root)), source, date))
     return sorted(rows)
 
 
 def certify(root, binary, source, date, h):
+    if not single_base(source):
+        raise ValueError("history overlay or reference requires separate review")
     with h["regular_open"](source) as handle:
-        record = json.loads(handle.readline(1024 * 1024))
-    relative = source.relative_to(root / "storage/market")
+        before = h["identity"](os.fstat(handle.fileno()))
+        if source.suffix == ".gz":
+            # Bound decompression before the external Go audit opens the file.
+            gzip_digest(handle)
+            handle.seek(0)
+            with gzip.GzipFile(fileobj=handle) as decoded:
+                line = decoded.readline(1024 * 1024)
+        else:
+            line = handle.readline(1024 * 1024)
+        record = json.loads(line)
+        h["stable"](source, handle, before)
+    if not isinstance(record, dict):
+        raise ValueError("invalid history record")
+    relative = base_jsonl(source).relative_to(root / "storage/market")
     symbol, target = relative.parts[:2]
     instrument = record.get("instrument_id")
     if not isinstance(instrument, str) or len(instrument) > 128 or instrument.replace(":", "_").replace("/", "_").replace("\\", "_") != symbol or record.get("timeframe") != target:
         raise ValueError("history identity mismatch")
     source_tfs = ("5s", "1m") if target == "1s" else ("5s" if target.endswith("s") else "1m",)
     for source_tf in source_tfs:
-        canonical = root / "storage/market" / symbol / source_tf / relative.parts[2] / relative.parts[3] / source.name
+        canonical = root / "storage/market" / symbol / source_tf / relative.parts[2] / relative.parts[3] / base_jsonl(source).name
         total = 0
         for part in (canonical, Path(str(canonical) + ".gz")):
             if not os.path.lexists(part):
@@ -157,7 +199,12 @@ def certify(root, binary, source, date, h):
             info = part.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != root.stat().st_dev or part.resolve(strict=True) != part:
                 raise ValueError("unsafe canonical source")
-            total += info.st_size
+            if part.suffix == ".gz":
+                with h["regular_open"](part) as handle:
+                    total += gzip_digest(handle, max(0, MAX_BYTES - total))[1]
+                    h["stable"](part, handle, h["identity"](info))
+            else:
+                total += info.st_size
         if total <= 0 or total > MAX_BYTES or os.path.lexists(str(canonical) + ".ref"):
             return {"retire_eligible": False, "reason": "canonical source missing or exceeds bound"}
     proc = subprocess.run([str(binary), "--certify-history-day", str(root / "storage"), instrument, target, date.isoformat()],
@@ -175,11 +222,11 @@ def backup_path(root, source, h):
     base = Path(read_small(config, h, 4096).decode().strip())
     if not base.is_absolute() or base == Path("/") or base.resolve(strict=True) != base or not base.is_dir() or base.stat().st_dev == root.stat().st_dev:
         raise ValueError("candle backup must be a separate mounted filesystem")
-    relative = source.relative_to(root / "storage/market")
+    relative = base_jsonl(source).relative_to(root / "storage/market")
     parent = h["safe_directory"](base, ("market", *relative.parts[:-1]), create=True)
     if parent.stat().st_dev != base.stat().st_dev:
         raise ValueError("unexpected backup mount boundary")
-    return parent / (source.name + ".gz")
+    return parent / (relative.name + ".gz")
 
 
 def retire(root, source, before, audit, h):
@@ -188,14 +235,17 @@ def retire(root, source, before, audit, h):
     if not isinstance(bars_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", bars_sha) or type(canonical_exact) is not bool:
         raise ValueError("certification is missing exact Bar digest evidence")
     backup = backup_path(root, source, h)
-    reference = Path(str(source) + ".ref")
+    reference = Path(str(base_jsonl(source)) + ".ref")
+    if not single_base(source):
+        raise ValueError("history overlay or reference requires separate review")
     with h["regular_open"](source) as original:
         fingerprint = h["identity"](os.fstat(original.fileno()))
         if fingerprint != before:
             raise ValueError("history changed after certification")
-        if os.path.lexists(backup):
-            expected = h["digest"](original)
-        else:
+        compressed = source.suffix == ".gz"
+        expected = gzip_digest(original) if compressed else bounded_digest(original)
+        original.seek(0)
+        if not os.path.lexists(backup):
             fs = os.statvfs(backup.parent)
             if fs.f_bavail * fs.f_frsize < source.stat().st_size + 1024**3:
                 raise ValueError("insufficient backup reserve")
@@ -203,22 +253,28 @@ def retire(root, source, before, audit, h):
             temp = Path(name)
             try:
                 with os.fdopen(fd, "wb") as output:
-                    with gzip.GzipFile(filename="", mode="wb", fileobj=output, compresslevel=6, mtime=0) as packed:
-                        expected = h["digest"](original, packed)
+                    if compressed:
+                        bounded_digest(original, output)
+                    else:
+                        with gzip.GzipFile(filename="", mode="wb", fileobj=output, compresslevel=6, mtime=0) as packed:
+                            if bounded_digest(original, packed) != expected:
+                                raise ValueError("history changed during backup")
                     output.flush()
                     os.fchmod(output.fileno(), 0o640)
                     os.fsync(output.fileno())
-                if h["archive_digest"](temp) != expected:
-                    raise ValueError("backup roundtrip mismatch")
+                with h["regular_open"](temp) as packed:
+                    if gzip_digest(packed) != expected:
+                        raise ValueError("backup roundtrip mismatch")
                 h["stable"](source, original, fingerprint)
                 h["publish_no_replace"](temp, backup)
             finally:
                 temp.unlink(missing_ok=True)
-        if h["archive_digest"](backup) != expected:
-            raise ValueError("existing backup differs from certified source")
         with h["regular_open"](backup) as packed:
             backup_identity = h["identity"](os.fstat(packed.fileno()))
-            sha, size = h["digest"](packed)
+            if gzip_digest(packed) != expected:
+                raise ValueError("existing backup differs from certified source")
+            packed.seek(0)
+            sha, size = bounded_digest(packed)
             h["stable"](backup, packed, backup_identity)
             if not 0 < size <= MAX_BYTES:
                 raise ValueError("backup exceeds reference size limit")
@@ -237,6 +293,8 @@ def retire(root, source, before, audit, h):
                 h["check_offline"](root / "run")
                 h["stable"](source, original, fingerprint)
                 h["stable"](backup, packed, backup_identity)
+                if not single_base(source):
+                    raise ValueError("history overlay or reference appeared")
                 h["publish_no_replace"](temp, reference)
                 h["stable"](source, original, fingerprint)
                 source.unlink()
@@ -938,7 +996,7 @@ def sweep(root, binary, now, cursor, h):
                     report.update(retire(root, source, before, audit, h))
             else:
                 report.update(retire(root, source, before, audit, h))
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, EOFError, subprocess.SubprocessError) as exc:
             report["error"] = str(exc)[:500]
         return report
 
@@ -962,8 +1020,8 @@ def restore_day(root, relative, h):
     h["check_offline"](root / "run")
     with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if os.path.lexists(str(source) + ".gz"):
-            raise ValueError("unexpected local gzip base; manual review required")
+        local_gzip = Path(str(source) + ".gz")
+        gzip_info = None
         ref_info = h["identity"](reference.lstat())
         ref = json.loads(read_small(reference, h, 4096))
         if not isinstance(ref, dict) or ref.get("schema") != "QNEXT.HISTORY.RETIRED/1":
@@ -971,7 +1029,7 @@ def restore_day(root, relative, h):
         backup = backup_path(root, source, h)
         with h["regular_open"](backup) as packed:
             backup_info = h["identity"](os.fstat(packed.fileno()))
-            sha, size = h["digest"](packed)
+            sha, size = bounded_digest(packed)
             if sha != ref.get("sha256") or size != ref.get("bytes"):
                 raise ValueError("backup checksum mismatch")
             packed.seek(0)
@@ -982,7 +1040,15 @@ def restore_day(root, relative, h):
             try:
                 with os.fdopen(fd, "wb") as output:
                     with gzip.GzipFile(fileobj=packed) as decoded:
-                        base_sha, base_size = h["digest"](decoded, output)
+                        base_sha, base_size = bounded_digest(decoded, output)
+                    if os.path.lexists(local_gzip):
+                        # A crash after publishing a reference but before unlink
+                        # can leave the original gzip. Accept only exact content.
+                        with h["regular_open"](local_gzip) as local:
+                            gzip_info = h["identity"](os.fstat(local.fileno()))
+                            if gzip_digest(local) != (base_sha, base_size):
+                                raise ValueError("unexpected local gzip base; manual review required")
+                            h["stable"](local_gzip, local, gzip_info)
                     if overlay_exists:
                         with h["regular_open"](source) as overlay:
                             h["stable"](source, overlay, overlay_info)
@@ -1008,6 +1074,10 @@ def restore_day(root, relative, h):
                 h["stable"](backup, packed, backup_info)
                 if h["identity"](reference.lstat()) != ref_info:
                     raise ValueError("reference changed during restore")
+                if gzip_info is not None and h["identity"](local_gzip.lstat()) != gzip_info:
+                    raise ValueError("local gzip changed during restore")
+                if gzip_info is None and os.path.lexists(local_gzip):
+                    raise ValueError("local gzip appeared during restore")
                 if overlay_exists:
                     if h["identity"](source.lstat()) != overlay_info:
                         raise ValueError("overlay changed during restore")
@@ -1015,6 +1085,11 @@ def restore_day(root, relative, h):
                     h["sync_directory"](parent)
                 else:
                     h["publish_no_replace"](temp, source)
+                if gzip_info is not None:
+                    if h["identity"](local_gzip.lstat()) != gzip_info:
+                        raise ValueError("local gzip changed during restore")
+                    local_gzip.unlink()
+                    h["sync_directory"](parent)
                 reference.unlink()
                 h["sync_directory"](parent)
             finally:
