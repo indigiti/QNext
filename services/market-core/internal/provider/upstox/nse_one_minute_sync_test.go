@@ -151,3 +151,28 @@ func TestNSEMinutePollingRequiresPreselectedInstruments(t *testing.T) {
 		t.Fatal("unbounded NSE history syncing accepted more than 12 instruments")
 	}
 }
+
+func TestBSEMinutePollUsesOwnIdentityAndEquityVolume(t *testing.T) {
+	now := time.Date(2026, 11, 20, 7, 0, 0, 0, time.UTC)
+	at := now.Add(-2 * time.Minute)
+	fetch := &nseMinuteTestFetcher{candles: map[string][]ProviderCandle{
+		"BSE_EQ|INE002A01018": {{OpenTime: at, Open: 100, High: 104, Low: 99, Close: 103, Volume: 800}},
+		"BSE_INDEX|BSE 100": {{OpenTime: at, Open: 100, High: 104, Low: 99, Close: 103, Volume: 900}},
+	}}
+	h := &nseMinuteTestHistory{}
+	resync := &nseMinuteTestResync{}
+	syncer := &NSEMinuteSync{Client: fetch, History: h, Resync: resync, AccessToken: "fixture",
+		Now: func() time.Time { return now }, Symbols: []marketconfig.NSEMinuteSymbol{
+			{Symbol: "RELIANCE", Name: "Reliance BSE", ProviderKey: "BSE_EQ|INE002A01018"},
+			{Symbol: "BSE100", Name: "BSE 100", ProviderKey: "BSE_INDEX|BSE 100"},
+		}}
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stock, _ := h.LoadRange("BSE:RELIANCE", "1m", at, now)
+	index, _ := h.LoadRange("BSE:BSE100", "1m", at, now)
+	nse, _ := h.LoadRange("NSE:RELIANCE", "1m", at, now)
+	if len(stock) != 1 || stock[0].Volume != 800 || len(index) != 1 || index[0].Volume != 0 || len(nse) != 0 || len(resync.ids) != 2 {
+		t.Fatalf("BSE identity or volume mismatch: stock=%+v index=%+v NSE=%+v resync=%+v", stock, index, nse, resync.ids)
+	}
+}
