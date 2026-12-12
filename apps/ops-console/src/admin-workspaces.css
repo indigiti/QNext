@@ -1,0 +1,2026 @@
+/* Consolidated workspace styling. Original cascade order is preserved. */
+
+/* Workspace rules, cascade section 1 */
+/*
+ * QNeXT control-plane design system, inspired by modern frosted-glass admin
+ * layouts. Original styling; no third-party template assets or runtime.
+ * Glass effects are limited to the navigation and header compositing layers.
+ */
+body.ops-shell-ready {
+  --ops-sidebar-width: 268px;
+  color-scheme: dark;
+  --ops-bg: #090e1b;
+  --ops-sidebar: rgba(19, 28, 45, .88);
+  --ops-panel: #151e2e;
+  --ops-panel-soft: #111a2a;
+  --ops-border: rgba(144, 166, 198, .17);
+  --ops-border-strong: rgba(166, 191, 226, .30);
+  --ops-text: #f1f5fc;
+  --ops-muted: #a2b0c5;
+  --ops-accent: #9cb9ff;
+  --ops-accent-soft: rgba(118, 156, 248, .18);
+  --ops-glass: rgba(25, 35, 56, .83);
+  --ops-ring: rgba(143, 179, 255, .29);
+  --ops-good: #70dfb2;
+  --ops-bad: #ff8796;
+  background: var(--ops-bg);
+  color: var(--ops-text);
+}
+
+body.ops-shell-ready .shell.ops-shell {
+  grid-template-columns: var(--ops-sidebar-width) minmax(0, 1fr);
+  background: radial-gradient(ellipse at 84% 0%, rgba(95, 122, 196, .11), transparent 35%),
+              radial-gradient(ellipse at 36% 45%, rgba(61, 143, 162, .06), transparent 45%),
+              var(--ops-bg);
+  transition: grid-template-columns 170ms ease;
+}
+
+body.ops-shell-ready .ops-sidebar {
+  gap: 1rem;
+  padding: 1.2rem .85rem;
+  background: var(--ops-sidebar);
+  border-right: 1px solid var(--ops-border);
+  box-shadow: 12px 0 44px rgba(2, 8, 20, .10);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ops-border-strong) transparent;
+}
+
+@supports (backdrop-filter: blur(14px)) {
+  body.ops-shell-ready .ops-sidebar {
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+}
+
+body.ops-shell-ready .ops-brand {
+  gap: .7rem;
+  padding: .15rem .35rem .65rem;
+}
+
+body.ops-shell-ready .ops-brand-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  border: 1px solid rgba(156, 185, 255, .46);
+  background: linear-gradient(135deg, #4774d7, #25417f 62%, #213358);
+  color: #fff;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.24);
+  font-size: .82rem;
+  font-weight: 850;
+}
+body.ops-shell-ready .ops-brand strong { font-size: .99rem; letter-spacing: .025em; }
+body.ops-shell-ready .ops-brand span { color: var(--ops-muted); font-size: .72rem; }
+body.ops-shell-ready .ops-brand-copy { min-width: 0; flex: 1; }
+
+body.ops-shell-ready .ops-dock-toggle,
+body.ops-shell-ready .ops-command-trigger {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 1px solid var(--ops-border);
+  border-radius: 11px;
+  color: var(--ops-text);
+  background: var(--ops-glass);
+  font-size: .86rem;
+}
+body.ops-shell-ready .ops-dock-toggle:hover,
+body.ops-shell-ready .ops-command-trigger:hover {
+  background: var(--ops-accent-soft);
+  border-color: var(--ops-border-strong);
+}
+body.ops-shell-ready .ops-dock-toggle { margin-left: auto; }
+body.ops-shell-ready .ops-command-trigger { gap: .6rem; grid-auto-flow: column; }
+body.ops-shell-ready .ops-command-trigger kbd {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--ops-panel-soft);
+  color: var(--ops-muted);
+  font: 650 .67rem ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+body.ops-shell-ready .ops-search {
+  min-height: 43px;
+  padding: .5rem .75rem;
+  border: 1px solid var(--ops-border);
+  border-radius: 13px;
+  background: var(--ops-panel-soft);
+}
+body.ops-shell-ready .ops-search:focus-within {
+  border-color: var(--ops-accent);
+  box-shadow: 0 0 0 3px var(--ops-ring);
+}
+body.ops-shell-ready .ops-search input {
+  color: var(--ops-text);
+  font-size: .82rem;
+}
+body.ops-shell-ready .ops-search input::placeholder { color: var(--ops-muted); opacity: .85; }
+body.ops-shell-ready .ops-search-feedback {
+  margin: -.35rem .35rem .2rem;
+  padding: .55rem .6rem;
+  border-radius: 9px;
+  color: var(--ops-muted);
+  font-size: .73rem;
+  background: var(--ops-panel-soft);
+}
+body.ops-shell-ready .ops-search-feedback[hidden] { display: none; }
+body.ops-shell-ready .ops-nav { gap: 1.1rem; }
+body.ops-shell-ready .ops-nav-group { gap: .27rem; }
+body.ops-shell-ready .ops-nav-label {
+  color: var(--ops-muted);
+  padding: 0 .8rem .32rem;
+  font-size: .64rem;
+  letter-spacing: .075em;
+}
+body.ops-shell-ready button.ops-nav-item {
+  min-height: 43px;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: .7rem;
+  padding: .5rem .7rem;
+  border-radius: 12px;
+  color: var(--ops-muted);
+  font-size: .80rem;
+  font-weight: 630;
+  box-shadow: none;
+}
+body.ops-shell-ready button.ops-nav-item:hover {
+  color: var(--ops-text);
+  background: var(--ops-accent-soft);
+}
+body.ops-shell-ready button.ops-nav-item.active {
+  border: 1px solid rgba(148, 184, 255, .21);
+  color: var(--ops-text);
+  background: var(--ops-accent-soft);
+  box-shadow: inset 3px 0 0 var(--ops-accent);
+}
+body.ops-shell-ready .ops-nav-icon {
+  width: 29px;
+  height: 29px;
+  border-radius: 9px;
+  background: rgba(147, 177, 234, .085);
+  color: var(--ops-accent);
+  font-size: .98rem;
+}
+body.ops-shell-ready button.ops-nav-item.active .ops-nav-icon {
+  background: rgba(144, 176, 251, .16);
+}
+body.ops-shell-ready .ops-sidebar-foot {
+  background: var(--ops-panel-soft);
+  border-color: var(--ops-border);
+  border-radius: 14px;
+  padding: .85rem;
+}
+body.ops-shell-ready .ops-sidebar-health { color: var(--ops-text); }
+body.ops-shell-ready .ops-live-dot { flex: none; }
+
+body.ops-shell-ready .topbar {
+  min-height: 78px;
+  padding: .75rem clamp(1rem, 2.4vw, 2rem);
+  background: rgba(11, 17, 30, .83);
+  border-bottom: 1px solid var(--ops-border);
+}
+body.ops-shell-ready .ops-page-heading .eyebrow {
+  color: var(--ops-accent);
+  letter-spacing: .12em;
+  font-size: .62rem;
+}
+body.ops-shell-ready .ops-page-heading h1 {
+  color: var(--ops-text);
+  font-size: clamp(1.25rem, 1.65vw, 1.55rem);
+  font-weight: 760;
+  letter-spacing: -.028em;
+}
+body.ops-shell-ready .ops-page-heading .muted {
+  max-width: 810px;
+  font-size: .74rem;
+}
+body.ops-shell-ready #ops-content-grid {
+  max-width: 1740px;
+  padding: clamp(1rem, 2.25vw, 2rem);
+  gap: clamp(.8rem, 1.3vw, 1.25rem);
+}
+
+/* Content is intentionally opaque to retain chart/table clarity and
+ * prevent hundreds of expensive backdrop-filter compositing surfaces. */
+body.ops-shell-ready main.grid > .card,
+body.ops-shell-ready .ops-panel,
+body.ops-shell-ready .ops-kpi,
+body.ops-shell-ready .ops-dashboard-hero {
+  color: var(--ops-text);
+  background: var(--ops-panel);
+  border: 1px solid var(--ops-border);
+  border-radius: 18px;
+  box-shadow: 0 10px 35px rgba(2, 8, 21, .13);
+}
+body.ops-shell-ready main.grid > .card { padding: clamp(1rem, 1.7vw, 1.55rem); }
+
+
+body.ops-shell-ready .ops-panel-head h3,
+body.ops-shell-ready .card-head h2 { color: var(--ops-text); letter-spacing: -.013em; }
+body.ops-shell-ready .ops-health-row,
+body.ops-shell-ready .ops-quick-grid button,
+body.ops-shell-ready .status-grid > div,
+body.ops-shell-ready .feed-provider-card,
+body.ops-shell-ready .qnext-health-symbols,
+body.ops-shell-ready .qnext-health-detail {
+  background: var(--ops-panel-soft);
+  border: 1px solid var(--ops-border);
+  border-radius: 13px;
+  color: var(--ops-text);
+}
+
+body.ops-shell-ready .ops-health-symbol small { color: var(--ops-muted); }
+body.ops-shell-ready :is(button, input, select, textarea, a):focus-visible {
+  outline: 2px solid var(--ops-accent);
+  outline-offset: 2px;
+}
+
+/* A compact sidebar is a real navigation dock, not a hidden or remounted
+ * navigation tree. Screen-reader labels and routes remain intact. */
+@media (min-width: 901px) {
+  body.ops-shell-ready[data-ops-dock='collapsed'] {
+    --ops-sidebar-width: 78px;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-sidebar {
+    padding-left: .55rem;
+    padding-right: .55rem;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-brand {
+    display: grid;
+    justify-items: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-brand-copy,
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-search,
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-nav-label,
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-nav-item > span:last-child,
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-sidebar-health > span:last-child,
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-sidebar-foot > .muted {
+    display: none;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-dock-toggle {
+    margin: 0;
+    width: 36px;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-nav {
+    gap: .58rem;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] button.ops-nav-item {
+    grid-template-columns: 1fr;
+    place-items: center;
+    padding: .5rem;
+    min-height: 42px;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-nav-icon {
+    width: 30px;
+    height: 30px;
+  }
+  body.ops-shell-ready[data-ops-dock='collapsed'] .ops-sidebar-foot {
+    padding: .65rem;
+    display: grid;
+    place-items: center;
+  }
+}
+
+/* Theme overrides use QNext's existing theme state and preserve contrast. */
+:root[data-qnext-theme='light'] body.ops-shell-ready {
+  color-scheme: light;
+  --ops-bg: #eff3f8;
+  --ops-sidebar: rgba(248, 250, 253, .91);
+  --ops-panel: #fff;
+  --ops-panel-soft: #f4f7fb;
+  --ops-border: #d9e2ed;
+  --ops-border-strong: #aac0da;
+  --ops-text: #19283d;
+  --ops-muted: #53657d;
+  --ops-accent: #2b5da2;
+  --ops-accent-soft: rgba(46, 104, 183, .09);
+  --ops-glass: rgba(255,255,255,.92);
+  --ops-ring: rgba(50, 105, 192, .17);
+  --ops-good: #0c804d;
+  --ops-bad: #b73149;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .shell.ops-shell {
+  background: radial-gradient(ellipse at 90% 0%, rgba(137, 174, 229, .15), transparent 40%), var(--ops-bg);
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-sidebar,
+:root[data-qnext-theme='light'] body.ops-shell-ready .topbar { background: var(--ops-sidebar); border-color: var(--ops-border); }
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-sidebar-foot,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-search,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-row,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-quick-grid button,
+:root[data-qnext-theme='light'] body.ops-shell-ready .status-grid > div,
+:root[data-qnext-theme='light'] body.ops-shell-ready .feed-provider-card,
+:root[data-qnext-theme='light'] body.ops-shell-ready .qnext-health-symbols,
+:root[data-qnext-theme='light'] body.ops-shell-ready .qnext-health-detail {
+  color: var(--ops-text);
+  background: var(--ops-panel-soft);
+  border-color: var(--ops-border);
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-panel,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-kpi,
+:root[data-qnext-theme='light'] body.ops-shell-ready main.grid > .card {
+  color: var(--ops-text);
+  background: var(--ops-panel);
+  border-color: var(--ops-border);
+}
+
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item {
+  color: var(--ops-muted);
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item.active,
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item:hover {
+  color: var(--ops-text);
+  background: var(--ops-accent-soft);
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-command-trigger,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-dock-toggle {
+  color: var(--ops-text);
+  background: var(--ops-glass);
+}
+
+/* On narrow screens the dock always becomes the existing accessible drawer. */
+@media (max-width: 900px) {
+  body.ops-shell-ready .shell.ops-shell { grid-template-columns: minmax(0, 1fr); }
+  body.ops-shell-ready .ops-sidebar {
+    width: min(310px, 88vw);
+    box-shadow: 16px 0 44px rgba(0,0,0,.23);
+  }
+  body.ops-shell-ready .ops-dock-toggle { display: none; }
+  body.ops-shell-ready .ops-command-trigger kbd { display: none; }
+}
+@media (max-width: 680px) {
+  body.ops-shell-ready .ops-command-trigger {
+    order: 2;
+    min-width: 36px;
+    padding: .4rem;
+  }
+  body.ops-shell-ready .ops-command-trigger > span { display: none; }
+  body.ops-shell-ready .topbar .ops-page-heading { flex-basis: calc(100% - 100px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ops-shell-ready .shell.ops-shell,
+  body.ops-shell-ready .ops-sidebar,
+  body.ops-shell-ready .ops-kpi,
+  body.ops-shell-ready .ops-health-row,
+  body.ops-shell-ready .ops-quick-grid button {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Keep operational figures aligned in the active control room and tables. */
+body.ops-shell-ready .ops-control-room,
+body.ops-shell-ready .universal-directory,
+body.ops-shell-ready .status-grid {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Workspace rules, cascade section 2 */
+/*
+ * QNeXT admin visual refinement v2.
+ * Original QNeXT styling informed by user-provided Sylva screenshots.
+ * No template source, imagery, external font, animation framework, or
+ * additional network calls. All operational data remains API-backed.
+ */
+body.ops-shell-ready {
+  --ops-bg: #141c1c;
+  --ops-sidebar: #171d1c;
+  --ops-panel: #202727;
+  --ops-panel-soft: #1a2221;
+  --ops-border: rgba(233, 245, 237, .10);
+  --ops-border-strong: rgba(224, 243, 220, .23);
+  --ops-text: #f2f5ef;
+  --ops-muted: #aeb9b2;
+  --ops-accent: #c0ed50;
+  --ops-accent-soft: rgba(192, 237, 80, .12);
+  --ops-glass: rgba(25, 34, 33, .90);
+  --ops-ring: rgba(192, 237, 80, .28);
+  --ops-good: #c0ed50;
+  --ops-bad: #fb927a;
+  font-family: Inter, "Avenir Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  background: var(--ops-bg);
+}
+
+body.ops-shell-ready .shell.ops-shell {
+  background:
+    radial-gradient(ellipse 68% 30% at 75% 2%, rgba(105, 136, 164, .30), transparent 85%),
+    radial-gradient(ellipse 55% 35% at 64% 88%, rgba(105, 79, 59, .17), transparent 100%),
+    linear-gradient(145deg, #26343a 0%, #232728 32%, #161e1d 78%, #141a17 100%);
+}
+
+body.ops-shell-ready .ops-sidebar {
+  background: linear-gradient(180deg, #1e292a 0%, #171d1b 75%, #141a17 100%);
+  padding: 1.25rem .92rem;
+  border: 1px solid rgba(255,255,255,.08);
+  border-left: none;
+  border-top-right-radius: 23px;
+  border-bottom-right-radius: 23px;
+  box-shadow: 12px 0 30px rgba(0,0,0,.09);
+}
+body.ops-shell-ready .ops-brand-mark {
+  background: var(--ops-accent);
+  border: none;
+  box-shadow: none;
+  color: #1b2914;
+  transform: rotate(-4deg);
+  border-radius: 13px;
+}
+body.ops-shell-ready .ops-brand strong {
+  letter-spacing: -.045em;
+  font-weight: 800;
+  font-size: 1.18rem;
+}
+body.ops-shell-ready .ops-brand-copy span {
+  color: var(--ops-muted);
+  font-size: .71rem;
+}
+body.ops-shell-ready .ops-nav-label {
+  font-size: .66rem;
+  color: #9aa8a1;
+  font-weight: 750;
+  letter-spacing: .095em;
+}
+body.ops-shell-ready .ops-nav {
+  gap: 1.38rem;
+}
+body.ops-shell-ready button.ops-nav-item {
+  min-height: 44px;
+  padding: .61rem .69rem;
+  border-radius: 13px;
+  color: #d1d9d5;
+  font-size: .89rem;
+  font-weight: 610;
+  letter-spacing: -.017em;
+  transition: background 110ms ease, color 110ms ease;
+}
+body.ops-shell-ready button.ops-nav-item.active {
+  background: rgba(233, 239, 236, .14);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: none;
+}
+body.ops-shell-ready button.ops-nav-item:hover {
+  background: rgba(235,245,240,.09);
+  color: var(--ops-text);
+}
+body.ops-shell-ready .ops-nav-icon {
+  background: transparent;
+  color: currentColor;
+}
+body.ops-shell-ready .ops-nav-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+body.ops-shell-ready button.ops-nav-item.active .ops-nav-icon {
+  color: var(--ops-accent);
+  background: transparent;
+}
+body.ops-shell-ready .ops-search {
+  background: rgba(11, 17, 17, .45);
+  border-color: rgba(235,240,234,.13);
+}
+body.ops-shell-ready .ops-sidebar-foot {
+  background: transparent;
+  border-color: rgba(232,240,228,.12);
+  color: var(--ops-text);
+}
+body.ops-shell-ready .ops-sidebar-health {
+  font-weight: 650;
+}
+body.ops-shell-ready .ops-live-dot,
+body.ops-shell-ready .admin-session-dot {
+  background: var(--ops-accent);
+  box-shadow: 0 0 0 4px rgba(192,237,80,.10);
+}
+body.ops-shell-ready .ops-dock-toggle,
+body.ops-shell-ready .ops-command-trigger {
+  border-radius: 999px;
+  color: var(--ops-text);
+  background: rgba(15, 20, 19, .53);
+}
+body.ops-shell-ready .ops-command-trigger {
+  min-height: 38px;
+  font-size: .78rem;
+  color: #dce6e3;
+}
+
+body.ops-shell-ready .topbar {
+  position: sticky;
+  top: 0;
+  background: rgba(33, 46, 48, .82);
+  border-color: rgba(236,247,238,.09);
+  min-height: 78px;
+  padding: .85rem clamp(1.2rem, 2.5vw, 2.8rem);
+}
+body.ops-shell-ready .ops-page-heading .eyebrow {
+  font-size: .67rem;
+  letter-spacing: .055em;
+  text-transform: none;
+  color: var(--ops-muted);
+}
+body.ops-shell-ready .ops-page-heading h1 {
+  font-size: clamp(1.18rem, 1.5vw, 1.45rem);
+  font-weight: 760;
+  line-height: 1.18;
+  letter-spacing: -.045em;
+}
+body.ops-shell-ready .ops-page-heading .muted {
+  color: var(--ops-muted);
+  line-height: 1.45;
+}
+body.ops-shell-ready #ops-content-grid {
+  max-width: 1760px;
+  padding: clamp(1.05rem, 2.1vw, 2.25rem);
+  gap: clamp(.9rem, 1.4vw, 1.25rem);
+}
+body.ops-shell-ready main.grid > .card {
+  border-radius: 19px;
+  box-shadow: 0 12px 35px rgba(0,0,0,.12);
+  background: var(--ops-panel);
+}
+body.ops-shell-ready .card-head h2,
+body.ops-shell-ready .ops-panel-head h3 {
+  font-size: clamp(1.1rem, 1.3vw, 1.3rem);
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+body.ops-shell-ready .card-head .muted { color: var(--ops-muted); }
+body.ops-shell-ready .status-grid > div,
+body.ops-shell-ready .feed-provider-card {
+  background: var(--ops-panel-soft);
+  border-color: var(--ops-border);
+  border-radius: 14px;
+}
+body.ops-shell-ready .status-grid strong {
+  font-variant-numeric: tabular-nums;
+}
+body.ops-shell-ready .topbar .admin-session-state { color: var(--ops-muted); }
+body.ops-shell-ready button.secondary {
+  color: var(--ops-text);
+  background: rgba(255,255,255,.095);
+  border: 1px solid rgba(255,255,255,.09);
+}
+
+
+body.ops-shell-ready .ops-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  color: var(--ops-text);
+}
+body.ops-shell-ready .ops-breadcrumb > span { color: var(--ops-muted); }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+body.ops-shell-ready .ops-health-list { gap: .6rem; }
+
+
+body.ops-shell-ready .ops-health-symbol strong {
+  font-size: .84rem;
+  color: var(--ops-text);
+  font-weight: 720;
+}
+body.ops-shell-ready .ops-health-symbol small {
+  font-size: .67rem;
+  letter-spacing: .05em;
+  color: var(--ops-accent);
+}
+body.ops-shell-ready .ops-health-symbol small.is-bad { color: #fbad94; }
+body.ops-shell-ready .ops-health-visual { display: grid; gap: .55rem; min-width: 0; }
+body.ops-shell-ready .ops-health-visual small { color: var(--ops-muted); font-size: .64rem; }
+body.ops-shell-ready .ops-health-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(240,244,237,.14);
+}
+body.ops-shell-ready .ops-health-track-empty {
+  border: 1px dashed var(--ops-border-strong);
+}
+body.ops-shell-ready .ops-health-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #c0ed50;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* Light mode is a genuinely readable theme, not lime text on pale cards. */
+:root[data-qnext-theme='light'] body.ops-shell-ready {
+  --ops-bg: #f1f4f0;
+  --ops-sidebar: #f8faf5;
+  --ops-panel: #fff;
+  --ops-panel-soft: #f5f7f3;
+  --ops-border: #dce3dc;
+  --ops-border-strong: #b8cabb;
+  --ops-text: #23302c;
+  --ops-muted: #5e7167;
+  --ops-accent: #397c4a;
+  --ops-accent-soft: rgba(62,133,79,.10);
+  --ops-good: #397c4a;
+  --ops-glass: rgba(247,250,247,.93);
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .shell.ops-shell {
+  background: radial-gradient(ellipse at 85% 0%, #dae8e4, transparent 42%), #f1f4f0;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-sidebar {
+  background: linear-gradient(180deg, #f4f8f4, #eff4ef);
+  border-color: #d8e1da;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-brand-mark {
+  color: #18291a;
+  background: #c0ed50;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-nav-label,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-overline,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-dashboard-hero .muted {
+  color: #475c50;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item { color: #52665a; }
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item.active {
+  background: #dde9dc;
+  color: #23392a;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-nav-item.active .ops-nav-icon { color: #397c4a; }
+:root[data-qnext-theme='light'] body.ops-shell-ready .topbar {
+  background: rgba(248,251,246,.91);
+  border-color: #dce5dc;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-market-board-meta,
+:root[data-qnext-theme='light'] body.ops-shell-ready button.ops-health-row { color: #26372c; background: #f2f6f2; border-color: #dce3dc; }
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-market-board-meta strong,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-symbol strong,
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-pct strong { color: #273c2c; }
+
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-track { background: #d9e5d9; }
+:root[data-qnext-theme='light'] body.ops-shell-ready .ops-health-fill { background: #6ca344; }
+
+
+
+
+
+
+
+
+@media (max-width: 1370px) {
+
+}
+@media (max-width: 1120px) {
+
+
+}
+@media (max-width: 700px) {
+
+  body.ops-shell-ready .ops-health-visual { grid-column: 1 / -1; grid-row: 2; }
+
+
+}
+@media (max-width: 420px) {
+
+
+
+}
+@media (prefers-reduced-motion: reduce) {
+
+}
+
+/* Consistent specialist pages: forms, data grids and details must feel part
+ * of the same product, but no chart/indicator canvas is restyled. */
+body.ops-shell-ready main.grid > .card .eyebrow {
+  color: var(--ops-muted);
+  font-size: .68rem;
+  font-weight: 750;
+  letter-spacing: .075em;
+}
+body.ops-shell-ready main.grid > .card .card-head {
+  margin-bottom: .85rem;
+  gap: .8rem;
+}
+body.ops-shell-ready main.grid > .card input:not([type='checkbox']):not([type='radio']),
+body.ops-shell-ready main.grid > .card select,
+body.ops-shell-ready main.grid > .card textarea {
+  min-height: 40px;
+  color: var(--ops-text);
+  background: var(--ops-panel-soft);
+  border: 1px solid var(--ops-border-strong);
+  border-radius: 11px;
+  line-height: 1.4;
+}
+body.ops-shell-ready main.grid > .card textarea {
+  min-height: 220px;
+  font-size: .83rem;
+}
+body.ops-shell-ready main.grid > .card input:focus-visible,
+body.ops-shell-ready main.grid > .card select:focus-visible,
+body.ops-shell-ready main.grid > .card textarea:focus-visible {
+  outline: 2px solid var(--ops-accent);
+  outline-offset: 2px;
+}
+body.ops-shell-ready main.grid > .card button:not(.danger):not(.indicator-icon-action):not(.qnext-health-symbol) {
+  border-radius: 11px;
+}
+body.ops-shell-ready main.grid > .card .badge {
+  border-radius: 999px;
+  font-size: .69rem;
+  line-height: 1.2;
+  padding: .28rem .55rem;
+  font-weight: 740;
+  letter-spacing: .015em;
+}
+body.ops-shell-ready .badge.good {
+  background: rgba(155,207,104,.15);
+  color: #bfe49b;
+}
+body.ops-shell-ready .badge.bad {
+  background: rgba(248,142,121,.17);
+  color: #ffb69d;
+}
+body.ops-shell-ready .storage-table th {
+  color: var(--ops-muted);
+  font-size: .69rem;
+  letter-spacing: .065em;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+body.ops-shell-ready .storage-table td {
+  font-variant-numeric: tabular-nums;
+  border-bottom-color: var(--ops-border);
+}
+body.ops-shell-ready .storage-table tbody tr:hover { background: rgba(192,237,80,.035); }
+body.ops-shell-ready .storage-table-wrap { border-radius: 12px; }
+body.ops-shell-ready .ops-kpi:focus-visible,
+body.ops-shell-ready .ops-shortcut-grid > button:focus-visible,
+body.ops-shell-ready .ops-platform-list > button:focus-visible,
+body.ops-shell-ready .ops-health-row:focus-visible {
+  outline: 3px solid var(--ops-accent);
+  outline-offset: 3px;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .badge.good {
+  background: #e0f2d9;
+  color: #276e32;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .badge.bad {
+  background: #ffe8dd;
+  color: #a4402c;
+}
+:root[data-qnext-theme='light'] body.ops-shell-ready .storage-table tbody tr:hover {
+  background: #f0f5ec;
+}
+@media (prefers-contrast: more) {
+  body.ops-shell-ready .ops-overview-v2 .ops-panel,
+  body.ops-shell-ready button.ops-kpi,
+  body.ops-shell-ready .ops-shortcut-grid > button,
+  body.ops-shell-ready button.ops-nav-item.active {
+    border-color: currentColor;
+  }
+}
+
+/* Workspace rules, cascade section 3 */
+/*
+ * QNeXT screenshot-fidelity pass. Original treatment of QNeXT's existing
+ * admin surfaces; no Sylva source, imagery, logos or third-party CSS.
+ * All geometry below is presentation-only and contains no data assumptions.
+ */
+body.ops-shell-ready {
+  --ops-sidebar-width: 276px;
+  --ops-space: 12px;
+  --ops-card-radius: 19px;
+  --ops-lime: #c3f052;
+  --ops-cream: #f3f4ed;
+  font-family: Inter, "Avenir Next", ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01";
+  letter-spacing: -.012em;
+}
+body.ops-shell-ready .shell.ops-shell {
+  grid-template-columns: var(--ops-sidebar-width) minmax(0,1fr);
+  background:
+    radial-gradient(ellipse 67% 32% at 70% 1%, rgba(111,143,169,.29), transparent 87%),
+    radial-gradient(ellipse 40% 57% at 60% 85%, rgba(123,69,45,.15), transparent 100%),
+    linear-gradient(160deg, #29373b 0%, #242a2b 35%, #141b19 94%);
+}
+
+/* Floating sidebar: the screenshot's rounded inset shell is the central
+ * structural change, not a decorative background override. */
+body.ops-shell-ready .ops-sidebar {
+  min-width: 0;
+  height: calc(100vh - 24px);
+  height: calc(100dvh - 24px);
+  top: 12px;
+  margin: 12px 0 12px 12px;
+  padding: 1.05rem .74rem .85rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: .72rem;
+  border: 1px solid rgba(217,235,226,.14);
+  border-radius: 24px;
+  background: linear-gradient(180deg,#233032 0%,#222727 42%,#151c19 100%);
+  box-shadow: 0 18px 42px rgba(5,10,9,.24), inset 0 1px rgba(255,255,255,.035);
+}
+body.ops-shell-ready .ops-brand {
+  min-height: 56px;
+  gap: .66rem;
+  padding: .18rem .35rem;
+}
+body.ops-shell-ready .ops-brand-mark {
+  width: 36px;
+  height: 36px;
+  transform: none;
+  border-radius: 10px;
+  background: var(--ops-lime);
+  color: #24301c;
+  font-size: .78rem;
+  font-weight: 850;
+  letter-spacing: -.07em;
+}
+body.ops-shell-ready .ops-brand strong {
+  color: var(--ops-cream);
+  font-size: 1.15rem;
+  letter-spacing: -.055em;
+}
+body.ops-shell-ready .ops-brand-copy span {
+  margin-top: 0;
+  color: #bbc6c0;
+  font-size: .65rem;
+  letter-spacing: .015em;
+}
+body.ops-shell-ready .ops-dock-toggle {
+  min-width: 30px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  font-size: 1rem;
+  border-color: rgba(240,244,234,.16);
+  background: rgba(255,255,255,.06);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* Search should feel like the quiet rounded command field in the reference.
+ * The actual filter still uses the existing DOM, not an API round-trip. */
+body.ops-shell-ready .ops-search {
+  margin-top: .14rem;
+  flex: 0 0 auto;
+  min-height: 39px;
+  padding: .42rem .68rem;
+  border-radius: 999px;
+  border-color: rgba(237,246,235,.18);
+  background: rgba(11,18,18,.48);
+}
+body.ops-shell-ready .ops-search:focus-within {
+  border-color: var(--ops-lime);
+  box-shadow: 0 0 0 3px rgba(195,240,82,.14);
+}
+body.ops-shell-ready .ops-search input::placeholder { color: #a3b2aa; }
+body.ops-shell-ready .ops-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  gap: .72rem;
+  padding: .14rem .10rem .5rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201,220,206,.26) transparent;
+  overscroll-behavior: contain;
+}
+body.ops-shell-ready .ops-nav-label {
+  color: #a3afa6;
+  margin-top: .12rem;
+  padding: .2rem .55rem;
+  font-size: .62rem;
+  letter-spacing: .08em;
+}
+body.ops-shell-ready button.ops-nav-item {
+  position: relative;
+  min-height: 40px;
+  grid-template-columns: 25px minmax(0,1fr);
+  gap: .45rem;
+  padding: .48rem .65rem;
+  border-radius: 12px;
+  color: #d4ded5;
+  font-size: .80rem;
+  font-weight: 660;
+}
+body.ops-shell-ready button.ops-nav-item.active {
+  background: rgba(242,247,239,.16);
+  box-shadow: none;
+}
+body.ops-shell-ready button.ops-nav-item.active::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ops-lime);
+}
+body.ops-shell-ready .ops-nav-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: #e4ece5;
+}
+body.ops-shell-ready .ops-nav-icon svg { width: 17px; height: 17px; }
+body.ops-shell-ready .ops-sidebar-foot {
+  flex: 0 0 auto;
+  display: grid;
+  gap: .5rem;
+  padding: .68rem .38rem .13rem;
+  margin-top: 0;
+  border: 0;
+  border-top: 1px solid rgba(240,247,239,.12);
+  border-radius: 0;
+  background: transparent;
+}
+body.ops-shell-ready .ops-theme-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  padding: .15rem .48rem .45rem;
+  color: #d8e0d7;
+  font-weight: 670;
+  font-size: .76rem;
+}
+body.ops-shell-ready #ops-theme-host { display: inline-flex; }
+body.ops-shell-ready #ops-theme-host .qnext-theme-trigger {
+  min-width: 35px;
+  height: 31px;
+  border-radius: 999px;
+  border: 1px solid rgba(226,245,216,.26);
+  color: var(--ops-lime);
+  background: rgba(177,221,84,.12);
+}
+body.ops-shell-ready .ops-session-profile {
+  display: grid;
+  grid-template-columns: 34px minmax(0,1fr);
+  align-items: center;
+  gap: .55rem;
+  padding: .63rem .44rem .05rem;
+  border-top: 1px solid rgba(239,249,233,.11);
+}
+body.ops-shell-ready .ops-session-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #213019;
+  font-size: .68rem;
+  font-weight: 850;
+  background: #c3f052;
+}
+body.ops-shell-ready .ops-session-copy {
+  display: grid;
+  gap: .05rem;
+  min-width: 0;
+}
+body.ops-shell-ready .ops-session-copy strong { font-size: .73rem; font-weight: 760; color: #f5f7ef; }
+body.ops-shell-ready .ops-session-copy small { font-size: .64rem; color: #aab9b1; }
+
+/* Keep the header visually integrated with the page backdrop, unlike the
+ * boxed old control panel. Sticky remains available for admin workflows. */
+body.ops-shell-ready .topbar {
+  min-height: 72px;
+  padding: .85rem clamp(1rem,2.1vw,2.15rem);
+  gap: 1rem;
+  border-bottom: 1px solid rgba(235,247,234,.06);
+  background: rgba(31,43,45,.64);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+body.ops-shell-ready .ops-page-heading .eyebrow {
+  margin: 0;
+  color: #e2eae1;
+  font-size: .78rem;
+  font-weight: 680;
+  letter-spacing: -.015em;
+}
+body.ops-shell-ready[data-ops-view="dashboard"] .ops-page-heading h1,
+body.ops-shell-ready[data-ops-view="dashboard"] .ops-page-heading .muted {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body.ops-shell-ready .ops-command-trigger {
+  min-height: 39px;
+  min-width: clamp(190px,18vw,275px);
+  padding: .4rem .75rem;
+  border-radius: 999px;
+  display: flex;
+  justify-content: space-between;
+  background: rgba(17,25,25,.52);
+  border-color: rgba(233,240,232,.13);
+  color: #d2ddd4;
+  font-size: .76rem;
+  font-weight: 540;
+}
+body.ops-shell-ready .ops-command-trigger svg {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+}
+body.ops-shell-ready .ops-command-trigger > span {
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+body.ops-shell-ready .ops-command-trigger kbd {
+  background: rgba(242,246,241,.09);
+  color: #d2dbd0;
+  border-radius: 5px;
+}
+
+
+
+
+
+
+
+
+/* Desktop compact mode: keep quick areas accessible as three icon buttons.
+ * No hidden focusable content and no blocked scroll inside the icon dock. */
+@media (min-width: 901px) {
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-sidebar {
+    padding-left: .5rem;
+    padding-right: .5rem;
+  }
+
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-area-label,
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-area-copy,
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-theme-row > span,
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-session-copy {
+    display: none;
+  }
+
+
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-session-profile {
+    grid-template-columns: 1fr;
+    place-items: center;
+    padding: .5rem 0 0;
+  }
+  body.ops-shell-ready[data-ops-dock="collapsed"] .ops-theme-row {
+    padding: .25rem 0;
+    justify-content: center;
+  }
+}
+
+/* Light theme deliberately maintains the same hierarchy and readability. */
+:root[data-qnext-theme="light"] body.ops-shell-ready .shell.ops-shell {
+  background: radial-gradient(ellipse at 75% 0%,#d9e8e2,transparent 45%),#edf3ed;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-sidebar {
+  background: linear-gradient(160deg,#e9f0e9,#f9faf7 80%);
+  border-color: #cfdccf;
+  box-shadow: 0 14px 36px rgba(46,74,51,.08);
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-brand strong,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-area-copy strong,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-session-copy strong,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-theme-row {
+  color: #253a2b;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-area-copy small,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-session-copy small,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-area-label,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-nav-label {
+  color: #5e7263;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready button.ops-area-item:hover,
+:root[data-qnext-theme="light"] body.ops-shell-ready button.ops-area-item.active,
+:root[data-qnext-theme="light"] body.ops-shell-ready button.ops-nav-item.active {
+  color: #263c2d;
+  background: #d9e7d5;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-nav-icon { color: #425b47; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-sidebar-foot,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-session-profile {
+  border-color: #d0ded0;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-search {
+  background: #fff;
+  border-color: #cedbce;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-search input::placeholder { color: #657e6b; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .topbar {
+  background: rgba(246,250,245,.8);
+  border-bottom-color: #dae4d9;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-page-heading .eyebrow,
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-overview-caption { color: #283e2d; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-command-trigger {
+  background: #fff;
+  border-color: #d2ddd1;
+  color: #3f5845;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-command-trigger kbd {
+  color: #435c4a;
+  background: #e8f0e7;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #ops-theme-host .qnext-theme-trigger {
+  color: #2d6b3c;
+  border-color: #bdd2b7;
+  background: #e5f1df;
+}
+@media (max-width: 1100px) {
+  body.ops-shell-ready .ops-command-trigger { min-width: 42px; width: 42px; padding: .43rem; }
+  body.ops-shell-ready .ops-command-trigger > span,
+  body.ops-shell-ready .ops-command-trigger kbd { display: none; }
+
+}
+body.ops-shell-ready .ops-nav-scrim { display: none; }
+body.ops-shell-ready .ops-nav-scrim[hidden] { display: none !important; }
+@media (max-width: 900px) {
+  body.ops-nav-open::before { content: none !important; }
+  body.ops-shell-ready .ops-nav-scrim:not([hidden]) {
+    display: block;
+    position: fixed;
+    z-index: 35;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    background: rgba(5,11,10,.56);
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  body.ops-shell-ready .shell.ops-shell { grid-template-columns: minmax(0,1fr); }
+  body.ops-shell-ready .ops-sidebar {
+    position: fixed;
+    z-index: 40;
+    top: 0;
+    left: 0;
+    width: min(310px,88vw);
+    height: 100vh;
+    height: 100dvh;
+    margin: 0;
+    border-radius: 0 20px 20px 0;
+    border-left: none;
+    box-shadow: 16px 0 38px rgba(0,0,0,.34);
+  }
+
+}
+@media (max-width: 600px) {
+
+
+  body.ops-shell-ready .topbar { min-height: 61px; gap: .5rem; }
+}
+@media (max-height: 660px) {
+  body.ops-shell-ready .ops-sidebar { gap: .5rem; }
+
+
+  body.ops-shell-ready .ops-brand { min-height: 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ops-shell-ready .ops-area-item,
+  body.ops-shell-ready .ops-shortcut-grid > button { transition: none !important; }
+}
+
+/* Workspace rules, cascade section 4 */
+/*
+ * QNeXT authenticated specialist workspaces.
+ * Full-page structural redesign, not another generic sidebar skin.
+ *
+ * The old controls and REST/WSS bindings are intentionally kept in the
+ * same DOM nodes. This stylesheet only changes presentation. No remote
+ * imagery, web fonts, animations, or large backdrop-filter cards.
+ */
+body.ops-shell-ready {
+  --ops-editor-background: #111a1a;
+  --ops-screen-surface: #1d2525;
+  --ops-screen-inset: #242d2d;
+  --ops-screen-outline: rgba(224,239,227,.12);
+  --ops-screen-label: #bbc9c0;
+  --ops-screen-dim: #97a99f;
+  --ops-screen-white: #f6f8f1;
+  --ops-screen-focus: #c3f052;
+}
+
+/* Keep the top navigation an actual breadcrumb; the content page has its
+ * own full-size heading. Clip duplicates for screen-reader/route focus use
+ * instead of display:none, which would break mobile focus restoration. */
+body.ops-shell-ready:not([data-ops-view="dashboard"]) .ops-page-heading h1,
+body.ops-shell-ready:not([data-ops-view="dashboard"]) .ops-page-heading .muted {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+/* Each specialist workspace has its own content hierarchy. It uses QNeXT's
+ * existing route state and is never mistaken for a market-data KPI. */
+body.ops-shell-ready main.grid > .ops-screen-frame {
+  grid-column: 1 / -1;
+  display: grid;
+  min-width: 0;
+  gap: clamp(.9rem,1.5vw,1.3rem);
+  padding: 0 .05rem .45rem;
+  margin-bottom: .15rem;
+  color: var(--ops-screen-white);
+}
+body.ops-shell-ready main.grid > .ops-screen-frame[hidden] { display: none !important; }
+body.ops-shell-ready .ops-screen-toolbar {
+  display: flex;
+  gap: .8rem 1.25rem;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: .2rem 0 .87rem;
+  border-bottom: 1px solid rgba(234,248,235,.11);
+}
+body.ops-shell-ready .ops-screen-sections {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: .4rem;
+  align-items: center;
+}
+body.ops-shell-ready .ops-screen-sections[hidden] { display: none !important; }
+body.ops-shell-ready .ops-section-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 37px;
+  max-width: 100%;
+  padding: .45rem .78rem;
+  border-radius: 999px;
+  border: 1px solid rgba(232,245,225,.17);
+  color: #e8f0e6;
+  background: rgba(22,31,30,.67);
+  font-size: .75rem;
+  line-height: 1.3;
+  font-weight: 680;
+  text-align: left;
+  transition: background 100ms ease,border-color 100ms ease;
+}
+body.ops-shell-ready .ops-section-link:hover {
+  background: rgba(195,240,82,.11);
+  border-color: rgba(195,240,82,.40);
+}
+body.ops-shell-ready .ops-section-link {
+  background: rgba(249,251,245,.045);
+  border-color: rgba(237,242,232,.10);
+  white-space: normal;
+}
+
+/* Deep pages: matte cards, clear editorial headings and generous gutters.
+ * This intentionally overrules the old generic .span-3 grid behavior. */
+body.ops-shell-ready main.grid > .card.ops-screen-card {
+  grid-column: 1 / -1;
+  align-self: start;
+  min-width: 0;
+  padding: clamp(1.25rem,1.8vw,1.95rem);
+  border: 1px solid var(--ops-screen-outline);
+  border-radius: 20px;
+  background: var(--ops-screen-surface);
+  box-shadow: none;
+  scroll-margin-top: 100px;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card:focus-within {
+  border-color: rgba(195,240,82,.20);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .8rem 1.25rem;
+  margin-bottom: 1.35rem;
+  padding-bottom: 1.05rem;
+  border-bottom: 1px solid var(--ops-screen-outline);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head > div { max-width: 850px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .card-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .48rem;
+  margin: 0 0 .36rem;
+  color: var(--ops-screen-label);
+  font-size: .69rem;
+  font-weight: 810;
+  letter-spacing: .07em;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head .eyebrow::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #c3f052;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card[data-ops-tone="sky"] > .card-head .eyebrow::before { background: #91c3fa; }
+body.ops-shell-ready main.grid > .card.ops-screen-card[data-ops-tone="coral"] > .card-head .eyebrow::before { background: #ffad90; }
+body.ops-shell-ready main.grid > .card.ops-screen-card[data-ops-tone="violet"] > .card-head .eyebrow::before { background: #c4b6f9; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .card-head h2 {
+  margin: 0 0 .3rem;
+  color: #f5f7ef;
+  font-size: clamp(1.29rem,1.7vw,1.58rem);
+  line-height: 1.22;
+  font-weight: 785;
+  letter-spacing: -.047em;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head .muted {
+  margin: .4rem 0 0;
+  color: #b5c4b8;
+  font-size: .78rem;
+  line-height: 1.55;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .muted {
+  color: var(--ops-screen-label);
+  line-height: 1.55;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .actions,
+body.ops-shell-ready main.grid > .card.ops-screen-card .line {
+  align-items: center;
+  gap: .6rem .8rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .actions:not(.indicator-row-actions) {
+  margin-top: 1.1rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .card-head .actions {
+  margin-top: 0;
+}
+
+/* Designed system status tiles: truthful data from the existing APIs. */
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: .75rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: .45rem;
+  min-width: 0;
+  min-height: 112px;
+  padding: 1.08rem 1.13rem;
+  border: 1px solid rgba(244,249,240,.10);
+  border-radius: 15px;
+  background: #293233;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid span {
+  margin: 0;
+  color: #c5d1c5;
+  font-size: .70rem;
+  font-weight: 670;
+  line-height: 1.35;
+  letter-spacing: .004em;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid strong {
+  color: #f6faf0;
+  font-size: clamp(.91rem,1.28vw,1.18rem);
+  font-weight: 780;
+  line-height: 1.4;
+  letter-spacing: -.018em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  font-variant-numeric: tabular-nums;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,315px),1fr));
+  gap: .78rem;
+  align-items: stretch;
+  margin-top: .9rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card,
+body.ops-shell-ready main.grid > .card.ops-screen-card .indicator-kind-panel,
+body.ops-shell-ready main.grid > .card.ops-screen-card .cron-setup,
+body.ops-shell-ready main.grid > .card.ops-screen-card .diagnostics-log-wrap {
+  border: 1px solid rgba(234,248,228,.11);
+  border-radius: 16px;
+  background: var(--ops-screen-inset);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card {
+  min-width: 0;
+  padding: 1.05rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card > strong,
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card .line strong {
+  color: #eff5ed;
+  font-size: .84rem;
+  font-weight: 770;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv {
+  min-height: 29px;
+  align-items: baseline;
+  gap: .4rem;
+  padding: .3rem 0;
+  border-color: rgba(239,250,234,.09);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv span,
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv small { color: #bdccbd; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv strong {
+  color: #f0f6e9;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Controls are functional UI, not tiny blue pill buttons from the old console. */
+body.ops-shell-ready main.grid > .card.ops-screen-card button:not(.indicator-icon-action):not(.qnext-theme-choice) {
+  min-height: 39px;
+  border-radius: 11px;
+  padding: .56rem .86rem;
+  font-size: .77rem;
+  font-weight: 730;
+  letter-spacing: -.007em;
+  transition: background 105ms ease,border-color 105ms ease;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button:not(.secondary):not(.danger):not(.indicator-icon-action):not(.qnext-theme-choice) {
+  border: 1px solid transparent;
+  color: #1c2915;
+  background: #c3f052;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button:not(.secondary):not(.danger):not(.indicator-icon-action):not(.qnext-theme-choice):hover {
+  background: #d7f78a;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button.secondary {
+  border: 1px solid rgba(238,249,233,.17);
+  color: #e3ece3;
+  background: rgba(243,250,242,.075);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button.secondary:hover {
+  border-color: rgba(195,240,82,.4);
+  background: rgba(195,240,82,.11);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button.danger {
+  border: 1px solid rgba(252,164,149,.29);
+  color: #ffb6a9;
+  background: rgba(206,82,69,.18);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button.danger:hover {
+  background: rgba(206,82,69,.27);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card button:disabled { opacity: .46; }
+body.ops-shell-ready main.grid > .card.ops-screen-card :is(button,input,select,textarea,a):focus-visible {
+  outline: 2px solid #c3f052;
+  outline-offset: 3px;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card :is(input,select,textarea):not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+  min-height: 42px;
+  border: 1px solid rgba(234,249,231,.22);
+  border-radius: 11px;
+  background: #151e1e;
+  color: #f6f9f1;
+  line-height: 1.45;
+  padding: .68rem .81rem;
+  font-size: .82rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card :is(input,textarea)::placeholder { color: #a0b2a5; opacity: 1; }
+body.ops-shell-ready main.grid > .card.ops-screen-card :is(select,input) { accent-color: #c3f052; }
+body.ops-shell-ready main.grid > .card.ops-screen-card input[type="checkbox"] {
+  accent-color: #c3f052;
+  width: 18px;
+  height: 18px;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card :is(label,fieldset) { color: #d5e2d5; }
+body.ops-shell-ready main.grid > .card.ops-screen-card textarea {
+  resize: vertical;
+  min-height: 240px;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card #config-editor,
+body.ops-shell-ready main.grid > .card.ops-screen-card #pine-script-editor {
+  min-height: 440px;
+  font: 500 .83rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-ligatures: none;
+  tab-size: 2;
+  background: #101818;
+  color: #e9f6e6;
+}
+
+/* Existing enabled-symbol and timeframe controls become large, deliberate
+ * option rows. Checked state is derived from the API-created input. */
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,235px),1fr));
+  gap: .75rem;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle {
+  min-height: 83px;
+  padding: 1.05rem;
+  border: 1px solid rgba(237,250,234,.12);
+  border-radius: 15px;
+  background: #25302d;
+  transition: background 105ms ease,border-color 105ms ease;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle:has(input:checked) {
+  border-color: rgba(195,240,82,.4);
+  background: linear-gradient(135deg,rgba(154,200,87,.14),rgba(39,55,45,.7));
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle:hover {
+  border-color: rgba(195,240,82,.34);
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle strong {
+  color: #eff6ed;
+  font-size: .84rem;
+  font-weight: 770;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle small {
+  color: #bad2b7;
+  font-size: .68rem;
+  font-weight: 670;
+}
+
+/* Table/data areas should retain density and legibility. */
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table-wrap,
+body.ops-shell-ready main.grid > .card.ops-screen-card .diagnostics-log-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid rgba(238,246,235,.12);
+  border-radius: 15px;
+  background: #172120;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .77rem;
+  font-variant-numeric: tabular-nums;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table th {
+  position: relative;
+  color: #c6d6c6;
+  font-size: .67rem;
+  font-weight: 750;
+  letter-spacing: .055em;
+  text-transform: uppercase;
+  background: #2b3632;
+  padding: .92rem .78rem;
+  white-space: nowrap;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table td {
+  padding: .82rem .78rem;
+  color: #eef5ea;
+  border-color: rgba(232,244,234,.085);
+  vertical-align: middle;
+}
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table tbody tr:hover { background: rgba(195,240,82,.045); }
+body.ops-shell-ready main.grid > .card.ops-screen-card pre,
+body.ops-shell-ready main.grid > .card.ops-screen-card code {
+  font-variant-ligatures: none;
+}
+body.ops-shell-ready #diagnostics-log {
+  min-height: 270px;
+  max-height: min(61vh,680px);
+  overflow: auto;
+  border-radius: 11px;
+  background: #0f1918;
+  color: #cfe9d5;
+  padding: 1.12rem;
+  font: 500 .75rem/1.65 ui-monospace,Consolas,monospace;
+}
+
+/* Research screens: real two-pane indicator workspace, readable script
+ * editor and clearly separated candidate/experiment cards. */
+body.ops-shell-ready #custom-indicators-card .indicator-workspace {
+  grid-template-columns: minmax(255px, .76fr) minmax(0,2.15fr);
+  gap: 1.05rem;
+  align-items: start;
+}
+body.ops-shell-ready #custom-indicators-card .indicator-library-pane,
+body.ops-shell-ready #custom-indicators-card .indicator-editor-pane {
+  min-width: 0;
+  padding: clamp(1rem,1.4vw,1.45rem);
+  border: 1px solid rgba(234,247,229,.12);
+  border-radius: 18px;
+  background: #26302e;
+  color: #f5f8ef;
+}
+body.ops-shell-ready #custom-indicators-card .indicator-library-pane {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100vh - 118px);
+  overflow-y: auto;
+}
+body.ops-shell-ready #custom-indicators-card .indicator-pane-heading h3 {
+  color: #f6f8ef;
+  font-size: 1.09rem;
+  font-weight: 770;
+  letter-spacing: -.037em;
+}
+body.ops-shell-ready #custom-indicators-card .custom-indicator-row {
+  border: 1px solid rgba(234,247,229,.1);
+  border-radius: 13px;
+  padding: 1.02rem;
+  background: #1e2827;
+}
+body.ops-shell-ready #custom-indicators-card .custom-indicator-row:hover { border-color: rgba(195,240,82,.29); }
+body.ops-shell-ready #custom-indicators-card .indicator-icon-action {
+  border: 1px solid rgba(238,251,233,.19);
+  border-radius: 11px;
+  background: #303c37;
+  color: #e8f2e4;
+}
+body.ops-shell-ready #custom-indicators-card .indicator-icon-action:focus-visible { outline: 2px solid #c3f052; }
+body.ops-shell-ready :is(#quant-intelligence-card,#intelligence-lab-card) .feed-provider-card {
+  background: #293232;
+  border-color: rgba(242,249,238,.12);
+  border-radius: 17px;
+}
+body.ops-shell-ready :is(#quant-intelligence-card,#intelligence-lab-card) .feed-provider-grid { margin-top: 1rem; }
+
+/* Page compositions: the first iteration was uniformly full-width. These
+ * layouts make the information architecture fit the actual QNext workload. */
+@media (min-width: 1181px) {
+  body.ops-shell-ready[data-ops-view="candles"] #candle-timeframes-card,
+  body.ops-shell-ready[data-ops-view="candles"] #chart-timeframes-card {
+    grid-column: span 6;
+    height: 100%;
+  }
+  body.ops-shell-ready[data-ops-view="settings"] #broker-secrets-card { grid-column: span 4; }
+  body.ops-shell-ready[data-ops-view="settings"] #market-config-card { grid-column: span 8; }
+}
+body.ops-shell-ready[data-ops-view="releases"] #release-card,
+body.ops-shell-ready[data-ops-view="security"] #admin-access-card {
+  max-width: 1050px;
+}
+body.ops-shell-ready[data-ops-view="settings"] #broker-secrets-card #secret-form {
+  display: grid;
+  gap: .75rem;
+}
+body.ops-shell-ready[data-ops-view="releases"] #release-card .actions.vertical {
+  align-items: flex-start;
+  max-width: 610px;
+}
+body.ops-shell-ready[data-ops-view="releases"] #release-card .actions.vertical :is(select,button) {
+  width: 100%;
+}
+body.ops-shell-ready[data-ops-view="storage"] #storage-health-card .storage-days-heading {
+  margin-top: 1.55rem;
+  padding-top: 1.35rem;
+  border-top: 1px solid var(--ops-screen-outline);
+}
+body.ops-shell-ready[data-ops-view="market"] #feed-status-card .feed-summary {
+  margin-bottom: 1.05rem;
+}
+body.ops-shell-ready #historical-repair-card .history-repair-actions {
+  padding: .65rem 0 .25rem;
+  flex-wrap: wrap;
+}
+body.ops-shell-ready #active-markets-card .actions,
+body.ops-shell-ready #candle-timeframes-card .actions,
+body.ops-shell-ready #chart-timeframes-card .actions {
+  padding-top: 1rem;
+  border-top: 1px solid var(--ops-screen-outline);
+  margin-top: 1.3rem;
+}
+
+/* Light mode: no charcoal backgrounds or lime-on-white low-contrast text. */
+:root[data-qnext-theme="light"] body.ops-shell-ready {
+  --ops-editor-background: #fff;
+  --ops-screen-surface: #fff;
+  --ops-screen-inset: #f2f6f0;
+  --ops-screen-outline: #d8e3d6;
+  --ops-screen-label: #526b57;
+  --ops-screen-dim: #607565;
+  --ops-screen-white: #213829;
+  --ops-screen-focus: #417b37;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-screen-frame { color: #24382a; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-screen-toolbar { border-color: #d5e1d2; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-section-link { color: #24402a; background: #fff; border-color: #cbdcca; }
+:root[data-qnext-theme="light"] body.ops-shell-ready .ops-section-link:hover { background: #e7f3dd; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card {
+  background: #fff; color: #293d2d; border-color: #d8e3d6;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head,
+:root[data-qnext-theme="light"] body.ops-shell-ready #active-markets-card .actions,
+:root[data-qnext-theme="light"] body.ops-shell-ready #candle-timeframes-card .actions,
+:root[data-qnext-theme="light"] body.ops-shell-ready #chart-timeframes-card .actions { border-color: #d8e3d6; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .card-head h2 { color: #263e2c; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head .muted,
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .muted { color: #59715e; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div {
+  background: #edf3ed; border-color: #d6e1d5;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid span { color: #4e6553; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid strong { color: #253b2b; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(.feed-provider-card,.indicator-kind-panel,.cron-setup,.diagnostics-log-wrap) {
+  background: #f1f5f0; border-color: #d7e3d5;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card > strong,
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-card .line strong,
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv strong { color: #273d2b; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv span,
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .feed-kv small { color: #506c56; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card button.secondary {
+  color: #2c4b34; background: #eff5ec; border-color: #cedfca;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card button.secondary:hover { background: #e0efda; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card button.danger {
+  color: #922e27; background: #fff0eb; border-color: #edc8c1;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(input,select,textarea):not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+  color: #263c2d; background: #f9fbf7; border-color: #bdcdbd;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(input,textarea)::placeholder { color: #5f7360; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(label,fieldset) { color: #334f3a; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(#config-editor,#pine-script-editor) {
+  background: #f7faf6; color: #253b2c;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle {
+  background: #f0f5ef; border-color: #d7e3d4;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle:has(input:checked) {
+  border-color: #8aad76; background: #e6f1dc;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle strong { color: #27412d; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle small { color: #477248; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card :is(.storage-table-wrap,.diagnostics-log-wrap) {
+  background: #f7faf6; border-color: #d4e0d1;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table th { background: #e5efe2; color: #3b5c41; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table td { color: #29432d; border-color: #d7e3d5; }
+:root[data-qnext-theme="light"] body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table tbody tr:hover { background: #eaf3e6; }
+:root[data-qnext-theme="light"] body.ops-shell-ready #diagnostics-log { background: #ecf4e9; color: #254431; }
+:root[data-qnext-theme="light"] body.ops-shell-ready #custom-indicators-card :is(.indicator-library-pane,.indicator-editor-pane) {
+  background: #f2f7f0; border-color: #d4e2d1; color: #263f2a;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #custom-indicators-card .indicator-pane-heading h3 { color: #263f2a; }
+:root[data-qnext-theme="light"] body.ops-shell-ready #custom-indicators-card .custom-indicator-row {
+  color: #263c2d; background: #fff; border-color: #d4e1d2;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #custom-indicators-card .indicator-icon-action {
+  background: #e9f0e5; color: #2b5032; border-color: #cddccd;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready :is(#quant-intelligence-card,#intelligence-lab-card) .feed-provider-card {
+  background: #f1f6f0; border-color: #d4e1d2;
+}
+
+@media (max-width: 1180px) {
+  body.ops-shell-ready main.grid > .card.ops-screen-card { grid-column: 1 / -1; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  body.ops-shell-ready #custom-indicators-card .indicator-workspace { grid-template-columns: minmax(230px,.65fr) minmax(0,1.5fr); }
+}
+@media (max-width: 900px) {
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  body.ops-shell-ready #custom-indicators-card .indicator-workspace { grid-template-columns: 1fr; }
+  body.ops-shell-ready #custom-indicators-card .indicator-library-pane { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+  body.ops-shell-ready .ops-screen-toolbar { align-items: stretch; }
+  body.ops-shell-ready .ops-screen-sections { order: 1; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card { padding: 1rem; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head { gap: .72rem; padding-bottom: .85rem; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: 1fr; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .feed-provider-grid { grid-template-columns: minmax(0,1fr); }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle-grid { grid-template-columns: minmax(0,1fr); }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div { min-height: 83px; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .actions button { max-width: 100%; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .card-head .actions { width: 100%; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .card-head .actions button { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ops-shell-ready :is(.ops-section-link,.ops-screen-card button,.ops-screen-card .market-toggle) {
+    transition: none !important;
+  }
+}
+
+/* Separate the original index/SYN universe from historical-only NSE
+ * 1-minute symbols. Do not style both as live feed subscriptions. */
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.15rem;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe {
+  min-width: 0;
+  padding: clamp(1.1rem,1.6vw,1.5rem);
+  border: 1px solid rgba(233,249,226,.13);
+  border-radius: 19px;
+  background: #222e2b;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-heading {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(231,245,224,.12);
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
+  margin: .55rem 0 .5rem;
+  color: #f2f7ed;
+  font-size: clamp(1.1rem,1.45vw,1.35rem);
+  font-weight: 800;
+  letter-spacing: -.04em;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe p,
+body.ops-shell-ready #symbol-universes-card #qnext-nse-minute-universe-status {
+  margin: 0;
+  color: #b9cbbb;
+  font-size: .76rem;
+  line-height: 1.6;
+}
+body.ops-shell-ready #symbol-universes-card #qnext-nse-minute-universe-status {
+  padding: .9rem .1rem 0;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-list {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: .55rem;
+  padding: .95rem 0 0;
+  margin: 0;
+  list-style: none;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-list > li {
+  min-width: 0;
+  padding: .7rem .8rem;
+  border: 1px solid rgba(235,247,230,.11);
+  border-radius: 12px;
+  background: rgba(11,19,17,.34);
+  color: #eff6ea;
+  font-size: .76rem;
+  font-weight: 720;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+body.ops-shell-ready #symbol-universes-card #qnext-nse-minute-universe-list {
+  grid-template-columns: minmax(0,1fr);
+}
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-row {
+  display: flex;
+  flex-direction: column;
+  gap: .28rem;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-name { font-size: .86rem; }
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-meta,
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-status {
+  color: #c5d3c8;
+  font-size: .68rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error {
+  border-color: rgba(251,155,133,.38) !important;
+}
+body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-minute-status {
+  color: #ffb2a5;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe {
+  background: #f2f7f0;
+  border-color: #d3e1d2;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-heading {
+  border-color: #d3e1d2;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe h3 {
+  color: #2c4530;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe p,
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card #qnext-nse-minute-universe-status {
+  color: #516f56;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-symbol-universe-list > li {
+  background: #fff;
+  color: #2a4230;
+  border-color: #d2dfd1;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-meta,
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-status {
+  color: #527159;
+}
+:root[data-qnext-theme="light"] body.ops-shell-ready #symbol-universes-card .qnext-nse-minute-error .qnext-nse-minute-status {
+  color: #a13f31;
+}
+
+/* Compact operations navigation. Preserve old route-specific card styles. */
+body.ops-shell-ready .ops-nav-group[hidden],
+body.ops-shell-ready .ops-nav-item[hidden] { display: none !important; }
+body.ops-shell-ready .ops-compact-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body.ops-shell-ready .ops-screen-frame { min-height: 0; }
+body.ops-shell-ready .storage-advanced { margin: .65rem 0; padding: .65rem; border: 1px solid currentColor; border-radius: 8px; }
+body.ops-shell-ready .storage-advanced > summary { cursor: pointer; font-weight: 600; }
+body.ops-shell-ready .storage-advanced > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+/* Task-first Admin: one navigation and compact shared page controls. */
+body.ops-shell-ready .ops-nav { gap: .35rem; }
+body.ops-shell-ready .ops-nav-group { margin: 0; gap: .1rem; }
+body.ops-shell-ready button.ops-nav-item { min-height: 34px; padding-block: .35rem; }
+body.ops-shell-ready .ops-nav-label { margin-block: .25rem; }
+body.ops-shell-ready .ops-command-trigger > span,
+body.ops-shell-ready .ops-command-trigger > kbd { display: none; }
+body.ops-shell-ready .ops-task-links { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card { padding: 1rem; border-radius: 12px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head { padding-bottom: .7rem; margin-bottom: .8rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card > .card-head .eyebrow { display: none; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .card-head h2 { font-size: 1.12rem; letter-spacing: -.02em; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr)); gap: .45rem; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid > div { min-height: 64px; padding: .65rem; border-radius: 8px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .market-toggle { min-height: 56px; padding: .65rem; border-radius: 8px; }
+body.ops-shell-ready main.grid > .card.ops-screen-card .storage-table :is(th,td) { padding: .55rem; }
+body.ops-shell-ready .ops-screen-toolbar:has(.ops-screen-sections[hidden]) { display: none; }
+body.ops-shell-ready .storage-task { margin: .85rem 0; padding: .85rem; border: 1px solid var(--ops-screen-outline); border-radius: 8px; }
+body.ops-shell-ready .storage-task h3 { margin: 0 0 .4rem; font-size: 1rem; }
+body.ops-shell-ready .storage-task p { margin: .4rem 0; }
+body.ops-shell-ready #storage-health-card .storage-task .actions { margin: .5rem 0; }
+body.ops-shell-ready #policy-message { overflow-wrap: anywhere; }
+body.ops-shell-ready #policy-output { max-height: 18rem; overflow: auto; }
+@media (max-width: 640px) {
+  body.ops-shell-ready .storage-task .actions > button { flex: 1 1 100%; }
+  body.ops-shell-ready main.grid > .card.ops-screen-card .status-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+/* Primary India market view; other feeds are shown only on selection. */
+body.ops-shell-ready[data-market-scope="india"] :is(#okx-gold-card,#okx-swap-card,#symbol-universes-card),
+body.ops-shell-ready[data-market-scope="other"] :is(#feed-status-card,#active-markets-card,#symbol-universes-card),
+body.ops-shell-ready[data-market-scope="nse-minute"] :is(#feed-status-card,#active-markets-card,#okx-gold-card,#okx-swap-card),
+body.ops-shell-ready #symbol-universes-card [hidden] { display: none !important; }
+body.ops-shell-ready .ops-market-scope { display: flex; align-items: center; gap: .6rem; padding: .3rem .65rem; }
+body.ops-shell-ready #market-technical .feed-provider-grid { align-items: start; }
+body.ops-shell-ready #india-market-summary .storage-table th { text-transform: none; }
