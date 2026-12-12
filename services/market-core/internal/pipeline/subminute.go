@@ -54,10 +54,12 @@ func (r *subminuteRollupEngine) Apply(source domain.Bar, timeframe string) ([]do
 	var updates []domain.Bar
 
 	if state != nil && !open.Equal(state.open) {
-		if subminuteComplete(state) && !state.terminalFinalEmitted {
-			final := aggregateSubminute(state, timeframe)
-			final.Final = true
-			updates = append(updates, final)
+		if subminuteComplete(state) {
+			if !state.terminalFinalEmitted {
+				final := aggregateSubminute(state, timeframe)
+				final.Final = true
+				updates = append(updates, final)
+			}
 		} else if len(state.children) > 0 {
 			r.incomplete[timeframe]++
 		}
