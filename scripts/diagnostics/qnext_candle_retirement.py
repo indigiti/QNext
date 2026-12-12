@@ -601,7 +601,8 @@ def recycle_pass(root, request, now, h, online=False):
                 except (OSError, ValueError) as exc:
                     blocked[scope] = str(exc)[:180]
         available = [row for row in optional if row[0] not in blocked]
-        for scope, day in available[:12]:
+        limit = 4 if online else 12
+        for scope, day in available[:limit]:
             try:
                 guard = (lambda scope=scope: online_optional_guard(root, scope, h)) if online else None
                 result = remove_optional_day(root, scope, day, now, h, guard=guard)
@@ -622,7 +623,7 @@ def recycle_pass(root, request, now, h, online=False):
                     report.update(state="FAILED", error="Too many held optional dates; inspect storage.")
                     break
         if report["state"] != "FAILED":
-            if len(available) > 12:
+            if len(available) > limit:
                 report["state"] = "QUEUED"
             elif online:
                 report["state"] = "WAITING_FOR_WRITERS" if blocked else "WAITING_FOR_STOP"
@@ -643,6 +644,8 @@ def recycle_pass(root, request, now, h, online=False):
     except (OSError, ValueError) as exc:
         report.update(state="FAILED", error=str(exc)[:500])
     report["held_optional"] = sorted(held)
+    if report["deleted_files"] > int(request.get("deleted_files", 0)):
+        report["last_removal_at"] = now.isoformat()
     fs = os.statvfs(root)
     report["after_free_bytes"] = fs.f_bavail * fs.f_frsize
     return report
