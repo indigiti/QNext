@@ -745,6 +745,7 @@ export class OpsAPI {
           },
           body: JSON.stringify({ token: this.token }),
           credentials: 'same-origin',
+          signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) return false;
         restoreAdminSession();
@@ -781,10 +782,12 @@ export class OpsAPI {
       ...init,
       headers,
       credentials: 'same-origin',
+      cache: 'no-store',
+      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : 15_000)),
     });
   }
 
-  private async request<T>(
+  async request<T>(
     path: string,
     init: RequestInit = {},
     includeToken = true,
