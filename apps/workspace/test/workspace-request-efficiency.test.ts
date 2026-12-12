@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { QNextProvider, type QNextBar } from '../src/qnext-provider';
+import { QNextProvider, createQNextReadScope, type QNextBar } from '../src/qnext-provider';
 import { sameCandlePoint, sameVolumePoint } from '../src/charts/lightweight-adapter';
 
 const symbols = { symbols: [{
@@ -119,4 +119,27 @@ describe('rendered series comparison', () => {
     expect(sameVolumePoint({ ...bar, volume: 0 }, { ...bar, volume: undefined })).toBe(false);
     expect(sameVolumePoint({ ...bar, volume: undefined }, { ...bar, volume: NaN })).toBe(true);
   });
+});
+
+
+it('joins exact in-flight chart history across explicitly scoped provider instances', async () => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/symbols/')) return json(symbols);
+    calls++;
+    return calls === 1 ? pending.promise : json({bars:[fixture]});
+  });
+  const readScope = createQNextReadScope();
+  const a = new QNextProvider({fetchImpl,readScope});
+  const b = new QNextProvider({fetchImpl,readScope});
+  const x = a.getBars('NIFTY','1m',range);
+  const y = b.getCanonicalBars('NIFTY','1m',range);
+  await vi.waitFor(()=>expect(calls).toBe(1));
+  pending.resolve(json({bars:[fixture]}));
+  const [left,right] = await Promise.all([x,y]);
+  left[0]!.close = 999;
+  expect(right[0]!.close).toBe(11);
+  await b.getBars('NIFTY','1m',range);
+  expect(calls).toBe(2);
 });

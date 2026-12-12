@@ -81,3 +81,10 @@ describe('core index and additional NSE 1m separation', () => {
     expect(shell).toContain("setCardView(document.querySelector<HTMLElement>('#symbol-universes-card'), 'market')");
   });
 });
+
+
+it('honors explicit BSE history mode and separates direct markets even with core ticker collisions', () => {
+  expect(symbolSection({ticker:'TCS',prefix:'BSE',type:'equity',synthetic:false,data_mode:'historical_1m'})).toBe('nse_1m');
+  expect(symbolSection({ticker:'BTC-USDT-SWAP',prefix:'OKX',type:'futures',synthetic:false})).toBe('direct');
+  expect(symbolSection({ticker:'NIFTY',prefix:'OTHER',type:'index',synthetic:false})).toBe('direct');
+});

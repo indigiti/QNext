@@ -20,13 +20,15 @@ export const OKX_GOLD_GROUP_ID = 'QNEXT-OKX-GOLD';
 export const OKX_GOLD_GROUP_LABEL = 'Gold & Commodities · OKX';
 export const NSE_MINUTE_GROUP_ID = 'QNEXT-NSE-1M';
 export const CORE_GROUP_LABEL = 'Indices & SYN / SYN+';
-export const NSE_MINUTE_GROUP_LABEL = 'Other NSE symbols · 1m history';
+export const NSE_MINUTE_GROUP_LABEL = 'India watchlist · 1m history';
 
 const coreOrder = new Map<string, number>(
   CORE_INDEX_SYMBOLS.map((ticker, index) => [ticker, index]),
 );
 
-export type SymbolSection = 'core' | 'nse_1m' | 'okx_gold';
+export const DIRECT_GROUP_ID = 'QNEXT-DIRECT';
+export const DIRECT_GROUP_LABEL = 'Other exchange instruments';
+export type SymbolSection = 'core' | 'nse_1m' | 'okx_gold' | 'direct';
 export type SymbolWithSection = {
   ticker: string;
   instrument_id: string;
@@ -37,6 +39,7 @@ export type SymbolWithSection = {
   timezone: string;
   calendar_id: string;
   synthetic: boolean;
+  data_mode?: string;
 };
 
 /**
@@ -44,9 +47,12 @@ export type SymbolWithSection = {
  * history-only universe; all pre-existing exchange indices and SYN variants
  * remain in Core. This does not expand broker subscription or storage scope.
  */
-export function symbolSection(symbol: Pick<SymbolWithSection, 'ticker' | 'prefix' | 'type' | 'synthetic'>): SymbolSection {
+export function symbolSection(symbol: Pick<SymbolWithSection, 'ticker' | 'prefix' | 'type' | 'synthetic' | 'data_mode'>): SymbolSection {
   if (symbol.prefix.trim().toUpperCase() === 'OKX' && ['XAUUSD-XPERP', 'XAU-USDT-SWAP'].includes(symbol.ticker.trim().toUpperCase())) return 'okx_gold';
   const ticker = symbol.ticker.trim().toUpperCase();
+  const exchange = symbol.prefix.trim().toUpperCase();
+  if (!['NSE','BSE','QNEXT'].includes(exchange)) return 'direct';
+  if (!symbol.synthetic && (symbol.data_mode === 'historical_1m' || symbol.data_mode === 'history_1m')) return 'nse_1m';
   if (coreOrder.has(ticker)) return 'core';
   const type = symbol.type.trim().toLowerCase();
   if (symbol.prefix.toUpperCase() === 'NSE' && !symbol.synthetic
@@ -61,7 +67,7 @@ export function orderVisibleSymbols<T extends SymbolWithSection>(symbols: readon
     const aSection = symbolSection(a);
     const bSection = symbolSection(b);
     if (aSection !== bSection) {
-      const rank = { core: 0, nse_1m: 1, okx_gold: 2 };
+      const rank = { core: 0, nse_1m: 1, okx_gold: 2, direct: 3 };
       return rank[aSection] - rank[bSection];
     }
     if (aSection === 'core') {
@@ -75,7 +81,7 @@ export function orderVisibleSymbols<T extends SymbolWithSection>(symbols: readon
   });
 }
 
-export function sectionOfTicker(ticker: string, symbols: readonly Pick<SymbolWithSection, 'ticker' | 'prefix' | 'type' | 'synthetic'>[]): SymbolSection {
+export function sectionOfTicker(ticker: string, symbols: readonly Pick<SymbolWithSection, 'ticker' | 'prefix' | 'type' | 'synthetic' | 'data_mode'>[]): SymbolSection {
   const canonical = ticker.split(':').pop()?.toUpperCase() ?? ticker.toUpperCase();
   const found = symbols.find((symbol) => symbol.ticker.toUpperCase() === canonical);
   return found ? symbolSection(found) : 'core';

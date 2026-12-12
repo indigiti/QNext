@@ -46,8 +46,11 @@ describe('Admin operational foundation', () => {
     vi.useFakeTimers();
     const fakeDocument = { visibilityState: 'visible', body: { dataset: { opsView: 'dashboard' } }, addEventListener: vi.fn() };
     vi.stubGlobal('document', fakeDocument);
-    vi.stubGlobal('window', { setInterval });
-    vi.stubGlobal('MutationObserver', class { observe() {} });
+    let routeChanged: () => void = () => {};
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { routeChanged = callback; }
+      observe() {}
+    });
     const { pollPage } = await import('../src/page-polling');
     let release: (() => void) | undefined;
     const load = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
@@ -55,15 +58,19 @@ describe('Admin operational foundation', () => {
     try {
       await vi.advanceTimersByTimeAsync(6000);
       expect(load).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
       fakeDocument.body.dataset.opsView = 'lab';
-      await vi.advanceTimersByTimeAsync(1000);
+      routeChanged();
+      await vi.advanceTimersByTimeAsync(0);
       expect(load).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(10000);
       expect(load).toHaveBeenCalledTimes(1);
       fakeDocument.visibilityState = 'hidden';
+      routeChanged();
       release?.();
       await vi.advanceTimersByTimeAsync(10000);
       expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
     } finally { dispose(); }
   });
 });
