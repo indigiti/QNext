@@ -55,6 +55,7 @@ function setNote(message: string, error = false): void {
   note.classList.toggle('bad-text', error);
 }
 
+let loadedConfig: Awaited<ReturnType<OpsAPI['configSnapshot']>> | undefined;
 async function loadSettings(): Promise<void> {
   const engine = document.querySelector<HTMLSelectElement>('#workspace-chart-engine');
   const layout = document.querySelector<HTMLSelectElement>('#workspace-lightweight-layout');
@@ -63,8 +64,8 @@ async function loadSettings(): Promise<void> {
 
   try {
     setNote('Loading…');
-    const config = await opsAPI().getConfig();
-    const settings = normalizeSettings(config);
+    loadedConfig = await opsAPI().configSnapshot();
+    const settings = normalizeSettings(loadedConfig.config);
     engine.value = settings.chart_engine;
     layout.value = String(settings.lightweight_layout);
     sync.checked = settings.lightweight_sync;
@@ -93,13 +94,17 @@ async function saveSettings(): Promise<void> {
   try {
     setNote('Saving…');
     const api = opsAPI();
-    const { config, version } = await api.configSnapshot();
+    if (!loadedConfig) throw new Error('Reload settings before saving.');
+    const { version } = loadedConfig;
+    const config = { ...loadedConfig.config };
     config.workspace = {
       chart_engine: chartEngine,
       lightweight_layout: lightweightLayout,
       lightweight_sync: sync.checked,
     };
     await api.saveConfig(config, version);
+    loadedConfig = undefined;
+    await loadSettings();
     setNote('Saved. Reload/open QNext charts to use the new defaults.');
   } catch (error) {
     setNote(`Save failed: ${(error as Error).message}`, true);
