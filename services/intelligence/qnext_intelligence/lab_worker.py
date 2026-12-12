@@ -855,6 +855,15 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(decoded, dict):
             raise ValueError("request must be an object")
         request = decoded
+        # Keep the queued request until the supervisor consumes it. Report
+        # actual worker execution separately, using the same request identity.
+        _write_json(result_path, {
+            "state": "RUNNING",
+            "request_id": str(request.get("request_id", "")),
+            "action": str(request.get("action", "")),
+            "requested_at_ms": request.get("requested_at_ms"),
+            "started_at_ms": int(time.time() * 1000),
+        })
         output = process_request(
             request,
             storage_root=Path(args.storage_root),
