@@ -450,6 +450,7 @@ final class OpsController
         }
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'active' => $active,
         ];
@@ -491,6 +492,7 @@ final class OpsController
         $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($enabled, ['5s', '1m']))));
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'enabled' => $enabled,
             'protected' => ['5s', '1m'],
@@ -521,6 +523,10 @@ final class OpsController
             // Canonical 5s is a locked-on formation source.
             $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($requested, ['5s']))));
             $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
             $config['timeframes'] = $enabled;
             if (array_key_exists('one_second_disabled', $payload)) {
                 $disabled = $payload['one_second_disabled'];
@@ -577,6 +583,7 @@ final class OpsController
         }
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'enabled' => $chartEnabled,
             'candleEnabled' => $candleEnabled,
@@ -600,6 +607,10 @@ final class OpsController
             }
 
             $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
             $candleConfigured = $config['timeframes'] ?? $this->defaultTimeframes();
             $candleEnabled = is_array($candleConfigured)
                 ? $this->orderedSubset($available, array_values(array_unique(array_merge($candleConfigured, ['5s']))))
@@ -683,6 +694,10 @@ final class OpsController
             }
 
             $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
             $config['active_markets'] = $active;
             AtomicFile::writeJson($this->config->configPath(), $config);
 
