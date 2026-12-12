@@ -34,538 +34,538 @@ const api = new OpsAPI({ base: runtime.apiBase });
 
 root.innerHTML = `
   <div class="shell">
-    <header class="topbar">
+<header class="topbar">
+  <div>
+    <p class="eyebrow">QNext</p>
+    <h1>Operations Console</h1>
+    <p class="muted">Restricted deployment and runtime control plane</p>
+  </div>
+  <div class="auth admin-session">
+    <span class="admin-session-state"><span class="admin-session-dot"></span>Authenticated</span>
+    <button id="admin-logout" class="secondary" type="button">Sign out</button>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="card span-2">
+    <div class="card-head">
       <div>
-        <p class="eyebrow">QNext</p>
-        <h1>Operations Console</h1>
-        <p class="muted">Restricted deployment and runtime control plane</p>
+        <p class="eyebrow">Runtime</p>
+        <h2>Market Core</h2>
       </div>
-      <div class="auth admin-session">
-        <span class="admin-session-state"><span class="admin-session-dot"></span>Authenticated</span>
-        <button id="admin-logout" class="secondary" type="button">Sign out</button>
+      <button id="refresh">Refresh</button>
+    </div>
+    <div id="runtime-status" class="status-grid"></div>
+    <p id="runtime-operation-result" role="status" aria-live="polite">Checking runtime operation status…</p>
+    <div id="cron-setup" class="cron-setup" hidden>
+      <strong>Cloudways Cron Supervisor</strong>
+      <p class="muted">Add once in Cloudways → Cron Job Management → Advanced to enable service controls without PHP process functions.</p>
+      <code id="cron-command"></code>
+      <button id="copy-cron" class="secondary">Copy cron entry</button>
+    </div>
+    <div class="actions">
+      <button data-service="start">Start</button>
+      <button data-service="restart">Restart</button>
+      <button data-service="stop" class="danger">Stop</button>
+      <button id="smoke" class="secondary">Run smoke test</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <p class="eyebrow">Release</p>
+    <h2>Deploy / rollback</h2>
+    <div id="release-status" class="stack"></div>
+    <div class="actions vertical">
+      <select id="release-select"></select>
+      <button id="activate">Activate selected release</button>
+      <button id="rollback" class="secondary">Rollback previous</button>
+    </div>
+  </section>
+
+  <section class="card span-3" id="storage-health-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Data lifecycle</p>
+        <h2>Storage &amp; cleanup</h2>
+        <p class="muted">30-day rolling history · online recycle · protected Keep dates</p>
       </div>
-    </header>
-
-    <main class="grid">
-      <section class="card span-2">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Runtime</p>
-            <h2>Market Core</h2>
-          </div>
-          <button id="refresh">Refresh</button>
-        </div>
-        <div id="runtime-status" class="status-grid"></div>
-        <p id="runtime-operation-result" role="status" aria-live="polite">Checking runtime operation status…</p>
-        <div id="cron-setup" class="cron-setup" hidden>
-          <strong>Cloudways Cron Supervisor</strong>
-          <p class="muted">Add once in Cloudways → Cron Job Management → Advanced to enable service controls without PHP process functions.</p>
-          <code id="cron-command"></code>
-          <button id="copy-cron" class="secondary">Copy cron entry</button>
-        </div>
-        <div class="actions">
-          <button data-service="start">Start</button>
-          <button data-service="restart">Restart</button>
-          <button data-service="stop" class="danger">Stop</button>
-          <button id="smoke" class="secondary">Run smoke test</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <p class="eyebrow">Release</p>
-        <h2>Deploy / rollback</h2>
-        <div id="release-status" class="stack"></div>
-        <div class="actions vertical">
-          <select id="release-select"></select>
-          <button id="activate">Activate selected release</button>
-          <button id="rollback" class="secondary">Rollback previous</button>
-        </div>
-      </section>
-
-      <section class="card span-3" id="storage-health-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Data lifecycle</p>
-            <h2>Storage &amp; cleanup</h2>
-            <p class="muted">30-day rolling history · online recycle · protected Keep dates</p>
-          </div>
-          <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
-          <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
-        </div>
-        <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
-        <div class="storage-recycle-panel">
-          <div class="storage-recycle-head"><h3>Cleanup progress</h3><strong id="recycle-state">Checking</strong></div>
-          <div class="status-grid" id="recycle-metrics">
-            <div><span>Files removed</span><strong id="recycle-files">—</strong></div>
-            <div><span>Allocated bytes removed</span><strong id="recycle-bytes">—</strong></div>
-            <div><span>Keep history from (UTC)</span><strong id="recycle-cutoff">—</strong></div>
-            <div><span>Supervisor</span><strong id="recycle-worker">Checking</strong></div>
-          </div>
-          <p id="recycle-storage-status" role="status" aria-live="polite">Checking cleanup state…</p>
-          <p id="recycle-dispatch-status" class="muted"></p>
-          <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
-        </div>
-        <details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
-        <div class="card-head storage-days-heading">
-          <div>
-            <p class="eyebrow">History inventory</p>
-            <h2>Inspect expired data</h2>
-            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
-          </div>
-          <label class="storage-symbol-picker">Symbol key
-            <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
-          </label>
-        </div>
-        <p class="muted" id="candle-expiry-state">30-day intraday expiry requires certified activation. Date filtering is a preview.</p>
-        <div class="status-grid">
-          <label>Period <select id="storage-days-period"><option value="older" selected>Expired: older than 30 days (UTC)</option><option value="recent">Retained: last 30 days (UTC)</option><option value="all">All available dates</option><option value="custom">Custom date range (UTC)</option></select></label>
-          <label>From <input type="date" id="storage-days-from" disabled/></label>
-          <label>To <input type="date" id="storage-days-to" disabled/></label>
-        </div>
-        <div id="storage-dated-datasets" class="storage-table-wrap">Awaiting dated inventory…</div>
-        <h3>Selected symbol history</h3>
-        <p id="storage-days-selection" role="status" aria-live="polite"></p>
-        <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
-        <div id="storage-days-list" class="storage-table-wrap"></div>
-        </details>
-        <details class="storage-advanced"><summary>Optional recording and verified research cleanup</summary>
-        <div class="storage-task">
-          <h3>1. Verify saved 1s / 5s / 1m candles</h3>
-          <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
-          <p id="policy-verification" role="status">Verify each historical option day before cleanup.</p>
+      <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
+      <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
+    </div>
+    <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
+    <div class="storage-recycle-panel">
+      <div class="storage-recycle-head"><h3>Cleanup progress</h3><strong id="recycle-state">Checking</strong></div>
+      <div class="status-grid" id="recycle-metrics">
+        <div><span>Files removed</span><strong id="recycle-files">—</strong></div>
+        <div><span>Allocated bytes removed</span><strong id="recycle-bytes">—</strong></div>
+        <div><span>Keep history from (UTC)</span><strong id="recycle-cutoff">—</strong></div>
+        <div><span>Supervisor</span><strong id="recycle-worker">Checking</strong></div>
+      </div>
+      <p id="recycle-storage-status" role="status" aria-live="polite">Checking cleanup state…</p>
+      <p id="recycle-dispatch-status" class="muted"></p>
+      <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
+    </div>
+    <details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
+    <div class="card-head storage-days-heading">
+      <div>
+        <p class="eyebrow">History inventory</p>
+        <h2>Inspect expired data</h2>
+        <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
+      </div>
+      <label class="storage-symbol-picker">Symbol key
+        <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
+      </label>
+    </div>
+    <p class="muted" id="candle-expiry-state">30-day intraday expiry requires certified activation. Date filtering is a preview.</p>
+    <div class="status-grid">
+      <label>Period <select id="storage-days-period"><option value="older" selected>Expired: older than 30 days (UTC)</option><option value="recent">Retained: last 30 days (UTC)</option><option value="all">All available dates</option><option value="custom">Custom date range (UTC)</option></select></label>
+      <label>From <input type="date" id="storage-days-from" disabled/></label>
+      <label>To <input type="date" id="storage-days-to" disabled/></label>
+    </div>
+    <div id="storage-dated-datasets" class="storage-table-wrap">Awaiting dated inventory…</div>
+    <h3>Selected symbol history</h3>
+    <p id="storage-days-selection" role="status" aria-live="polite"></p>
+    <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
+    <div id="storage-days-list" class="storage-table-wrap"></div>
+    </details>
+    <details class="storage-advanced"><summary>Optional recording and verified research cleanup</summary>
+    <div class="storage-task">
+      <h3>1. Verify saved 1s / 5s / 1m candles</h3>
+      <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
+      <p id="policy-verification" role="status">Verify each historical option day before cleanup.</p>
           
-          <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
-          <div class="actions">
-            <button type="button" id="policy-stop-recording" disabled>Stop optional recording</button>
-            <button type="button" id="policy-lean" class="secondary" disabled>Apply Lean Mode</button>
-            <button type="button" id="policy-restart" class="secondary" disabled>Restart to activate</button>
-          </div>
-          <p class="muted">Preserves live SYN/SYN+, candles and recovery journals. Raw age scanning does not delete files.</p>
-        </div>
-        <div class="storage-task">
-          <h3>2. Clean unnecessary research</h3>
-          <p id="policy-cleanup-preview" class="muted">Checking optional research inventory…</p>
-          <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
-          <div class="actions">
-            <button id="policy-reclaim" type="button" disabled>Clean unnecessary research</button>
-            <button id="policy-cancel-clean" type="button" class="secondary" disabled>Cancel cleanup</button>
-            <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
-          </div>
-          <p class="muted">Only optional 1s/15s option snapshots are targeted. Automatic cleanup writes directly to the separate backup if available, otherwise keeps a verified local compressed archive. Uncertified days stay on disk.</p>
-          <h3>3. Confirm results</h3><p id="policy-cleanup-result" role="status">No cleanup completed.</p>
-          <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
-        </div>
-        </details>
-        <p id="policy-message" role="status" aria-live="polite"></p>
-        <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
-        <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
-        <div class="status-grid">
-          <label><input id="policy-daily-recycle" type="checkbox"/> Automatically recycle expired history daily (30 days, online)</label>
-          <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
-          <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
-          <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
-          <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label><input id="policy-retire" type="checkbox"/> Auto-retire verified, externally backed-up research while stopped</label>
-          <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
-          <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
-          <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-          <label>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
-          <label>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
-          <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
-          <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
-        </div>
-        <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
-        <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
-        </details>
-        <details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
-          <div id="storage-health-notes" class="muted"></div>
-          <div id="storage-health-categories"></div>
-        </details>
-        <details class="storage-advanced"><summary>Unused research experiments &amp; backed-up data</summary>
-        <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
-        <div class="status-grid">
-          <label>Module <select id="intelligence-cleanup-scope"><option value="quant">Quant Intelligence</option><option value="lab">Intelligence Lab</option></select></label>
-          <label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" list="cleanup-experiment-options" placeholder="Choose an experiment"/><datalist id="cleanup-experiment-options"></datalist></label>
-          <label>Quarantine batch ID <input id="intelligence-cleanup-batch" type="text" maxlength="32"/></label>
-        </div>
-        <div class="actions">
-          <button type="button" class="secondary" id="intelligence-cleanup-preview">Preview cleanup</button>
-          <button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
-          <button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
-          <button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
-          <button type="button" class="secondary" id="intelligence-cleanup-purge">Delete backed-up batch permanently</button>
-        </div>
-        <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
-        </details>
+      <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
+      <div class="actions">
+        <button type="button" id="policy-stop-recording" disabled>Stop optional recording</button>
+        <button type="button" id="policy-lean" class="secondary" disabled>Apply Lean Mode</button>
+        <button type="button" id="policy-restart" class="secondary" disabled>Restart to activate</button>
+      </div>
+      <p class="muted">Preserves live SYN/SYN+, candles and recovery journals. Raw age scanning does not delete files.</p>
+    </div>
+    <div class="storage-task">
+      <h3>2. Clean unnecessary research</h3>
+      <p id="policy-cleanup-preview" class="muted">Checking optional research inventory…</p>
+      <p id="policy-cleanup-state" role="status">Checking cleanup requirements…</p>
+      <div class="actions">
+        <button id="policy-reclaim" type="button" disabled>Clean unnecessary research</button>
+        <button id="policy-cancel-clean" type="button" class="secondary" disabled>Cancel cleanup</button>
+        <button id="policy-refresh" type="button" class="secondary">Refresh cleanup status</button>
+      </div>
+      <p class="muted">Only optional 1s/15s option snapshots are targeted. Automatic cleanup writes directly to the separate backup if available, otherwise keeps a verified local compressed archive. Uncertified days stay on disk.</p>
+      <h3>3. Confirm results</h3><p id="policy-cleanup-result" role="status">No cleanup completed.</p>
+      <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
+    </div>
+    </details>
+    <p id="policy-message" role="status" aria-live="polite"></p>
+    <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
+    <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
+    <div class="status-grid">
+      <label><input id="policy-daily-recycle" type="checkbox"/> Automatically recycle expired history daily (30 days, online)</label>
+      <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
+      <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+      <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
+      <label><input id="policy-archive" type="checkbox"/> Stage verified research archives</label>
+      <label>Archive after <select id="policy-archive-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+      <label><input id="policy-retire" type="checkbox"/> Auto-retire verified, externally backed-up research while stopped</label>
+      <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
+      <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
+      <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
+      <label>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
+      <label>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
+      <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
+      <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
+    </div>
+    <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
+    <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
+    </details>
+    <details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
+      <div id="storage-health-notes" class="muted"></div>
+      <div id="storage-health-categories"></div>
+    </details>
+    <details class="storage-advanced"><summary>Unused research experiments &amp; backed-up data</summary>
+    <p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
+    <div class="status-grid">
+      <label>Module <select id="intelligence-cleanup-scope"><option value="quant">Quant Intelligence</option><option value="lab">Intelligence Lab</option></select></label>
+      <label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" list="cleanup-experiment-options" placeholder="Choose an experiment"/><datalist id="cleanup-experiment-options"></datalist></label>
+      <label>Quarantine batch ID <input id="intelligence-cleanup-batch" type="text" maxlength="32"/></label>
+    </div>
+    <div class="actions">
+      <button type="button" class="secondary" id="intelligence-cleanup-preview">Preview cleanup</button>
+      <button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
+      <button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
+      <button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
+      <button type="button" class="secondary" id="intelligence-cleanup-purge">Delete backed-up batch permanently</button>
+    </div>
+    <pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
+    </details>
 
-      </section>
+  </section>
 
-      <section class="card span-3" id="diagnostics-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Diagnostics</p>
-            <h2>Market Core runtime</h2>
-          </div>
-          <button id="refresh-diagnostics" class="secondary">Refresh diagnostics</button>
-        </div>
-        <div id="diagnostics-meta" class="status-grid diagnostics-meta"></div>
-        <details class="diagnostics-log-wrap"><summary>Recent runtime log</summary>
-          <div class="line">
-            <span class="muted">Recent Market Core log</span>
-            <button id="copy-diagnostics" class="secondary compact">Copy</button>
-          </div>
-          <pre id="diagnostics-log">No runtime log available yet.</pre>
-        </details>
-      </section>
+  <section class="card span-3" id="diagnostics-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Diagnostics</p>
+        <h2>Market Core runtime</h2>
+      </div>
+      <button id="refresh-diagnostics" class="secondary">Refresh diagnostics</button>
+    </div>
+    <div id="diagnostics-meta" class="status-grid diagnostics-meta"></div>
+    <details class="diagnostics-log-wrap"><summary>Recent runtime log</summary>
+      <div class="line">
+        <span class="muted">Recent Market Core log</span>
+        <button id="copy-diagnostics" class="secondary compact">Copy</button>
+      </div>
+      <pre id="diagnostics-log">No runtime log available yet.</pre>
+    </details>
+  </section>
 
-      <section class="card span-3" id="feed-status-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Market feed</p>
-            <h2>NSE / BSE market status</h2>
-          </div>
-          <button id="refresh-feed" class="secondary">Refresh feed</button>
-        </div>
-        <p id="india-session" role="status">Waiting for market session…</p>
-        <div id="india-market-summary" aria-live="polite"></div>
-        <details id="market-technical" class="storage-advanced"><summary>Technical feed details</summary>
-        <div id="feed-summary" class="status-grid feed-summary"></div>
-        <div id="feed-providers" class="feed-provider-grid"></div>
-        <div class="actions feed-actions">
-          <button id="probe-stream" class="secondary">Probe WSS</button>
-          <span id="browser-transport-status" class="muted">Browser transport: probing...</span>
-        </div>
-        <div class="actions feed-actions">
-          <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
-          <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
-        </div>
-        </details>
-        <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
-      </section>
+  <section class="card span-3" id="feed-status-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Market feed</p>
+        <h2>NSE / BSE market status</h2>
+      </div>
+      <button id="refresh-feed" class="secondary">Refresh feed</button>
+    </div>
+    <p id="india-session" role="status">Waiting for market session…</p>
+    <div id="india-market-summary" aria-live="polite"></div>
+    <details id="market-technical" class="storage-advanced"><summary>Technical feed details</summary>
+    <div id="feed-summary" class="status-grid feed-summary"></div>
+    <div id="feed-providers" class="feed-provider-grid"></div>
+    <div class="actions feed-actions">
+      <button id="probe-stream" class="secondary">Probe WSS</button>
+      <span id="browser-transport-status" class="muted">Browser transport: probing...</span>
+    </div>
+    <div class="actions feed-actions">
+      <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
+      <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
+    </div>
+    </details>
+    <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
+  </section>
 
-      <section class="card span-3" id="active-markets-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Subscriptions</p>
-            <h2>Enable / disable NSE &amp; BSE markets</h2>
-            <p class="muted">Enable only the index + synthetic pairs you need. Disabled pairs create no live index subscription, option basket, or synthetic calculation.</p>
-          </div>
-          <button id="reload-active-markets" class="secondary">Reload</button>
-        </div>
-        <div id="active-markets-grid" class="market-toggle-grid"></div>
-        <div class="actions">
-          <button id="nifty-only" class="secondary">NIFTY only</button>
-          <button id="enable-all-markets" class="secondary">Enable all</button>
-          <button id="save-active-markets">Save settings</button>
-          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
-          <span id="active-markets-note" class="muted">At least one market must remain active.</span>
-        </div>
-      </section>
+  <section class="card span-3" id="active-markets-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Subscriptions</p>
+        <h2>Enable / disable NSE &amp; BSE markets</h2>
+        <p class="muted">Enable only the index + synthetic pairs you need. Disabled pairs create no live index subscription, option basket, or synthetic calculation.</p>
+      </div>
+      <button id="reload-active-markets" class="secondary">Reload</button>
+    </div>
+    <div id="active-markets-grid" class="market-toggle-grid"></div>
+    <div class="actions">
+      <button id="nifty-only" class="secondary">NIFTY only</button>
+      <button id="enable-all-markets" class="secondary">Enable all</button>
+      <button id="save-active-markets">Save settings</button>
+      <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
+      <span id="active-markets-note" class="muted">At least one market must remain active.</span>
+    </div>
+  </section>
 
-      <section class="card span-3" id="okx-gold-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Gold &amp; Commodities · OKX</p>
-            <h2>XAUUSD X-Perpetual feed</h2>
-            <p class="muted">USD-denominated gold derivative. Actual exchange trade volume; this is not an OTC spot/MT5 XAUUSD quote.</p>
-          </div>
-          <button id="refresh-okx-gold" class="secondary" type="button">Refresh</button>
-        </div>
-        <div class="okx-gold-admin">
-          <label class="market-toggle">
-            <input id="okx-gold-enabled" type="checkbox" disabled />
-            <span><strong>OKX XAUUSD</strong><small id="okx-gold-setting-label">Checking release support…</small></span>
-          </label>
-          <div class="okx-gold-detail">
-            <div id="okx-gold-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
-            <div id="okx-gold-last-trade" class="muted">Last trade: —</div>
-            <div id="okx-gold-message" class="muted">A supported Market Core build is required.</div>
-          </div>
-        </div>
-        <div class="actions">
-          <button id="save-okx-gold" type="button" disabled>Save &amp; restart Market Core</button>
-          <span class="muted">This briefly reconnects existing NSE/BSE feeds. OFF is the default. No trading API key is needed.</span>
-        </div>
-      </section>
+  <section class="card span-3" id="okx-gold-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Gold &amp; Commodities · OKX</p>
+        <h2>XAUUSD X-Perpetual feed</h2>
+        <p class="muted">USD-denominated gold derivative. Actual exchange trade volume; this is not an OTC spot/MT5 XAUUSD quote.</p>
+      </div>
+      <button id="refresh-okx-gold" class="secondary" type="button">Refresh</button>
+    </div>
+    <div class="okx-gold-admin">
+      <label class="market-toggle">
+        <input id="okx-gold-enabled" type="checkbox" disabled />
+        <span><strong>OKX XAUUSD</strong><small id="okx-gold-setting-label">Checking release support…</small></span>
+      </label>
+      <div class="okx-gold-detail">
+        <div id="okx-gold-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
+        <div id="okx-gold-last-trade" class="muted">Last trade: —</div>
+        <div id="okx-gold-message" class="muted">A supported Market Core build is required.</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="save-okx-gold" type="button" disabled>Save &amp; restart Market Core</button>
+      <span class="muted">This briefly reconnects existing NSE/BSE feeds. OFF is the default. No trading API key is needed.</span>
+    </div>
+  </section>
 
-      <section class="card span-3" id="okx-swap-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Gold &amp; Commodities · OKX</p>
-            <h2>XAU-USDT-SWAP perpetual feed</h2>
-            <p class="muted">USDT-settled gold perpetual (0.001 XAU per contract at verification). Distinct prices and exchange volume from XAUUSD X-Perp.</p>
-          </div>
-          <button id="refresh-okx-swap" class="secondary" type="button">Refresh</button>
-        </div>
-        <div class="okx-swap-admin">
-          <label class="market-toggle">
-            <input id="okx-swap-enabled" type="checkbox" disabled />
-            <span><strong>OKX XAU-USDT-SWAP</strong><small id="okx-swap-setting-label">Checking release support…</small></span>
-          </label>
-          <div class="okx-swap-detail">
-            <div id="okx-swap-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
-            <div id="okx-swap-last-trade" class="muted">Last trade: —</div>
-            <div id="okx-swap-message" class="muted">A supported Market Core build is required.</div>
-          </div>
-        </div>
-        <div class="actions">
-          <button id="save-okx-swap" type="button" disabled>Save &amp; restart Market Core</button>
-          <span class="muted">This briefly reconnects existing NSE/BSE feeds. OFF is the default. No trading API key is needed.</span>
-        </div>
-      </section>
+  <section class="card span-3" id="okx-swap-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Gold &amp; Commodities · OKX</p>
+        <h2>XAU-USDT-SWAP perpetual feed</h2>
+        <p class="muted">USDT-settled gold perpetual (0.001 XAU per contract at verification). Distinct prices and exchange volume from XAUUSD X-Perp.</p>
+      </div>
+      <button id="refresh-okx-swap" class="secondary" type="button">Refresh</button>
+    </div>
+    <div class="okx-swap-admin">
+      <label class="market-toggle">
+        <input id="okx-swap-enabled" type="checkbox" disabled />
+        <span><strong>OKX XAU-USDT-SWAP</strong><small id="okx-swap-setting-label">Checking release support…</small></span>
+      </label>
+      <div class="okx-swap-detail">
+        <div id="okx-swap-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
+        <div id="okx-swap-last-trade" class="muted">Last trade: —</div>
+        <div id="okx-swap-message" class="muted">A supported Market Core build is required.</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="save-okx-swap" type="button" disabled>Save &amp; restart Market Core</button>
+      <span class="muted">This briefly reconnects existing NSE/BSE feeds. OFF is the default. No trading API key is needed.</span>
+    </div>
+  </section>
 
-      <section class="card span-3" id="symbol-universes-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Symbol directory</p>
-            <h2>Other NSE symbols (1m)</h2>
-            <p class="muted">Additional NSE stocks and indices use completed 1m history. Manage the configured watchlist in Settings.</p>
-          </div>
-          <button id="refresh-symbol-universes" class="secondary" type="button">Refresh</button>
-        </div>
-        <div class="qnext-symbol-universes">
-          <section class="qnext-symbol-universe" aria-labelledby="qnext-nse-minute-universe-title">
-            <div class="qnext-symbol-universe-heading">
+  <section class="card span-3" id="symbol-universes-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Symbol directory</p>
+        <h2>Other NSE symbols (1m)</h2>
+        <p class="muted">Additional NSE stocks and indices use completed 1m history. Manage the configured watchlist in Settings.</p>
+      </div>
+      <button id="refresh-symbol-universes" class="secondary" type="button">Refresh</button>
+    </div>
+    <div class="qnext-symbol-universes">
+      <section class="qnext-symbol-universe" aria-labelledby="qnext-nse-minute-universe-title">
+        <div class="qnext-symbol-universe-heading">
               
-              <h3 id="qnext-nse-minute-universe-title">Other NSE Symbols · 1m</h3>
-              <p>Only explicitly enabled NSE stocks and additional indices. Historical updates every five minutes when the collector is enabled—no live tick subscriptions.</p>
-            </div>
-            <div id="qnext-nse-minute-universe-status" class="muted" role="status">Waiting for Market Core status.</div>
-            <ul id="qnext-nse-minute-universe-list" class="qnext-symbol-universe-list"></ul>
-          </section>
+          <h3 id="qnext-nse-minute-universe-title">Other NSE Symbols · 1m</h3>
+          <p>Only explicitly enabled NSE stocks and additional indices. Historical updates every five minutes when the collector is enabled—no live tick subscriptions.</p>
         </div>
+        <div id="qnext-nse-minute-universe-status" class="muted" role="status">Waiting for Market Core status.</div>
+        <ul id="qnext-nse-minute-universe-list" class="qnext-symbol-universe-list"></ul>
       </section>
+    </div>
+  </section>
 
-      <section class="card span-3" id="candle-timeframes-card">
-        <div class="card-head">
+  <section class="card span-3" id="candle-timeframes-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Candles</p>
+        <h2>Candle recording</h2>
+        <p class="muted">1s optional; 5s and 1m protected. Higher intervals remain configurable until canonical-only storage is certified.</p>
+      </div>
+      <button id="reload-candle-timeframes" class="secondary">Reload</button>
+    </div>
+    <div id="candle-timeframes-grid" class="recording-policy"></div>
+    <details><summary>1s recording by Indian symbol</summary><p class="muted">Global 1s must be enabled. 5s / 1m remain protected. Historical data is retained.</p><div id="core-recording-symbols" class="market-toggle-grid"></div></details>
+    <div class="actions">
+      <button id="candle-defaults" class="secondary">Use defaults</button>
+      <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
+      <button id="save-candle-timeframes">Save settings</button>
+      <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
+      <span class="muted">Save then apply in System Health. Preset adds core intervals without removing existing history.</span>
+    </div>
+  </section>
+
+  <section class="card span-3" id="chart-timeframes-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Chart Display</p>
+        <h2>Chart visibility</h2>
+        <p class="muted">Choose toolbar intervals. This does not change candle recording.</p>
+      </div>
+      <button id="reload-chart-timeframes" class="secondary">Reload</button>
+    </div>
+    <div id="chart-timeframes-grid" class="market-toggle-grid"></div>
+    <div class="actions">
+      <button id="chart-defaults" class="secondary">Use defaults</button>
+      <button id="save-chart-timeframes">Save settings</button>
+      <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
+      <span class="muted">Hiding an interval does not stop recording.</span>
+    </div>
+  </section>
+
+  <section class="card span-3" id="historical-repair-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">History</p>
+        <h2>Historical recovery</h2>
+        <p class="muted">Cash-index repair: 1m rollups; weekly/monthly via Upstox V3. No historical seconds from provider.</p>
+      </div>
+      <button id="refresh-history-repair" class="secondary">Refresh status</button>
+    </div>
+    <div id="historical-repair-status" class="status-grid"></div>
+    <label>Cash index <select id="repair-market"><option value="">All active cash indices</option></select></label>
+    <label><input id="repair-intraday" type="checkbox" checked/> Intraday only (faster; excludes weekly/monthly provider requests)</label>
+    <div class="actions history-repair-actions">
+      <button data-history-days="3" class="secondary">Repair 3 days</button>
+      <button data-history-days="7" class="secondary">Repair 7 days</button>
+      <button data-history-days="15" class="secondary">Repair 15 days</button>
+      <button data-history-days="30">Repair 30 days</button>
+    </div>
+    <p class="muted">Enabled cash indices only; no synthetic or second-candle reconstruction. Startup repairs 3 days; revisions preserved.</p>
+    <div id="historical-repair-result" class="history-repair-result muted">No manual repair run in this session.</div>
+  </section>
+
+
+  <section class="card span-3" id="custom-indicators-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Charts</p>
+        <h2>Custom Indicators</h2>
+        <p class="muted">Native / Pine execution · Indie source library</p>
+      </div>
+      <div class="actions indicator-head-actions">
+        <button id="add-pine-indicator" type="button">+ Add Pine Script</button>
+        <button id="add-indie-indicator" type="button" class="secondary">+ Add Indie Script</button>
+        <button id="reload-custom-indicators" type="button" class="secondary">Reload</button>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="indicator-lab-open" type="button" class="secondary" aria-expanded="false" aria-controls="indicator-lab-host">Open test chart</button>
+      <a href="https://charting.com/platform" target="_blank" rel="noopener noreferrer">Official Indie IDE</a>
+    </div>
+    <div id="indicator-lab-host" hidden>
+      <p class="muted">Historical Vela preview of Pine/native companions only. Indie execution is external.</p>
+    </div>
+    <div class="indicator-workspace">
+      <section class="indicator-library-pane" aria-labelledby="indicator-library-title">
+        <div class="indicator-pane-heading">
           <div>
-            <p class="eyebrow">Candles</p>
-            <h2>Candle recording</h2>
-            <p class="muted">1s optional; 5s and 1m protected. Higher intervals remain configurable until canonical-only storage is certified.</p>
+            <p class="eyebrow">Your library</p>
+            <h3 id="indicator-library-title">Saved indicators</h3>
           </div>
-          <button id="reload-candle-timeframes" class="secondary">Reload</button>
+          <span class="indicator-library-count" id="custom-indicator-count" aria-live="polite">Loading</span>
         </div>
-        <div id="candle-timeframes-grid" class="recording-policy"></div>
-        <details><summary>1s recording by Indian symbol</summary><p class="muted">Global 1s must be enabled. 5s / 1m remain protected. Historical data is retained.</p><div id="core-recording-symbols" class="market-toggle-grid"></div></details>
-        <div class="actions">
-          <button id="candle-defaults" class="secondary">Use defaults</button>
-          <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
-          <button id="save-candle-timeframes">Save settings</button>
-          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
-          <span class="muted">Save then apply in System Health. Preset adds core intervals without removing existing history.</span>
-        </div>
+        <label class="indicator-library-search" for="custom-indicator-search">
+          <span class="sr-only">Search saved indicators</span>
+          <input id="custom-indicator-search" type="search" placeholder="Search indicators…" autocomplete="off" />
+        </label>
+        <div id="custom-indicator-list" class="custom-indicator-list"></div>
       </section>
-
-      <section class="card span-3" id="chart-timeframes-card">
-        <div class="card-head">
+      <section class="indicator-editor-pane" aria-labelledby="indicator-editor-title">
+        <div class="indicator-pane-heading">
           <div>
-            <p class="eyebrow">Chart Display</p>
-            <h2>Chart visibility</h2>
-            <p class="muted">Choose toolbar intervals. This does not change candle recording.</p>
+            <p class="eyebrow">Script editor</p>
+            <h3 id="indicator-editor-title">New Pine indicator</h3>
           </div>
-          <button id="reload-chart-timeframes" class="secondary">Reload</button>
+          <span class="indicator-editor-kind">Pine v6 / Indie v5 / QNext native</span>
         </div>
-        <div id="chart-timeframes-grid" class="market-toggle-grid"></div>
-        <div class="actions">
-          <button id="chart-defaults" class="secondary">Use defaults</button>
-          <button id="save-chart-timeframes">Save settings</button>
-          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
-          <span class="muted">Hiding an interval does not stop recording.</span>
-        </div>
-      </section>
+        <form id="custom-indicator-form" class="indicator-form">
+      <input type="hidden" name="editingId" />
+      <div class="indicator-form-grid">
+        <label><span>Name</span><input name="name" placeholder="My Pine Indicator" required /></label>
+        <label><span>ID</span><input name="id" placeholder="my-pine-indicator" pattern="[a-z0-9][a-z0-9-]{0,63}" required /></label>
+        <label><span>Kind</span><select name="kind" id="custom-indicator-kind">
+          <option value="pine-v6">Pine Script v6</option>
+          <option value="indie-v5">Indie Script v5 (source only)</option>
+          <option value="adaptive-ema-qalg">Adaptive EMA [QALG]</option>
+        </select></label>
+        <label class="checkbox-field"><span>Enabled</span><input name="enabled" type="checkbox" checked /></label>
+      </div>
 
-      <section class="card span-3" id="historical-repair-card">
-        <div class="card-head">
+      <div id="pine-script-settings" class="indicator-kind-panel">
+        <div class="line">
           <div>
-            <p class="eyebrow">History</p>
-            <h2>Historical recovery</h2>
-            <p class="muted">Cash-index repair: 1m rollups; weekly/monthly via Upstox V3. No historical seconds from provider.</p>
+            <strong id="script-source-label">Pine Script v6 source</strong>
+            <div class="muted" id="script-source-help">Paste an indicator() or strategy() script beginning with //@version=6.</div>
           </div>
-          <button id="refresh-history-repair" class="secondary">Refresh status</button>
+          <span id="script-runtime-badge" class="badge good">WEB WORKER</span>
         </div>
-        <div id="historical-repair-status" class="status-grid"></div>
-        <label>Cash index <select id="repair-market"><option value="">All active cash indices</option></select></label>
-        <label><input id="repair-intraday" type="checkbox" checked/> Intraday only (faster; excludes weekly/monthly provider requests)</label>
-        <div class="actions history-repair-actions">
-          <button data-history-days="3" class="secondary">Repair 3 days</button>
-          <button data-history-days="7" class="secondary">Repair 7 days</button>
-          <button data-history-days="15" class="secondary">Repair 15 days</button>
-          <button data-history-days="30">Repair 30 days</button>
+        <textarea id="pine-script-editor" name="script" class="pine-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <p id="pine-runtime-note" class="muted pine-license-note">PineTS / vela-pinets (AGPL-3.0-only). Enabled scripts appear under Indicators → QNext.</p>
+        <div id="indie-source-actions" hidden>
+          <p class="muted">Source only: validate with the official Indie compiler, not Python or Pine.</p>
+          <label>Import Indie source <input id="indie-source-import" type="file" accept=".indie,.py,.txt,text/plain"/></label>
+          <button type="button" id="indie-source-export" class="secondary">Export source</button>
+          <a href="https://charting.com/docs/indie/Overview" target="_blank" rel="noopener noreferrer">Indie documentation</a>
         </div>
-        <p class="muted">Enabled cash indices only; no synthetic or second-candle reconstruction. Startup repairs 3 days; revisions preserved.</p>
-        <div id="historical-repair-result" class="history-repair-result muted">No manual repair run in this session.</div>
-      </section>
+      </div>
 
-
-      <section class="card span-3" id="custom-indicators-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Charts</p>
-            <h2>Custom Indicators</h2>
-            <p class="muted">Native / Pine execution · Indie source library</p>
-          </div>
-          <div class="actions indicator-head-actions">
-            <button id="add-pine-indicator" type="button">+ Add Pine Script</button>
-            <button id="add-indie-indicator" type="button" class="secondary">+ Add Indie Script</button>
-            <button id="reload-custom-indicators" type="button" class="secondary">Reload</button>
-          </div>
+      <div id="native-indicator-settings" class="indicator-kind-panel" hidden>
+        <div class="indicator-form-grid">
+          <label><span>Price Source</span><select name="priceSource">
+            <option value="close">close</option><option value="open">open</option><option value="high">high</option><option value="low">low</option>
+            <option value="hl2">hl2</option><option value="hlc3">hlc3</option><option value="ohlc4">ohlc4</option>
+          </select></label>
+          <label><span>EMA Length</span><input name="emaLength" type="number" min="1" max="1000" value="20" /></label>
+          <label><span>SD Lookback</span><input name="lookbackPeriod" type="number" min="2" max="1000" value="30" /></label>
+          <label><span>SD Multiplier</span><input name="stddevMultiplier" type="number" min="0.1" max="20" step="0.1" value="2" /></label>
+          <label><span>ATR Length</span><input name="atrLength" type="number" min="1" max="1000" value="14" /></label>
+          <label><span>ATR Multiplier</span><input name="atrMultiplier" type="number" min="0.1" max="20" step="0.1" value="1.5" /></label>
+          <label><span>Up Color</span><input name="upColor" type="color" value="#00ffaa" /></label>
+          <label><span>Down Color</span><input name="downColor" type="color" value="#ff0000" /></label>
+          <label class="checkbox-field"><span>Color Bars</span><input name="colorBars" type="checkbox" checked /></label>
         </div>
-        <div class="actions">
-          <button id="indicator-lab-open" type="button" class="secondary" aria-expanded="false" aria-controls="indicator-lab-host">Open test chart</button>
-          <a href="https://charting.com/platform" target="_blank" rel="noopener noreferrer">Official Indie IDE</a>
-        </div>
-        <div id="indicator-lab-host" hidden>
-          <p class="muted">Historical Vela preview of Pine/native companions only. Indie execution is external.</p>
-        </div>
-        <div class="indicator-workspace">
-          <section class="indicator-library-pane" aria-labelledby="indicator-library-title">
-            <div class="indicator-pane-heading">
-              <div>
-                <p class="eyebrow">Your library</p>
-                <h3 id="indicator-library-title">Saved indicators</h3>
-              </div>
-              <span class="indicator-library-count" id="custom-indicator-count" aria-live="polite">Loading</span>
-            </div>
-            <label class="indicator-library-search" for="custom-indicator-search">
-              <span class="sr-only">Search saved indicators</span>
-              <input id="custom-indicator-search" type="search" placeholder="Search indicators…" autocomplete="off" />
-            </label>
-            <div id="custom-indicator-list" class="custom-indicator-list"></div>
-          </section>
-          <section class="indicator-editor-pane" aria-labelledby="indicator-editor-title">
-            <div class="indicator-pane-heading">
-              <div>
-                <p class="eyebrow">Script editor</p>
-                <h3 id="indicator-editor-title">New Pine indicator</h3>
-              </div>
-              <span class="indicator-editor-kind">Pine v6 / Indie v5 / QNext native</span>
-            </div>
-            <form id="custom-indicator-form" class="indicator-form">
-          <input type="hidden" name="editingId" />
-          <div class="indicator-form-grid">
-            <label><span>Name</span><input name="name" placeholder="My Pine Indicator" required /></label>
-            <label><span>ID</span><input name="id" placeholder="my-pine-indicator" pattern="[a-z0-9][a-z0-9-]{0,63}" required /></label>
-            <label><span>Kind</span><select name="kind" id="custom-indicator-kind">
-              <option value="pine-v6">Pine Script v6</option>
-              <option value="indie-v5">Indie Script v5 (source only)</option>
-              <option value="adaptive-ema-qalg">Adaptive EMA [QALG]</option>
-            </select></label>
-            <label class="checkbox-field"><span>Enabled</span><input name="enabled" type="checkbox" checked /></label>
-          </div>
+      </div>
 
-          <div id="pine-script-settings" class="indicator-kind-panel">
-            <div class="line">
-              <div>
-                <strong id="script-source-label">Pine Script v6 source</strong>
-                <div class="muted" id="script-source-help">Paste an indicator() or strategy() script beginning with //@version=6.</div>
-              </div>
-              <span id="script-runtime-badge" class="badge good">WEB WORKER</span>
-            </div>
-            <textarea id="pine-script-editor" name="script" class="pine-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-            <p id="pine-runtime-note" class="muted pine-license-note">PineTS / vela-pinets (AGPL-3.0-only). Enabled scripts appear under Indicators → QNext.</p>
-            <div id="indie-source-actions" hidden>
-              <p class="muted">Source only: validate with the official Indie compiler, not Python or Pine.</p>
-              <label>Import Indie source <input id="indie-source-import" type="file" accept=".indie,.py,.txt,text/plain"/></label>
-              <button type="button" id="indie-source-export" class="secondary">Export source</button>
-              <a href="https://charting.com/docs/indie/Overview" target="_blank" rel="noopener noreferrer">Indie documentation</a>
-            </div>
-          </div>
-
-          <div id="native-indicator-settings" class="indicator-kind-panel" hidden>
-            <div class="indicator-form-grid">
-              <label><span>Price Source</span><select name="priceSource">
-                <option value="close">close</option><option value="open">open</option><option value="high">high</option><option value="low">low</option>
-                <option value="hl2">hl2</option><option value="hlc3">hlc3</option><option value="ohlc4">ohlc4</option>
-              </select></label>
-              <label><span>EMA Length</span><input name="emaLength" type="number" min="1" max="1000" value="20" /></label>
-              <label><span>SD Lookback</span><input name="lookbackPeriod" type="number" min="2" max="1000" value="30" /></label>
-              <label><span>SD Multiplier</span><input name="stddevMultiplier" type="number" min="0.1" max="20" step="0.1" value="2" /></label>
-              <label><span>ATR Length</span><input name="atrLength" type="number" min="1" max="1000" value="14" /></label>
-              <label><span>ATR Multiplier</span><input name="atrMultiplier" type="number" min="0.1" max="20" step="0.1" value="1.5" /></label>
-              <label><span>Up Color</span><input name="upColor" type="color" value="#00ffaa" /></label>
-              <label><span>Down Color</span><input name="downColor" type="color" value="#ff0000" /></label>
-              <label class="checkbox-field"><span>Color Bars</span><input name="colorBars" type="checkbox" checked /></label>
-            </div>
-          </div>
-
-          <div class="indicator-form-grid">
-            <label><span>Attribution</span><input name="attribution" placeholder="Author / source" /></label>
-            <label><span>License</span><input name="license" placeholder="e.g. MPL-2.0" /></label>
-            <label><span>License URL</span><input name="licenseUrl" placeholder="https://..." /></label>
-          </div>
-          <label><span>Description</span><input name="description" placeholder="What this indicator does" /></label>
-          <div class="actions indicator-editor-actions">
-            <button type="submit" id="save-custom-indicator">Add Pine indicator</button>
-            <button type="button" id="cancel-custom-indicator" class="secondary">Reset</button>
-          </div>
-            </form>
-          </section>
-        </div>
-      </section>
-
-      <section class="card">
-        <p class="eyebrow">Secrets</p>
-        <h2>Broker credentials</h2>
-        <p class="muted">Values are write-only. Existing secrets are never returned by the API.</p>
-        <form id="secret-form" class="stack">
-          <input name="UPSTOX_ACCESS_TOKEN" type="password" placeholder="Upstox access token" />
-          <input name="DHAN_CLIENT_ID" type="password" placeholder="Dhan client ID" />
-          <input name="DHAN_ACCESS_TOKEN" type="password" placeholder="Dhan access token" />
-          <button type="submit">Save provided secrets</button>
+      <div class="indicator-form-grid">
+        <label><span>Attribution</span><input name="attribution" placeholder="Author / source" /></label>
+        <label><span>License</span><input name="license" placeholder="e.g. MPL-2.0" /></label>
+        <label><span>License URL</span><input name="licenseUrl" placeholder="https://..." /></label>
+      </div>
+      <label><span>Description</span><input name="description" placeholder="What this indicator does" /></label>
+      <div class="actions indicator-editor-actions">
+        <button type="submit" id="save-custom-indicator">Add Pine indicator</button>
+        <button type="button" id="cancel-custom-indicator" class="secondary">Reset</button>
+      </div>
         </form>
       </section>
+    </div>
+  </section>
 
-      <section class="card span-2">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Configuration</p>
-            <h2>Market configuration</h2>
-          </div>
-          <button id="load-config" class="secondary">Reload</button>
-        </div>
-        <details><summary>Advanced market configuration (JSON)</summary>
-        <textarea id="config-editor" spellcheck="false"></textarea>
-        <div class="actions">
-          <button id="save-config">Validate & save</button>
-        </div>
-        </details>
-      </section>
-      <section class="card span-3" id="session-policy-card">
-        <div class="card-head">
-          <div>
-            <p class="eyebrow">Exchange rules</p>
-            <h2>Derivative session policy</h2>
-            <p class="muted">NSE/BSE shared derivative and index expiry closes. Future dates only; historical rules are immutable. Verify the loaded policy version before the effective date.</p>
-          </div>
-          <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
-        </div>
-        <pre id="session-policy-status" aria-live="polite">Not loaded</pre>
-        <form id="session-policy-form" class="stack">
-          <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
-          <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
-          <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
-          <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
-          <button type="submit" disabled>Append future rule</button>
-        </form>
-        <hr />
-        <form id="session-calendar-form" class="stack">
-          <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
-          <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
-          <label>Year<input name="year" type="number" min="2027" max="2036" value="2027" required /></label>
-          <label>Official notice<input name="source" type="text" maxlength="512" required /></label>
-          <label>Holiday list (one YYYY-MM-DD,Name per line)<textarea name="holidays" rows="8" required></textarea></label>
-          <button type="submit" disabled>Append calendar year</button>
-        </form>
-        <div class="card-head">
-          <p class="muted">Rollback only the last future entry. Active and historical rules cannot be removed.</p>
-          <button id="rollback-session-rule" class="secondary" type="button" disabled>Undo last future rule</button>
-          <button id="rollback-calendar-year" class="secondary" type="button" disabled>Undo last future calendar</button>
-        </div>
-      </section>
-    </main>
+  <section class="card">
+    <p class="eyebrow">Secrets</p>
+    <h2>Broker credentials</h2>
+    <p class="muted">Values are write-only. Existing secrets are never returned by the API.</p>
+    <form id="secret-form" class="stack">
+      <input name="UPSTOX_ACCESS_TOKEN" type="password" placeholder="Upstox access token" />
+      <input name="DHAN_CLIENT_ID" type="password" placeholder="Dhan client ID" />
+      <input name="DHAN_ACCESS_TOKEN" type="password" placeholder="Dhan access token" />
+      <button type="submit">Save provided secrets</button>
+    </form>
+  </section>
 
-    <div id="toast" role="status" aria-live="polite"></div>
+  <section class="card span-2">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Configuration</p>
+        <h2>Market configuration</h2>
+      </div>
+      <button id="load-config" class="secondary">Reload</button>
+    </div>
+    <details><summary>Advanced market configuration (JSON)</summary>
+    <textarea id="config-editor" spellcheck="false"></textarea>
+    <div class="actions">
+      <button id="save-config">Validate & save</button>
+    </div>
+    </details>
+  </section>
+  <section class="card span-3" id="session-policy-card">
+    <div class="card-head">
+      <div>
+        <p class="eyebrow">Exchange rules</p>
+        <h2>Derivative session policy</h2>
+        <p class="muted">NSE/BSE shared derivative and index expiry closes. Future dates only; historical rules are immutable. Verify the loaded policy version before the effective date.</p>
+      </div>
+      <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
+    </div>
+    <pre id="session-policy-status" aria-live="polite">Not loaded</pre>
+    <form id="session-policy-form" class="stack">
+      <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
+      <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
+      <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
+      <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
+      <button type="submit" disabled>Append future rule</button>
+    </form>
+    <hr />
+    <form id="session-calendar-form" class="stack">
+      <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
+      <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
+      <label>Year<input name="year" type="number" min="2027" max="2036" value="2027" required /></label>
+      <label>Official notice<input name="source" type="text" maxlength="512" required /></label>
+      <label>Holiday list (one YYYY-MM-DD,Name per line)<textarea name="holidays" rows="8" required></textarea></label>
+      <button type="submit" disabled>Append calendar year</button>
+    </form>
+    <div class="card-head">
+      <p class="muted">Rollback only the last future entry. Active and historical rules cannot be removed.</p>
+      <button id="rollback-session-rule" class="secondary" type="button" disabled>Undo last future rule</button>
+      <button id="rollback-calendar-year" class="secondary" type="button" disabled>Undo last future calendar</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
   </div>
 `;
 
