@@ -1,3 +1,5 @@
+import { OpsAPI } from './api';
+import { pollPage } from './page-polling';
 type MetricSet = {
   samples?: number;
   accuracy?: number;
@@ -64,7 +66,7 @@ declare global {
   }
 }
 
-const base = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
+const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase });
 const html = (value: unknown) => String(value ?? '')
   .replaceAll('&', '&amp;')
   .replaceAll('<', '&lt;')
@@ -72,27 +74,8 @@ const html = (value: unknown) => String(value ?? '')
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&#039;');
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  headers.set('X-QNext-Admin-Request', '1');
-  if (init.body) headers.set('Content-Type', 'application/json');
-  const separator = base.includes('?') ? '&' : '?';
-  const response = await fetch(base + separator + 'route=' + encodeURIComponent(path), {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-  });
-  const text = await response.text();
-  let payload: unknown = {};
-  try { payload = text ? JSON.parse(text) : {}; } catch { throw new Error(`HTTP ${response.status}: invalid JSON`); }
-  if (!response.ok) {
-    const message = typeof payload === 'object' && payload !== null && 'error' in payload
-      ? String((payload as { error?: unknown }).error ?? `HTTP ${response.status}`)
-      : `HTTP ${response.status}`;
-    throw new Error(message);
-  }
-  return payload as T;
+function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return api.request<T>(path, init);
 }
 
 function pct(value?: number): string {
@@ -335,8 +318,7 @@ function mount(): void {
   document.querySelector('#qi-refresh')!.addEventListener('click', () => void load());
   document.querySelector('#qi-train')!.addEventListener('click', () => void train());
   document.querySelector('#qi-rollback')!.addEventListener('click', () => void rollback());
-  void load();
-  window.setInterval(() => void load(), 5000);
+  pollPage('intelligence', 5000, load);
 }
 
 mount();
