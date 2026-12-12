@@ -333,6 +333,11 @@ final class OpsController
 
     public function getConfig(): array
     {
+        return AtomicFile::withLock($this->config->configPath(), fn (): array => $this->readConfigUnlocked());
+    }
+
+    private function readConfigUnlocked(): array
+    {
         $path = $this->config->configPath();
         if (!is_file($path)) {
             $this->seedDefaultConfig($path);
@@ -515,7 +520,7 @@ final class OpsController
 
             // Canonical 5s is a locked-on formation source.
             $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($requested, ['5s']))));
-            $config = $this->getConfig();
+            $config = $this->readConfigUnlocked();
             $config['timeframes'] = $enabled;
             if (array_key_exists('one_second_disabled', $payload)) {
                 $disabled = $payload['one_second_disabled'];
@@ -594,7 +599,7 @@ final class OpsController
                 }
             }
 
-            $config = $this->getConfig();
+            $config = $this->readConfigUnlocked();
             $candleConfigured = $config['timeframes'] ?? $this->defaultTimeframes();
             $candleEnabled = is_array($candleConfigured)
                 ? $this->orderedSubset($available, array_values(array_unique(array_merge($candleConfigured, ['5s']))))
@@ -677,7 +682,7 @@ final class OpsController
                 throw new RuntimeException('at least one market must remain active');
             }
 
-            $config = $this->getConfig();
+            $config = $this->readConfigUnlocked();
             $config['active_markets'] = $active;
             AtomicFile::writeJson($this->config->configPath(), $config);
 
@@ -812,7 +817,7 @@ final class OpsController
     public function configSnapshot(): array
     {
         return AtomicFile::withLock($this->config->configPath(), function (): array {
-            $config = $this->getConfig();
+            $config = $this->readConfigUnlocked();
             return ['config' => $config, 'version' => $this->configVersion($config)];
         });
     }
@@ -824,7 +829,7 @@ final class OpsController
             // The browser uses the revision-checked envelope exclusively.
             if (array_key_exists('expected_version', $payload)) {
                 $expected = $payload['expected_version'];
-                if (!is_string($expected) || !hash_equals($this->configVersion($this->getConfig()), $expected)) {
+                if (!is_string($expected) || !hash_equals($this->configVersion($this->readConfigUnlocked()), $expected)) {
                     throw new RuntimeException('Market configuration changed; reload before saving');
                 }
                 $payload = $payload['config'] ?? null;
