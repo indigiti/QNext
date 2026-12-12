@@ -157,6 +157,15 @@ final class StorageDays
         return $date < gmdate('Y-m-d', time() - self::MANUAL_AGE_DAYS * 86400);
     }
 
+    // Lightweight operation evidence; never traverse historical partitions
+    // merely to update the command centre.
+    public function operationStatus(): array
+    {
+        $report = $this->manualReport();
+        return ['manual_remove' => $report, 'manual_pending' => $this->manualPending($report),
+            'recycle_dispatch' => $this->recycleDispatch()];
+    }
+
     private function manualReport(): ?array
     {
         $path = $this->privateRoot . '/run/storage-manual-remove.json';
