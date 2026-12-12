@@ -95,3 +95,51 @@ func TestHistorical45SecondRollup(t *testing.T) {
 		t.Fatalf("45s reconstruction: %+v, incomplete=%d err=%v", bars, incomplete, err)
 	}
 }
+
+func TestFractionalVolumeHistoricalReconstructionIsDeterministic(t *testing.T) {
+	source := historyFixture("5s", 5*time.Second, 9)
+	// Fractional trade volumes are order-sensitive in binary floating point.
+	volumes := []float64{10000000000000000, 1, 1, 0.3, 0.01, 0.07, 0.003, 0.2, 0.09}
+	var expected float64
+	for i := range source {
+		source[i].Volume = volumes[i]
+		expected += volumes[i]
+	}
+	for attempt := 0; attempt < 100; attempt++ {
+		bars, incomplete, err := ReconstructClosedIntraday(source[0].InstrumentID, "45s", source, candle.New("fixture"))
+		if err != nil || incomplete != 0 || len(bars) != 1 || bars[0].Volume != expected {
+			t.Fatalf("nondeterministic reconstruction: %+v %v", bars, err)
+		}
+	}
+}
+
+func TestSessionCloseFinalDoesNotCountAsIncompleteOnNextSession(t *testing.T) {
+	policy := candle.New("fixture")
+	engine := newSubminuteRollupEngine(policy)
+	id := "NSE:NIFTY50"
+	day := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	_, end := policy.InstrumentSessionBounds(id, day)
+	makeBar := func(at time.Time) domain.Bar {
+		return domain.Bar{InstrumentID: id, Timeframe: "5s", OpenTime: at,
+			CloseTime: at.Add(5 * time.Second), Open: 100, High: 100, Low: 100, Close: 100,
+			Final: true, Quality: domain.QualityGood}
+	}
+	var last []domain.Bar
+	for i := 3; i > 0; i-- {
+		bars, err := engine.Apply(makeBar(end.Add(-time.Duration(i)*5*time.Second)), "15s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = bars
+	}
+	if len(last) != 1 || !last[0].Final {
+		t.Fatalf("closing bucket was not finalized: %+v", last)
+	}
+	open, _ := policy.InstrumentSessionBounds(id, day.Add(24*time.Hour))
+	if _, err := engine.Apply(makeBar(open), "15s"); err != nil {
+		t.Fatal(err)
+	}
+	if engine.incomplete["15s"] != 0 {
+		t.Fatal("complete closing bucket incorrectly counted as missing")
+	}
+}
