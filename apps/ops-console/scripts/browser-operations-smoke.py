@@ -58,7 +58,10 @@ def main():
                 assert request.post_data_json["confirm"] == "PERMANENTLY REMOVE EXPIRED HISTORY AND JOURNALS"
                 receipt.update(state="QUEUED", error="")
                 data = {**receipt, "ok": True}
-            elif name.startswith("/storage-days") or name == "/storage-operation":
+            elif name.startswith("/storage-days"):
+                route.fulfill(status=503, json={"error": "Fixture inventory unavailable"})
+                return
+            elif name == "/storage-operation":
                 data = {"symbol": "NSE_NIFTY50", "symbols": ["NSE_NIFTY50"], "days": [],
                         "complete": True, "minimum_age_days": 10, "manual_actions_enabled": True,
                         "actions_enabled": False, "manual_pending": True, "manual_remove": receipt,
