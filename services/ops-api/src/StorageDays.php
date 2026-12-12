@@ -169,15 +169,16 @@ final class StorageDays
         return $data;
     }
 
-    public function queueRecycle(): array
+    public function queueRecycle(bool $includeExpiredRecovery = false): array
     {
         if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal is disabled by the host.');
-        return $this->locked(function (): array {
+        return $this->locked(function () use ($includeExpiredRecovery): array {
             $previous = $this->manualReport();
             if ($this->manualPending($previous)) throw new RuntimeException('A removal request is already pending.');
             $cutoff = gmdate('Y-m-d', time() - 29 * 86400);
             $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
                 'scope' => 'recycle', 'symbol' => 'all', 'date' => $cutoff, 'requested_at' => gmdate('c'),
+                'include_expired_recovery' => $includeExpiredRecovery,
                 'reclaimed_bytes' => 0, 'deleted_files' => 0];
             $this->audit('recycle-30-day-request', 'all', $cutoff, 0);
             AtomicFile::writeJson($this->privateRoot . '/run/storage-manual-remove.json', $request, 0640);
