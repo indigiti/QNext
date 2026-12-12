@@ -498,7 +498,10 @@ try {
         respond(200, $controller->updateCustomIndicator($matches[1], request_body()));
     }
     if ($method === 'DELETE' && preg_match('#^/custom-indicators/([a-z0-9][a-z0-9-]{0,63})$#', $path, $matches)) {
-        respond(200, $controller->deleteCustomIndicator($matches[1]));
+        $body = request_body();
+        $revision = $body['expected_revision'] ?? null;
+        if ($revision !== null && !is_int($revision)) respond(400, ['error' => 'Invalid indicator revision']);
+        respond(200, $controller->deleteCustomIndicator($matches[1], $revision));
     }
     if ($method === 'POST' && $path === '/history-repair') {
         respond(200, $controller->runHistoricalRepair(request_body()));
