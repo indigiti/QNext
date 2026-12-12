@@ -476,6 +476,12 @@ try {
     if ($method === 'PUT' && $path === '/direct-feeds') {
         respond(200, $controller->saveDirectFeedConfig(request_body()));
     }
+    if ($method === 'GET' && $path === '/minute-watchlist') {
+        respond(200, $controller->minuteWatchlist());
+    }
+    if ($method === 'PUT' && $path === '/minute-watchlist') {
+        respond(200, $controller->saveMinuteWatchlist(request_body()));
+    }
     if ($method === 'GET' && $path === '/active-markets') {
         respond(200, $controller->marketActivation());
     }
