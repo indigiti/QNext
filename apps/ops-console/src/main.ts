@@ -59,7 +59,7 @@ root.innerHTML = `
         <p id="runtime-operation-result" role="status" aria-live="polite">Checking runtime operation status…</p>
         <div id="cron-setup" class="cron-setup" hidden>
           <strong>Cloudways Cron Supervisor</strong>
-          <p class="muted">Add this once in Cloudways → Cron Job Management → Advanced. QNext will then manage Start / Stop / Restart without PHP process functions.</p>
+          <p class="muted">Add once in Cloudways → Cron Job Management → Advanced to enable service controls without PHP process functions.</p>
           <code id="cron-command"></code>
           <button id="copy-cron" class="secondary">Copy cron entry</button>
         </div>
@@ -380,7 +380,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">History</p>
             <h2>Historical recovery</h2>
-            <p class="muted">Repairs active cash-index history. 1m is canonical for minute/hour/day rollups; weekly/monthly data uses Upstox historical V3. Seconds remain live-only because the provider does not expose historical second candles.</p>
+            <p class="muted">Cash-index repair: 1m rollups; weekly/monthly via Upstox V3. No historical seconds from provider.</p>
           </div>
           <button id="refresh-history-repair" class="secondary">Refresh status</button>
         </div>
@@ -393,7 +393,7 @@ root.innerHTML = `
           <button data-history-days="15" class="secondary">Repair 15 days</button>
           <button data-history-days="30">Repair 30 days</button>
         </div>
-        <p class="muted">Repair uses enabled cash-index sources; it does not reconstruct missing synthetic prices or second candles from minute bars. Startup reconciles 3 days. Missing bars are inserted and corrections are revision-aware.</p>
+        <p class="muted">Enabled cash indices only; no synthetic or second-candle reconstruction. Startup repairs 3 days; revisions preserved.</p>
         <div id="historical-repair-result" class="history-repair-result muted">No manual repair run in this session.</div>
       </section>
 
@@ -403,7 +403,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Charts</p>
             <h2>Custom Indicators</h2>
-            <p class="muted">Native and Pine run locally. Indie source is edited here and validated in the official IDE.</p>
+            <p class="muted">Native / Pine execution · Indie source library</p>
           </div>
           <div class="actions indicator-head-actions">
             <button id="add-pine-indicator" type="button">+ Add Pine Script</button>
@@ -416,7 +416,7 @@ root.innerHTML = `
           <a href="https://charting.com/platform" target="_blank" rel="noopener noreferrer">Official Indie IDE</a>
         </div>
         <div id="indicator-lab-host" hidden>
-          <p class="muted">Historical Vela test chart. Select a symbol and add an enabled Pine/native companion. Indie itself does not execute here. Production layout and live collection are unchanged.</p>
+          <p class="muted">Historical Vela preview of Pine/native companions only. Indie execution is external.</p>
         </div>
         <div class="indicator-workspace">
           <section class="indicator-library-pane" aria-labelledby="indicator-library-title">
@@ -463,9 +463,9 @@ root.innerHTML = `
               <span id="script-runtime-badge" class="badge good">WEB WORKER</span>
             </div>
             <textarea id="pine-script-editor" name="script" class="pine-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-            <p id="pine-runtime-note" class="muted pine-license-note">Runtime: @luxalgo/vela-pinets + PineTS (AGPL-3.0-only). QNext stores your source file-backed and publishes enabled scripts under Indicators → QNext.</p>
+            <p id="pine-runtime-note" class="muted pine-license-note">PineTS / vela-pinets (AGPL-3.0-only). Enabled scripts appear under Indicators → QNext.</p>
             <div id="indie-source-actions" hidden>
-              <p class="muted">Source only. Header and size checks are not compilation. Validate externally with the official Indie compiler; never run as Python or Pine.</p>
+              <p class="muted">Source only: validate with the official Indie compiler, not Python or Pine.</p>
               <label>Import Indie source <input id="indie-source-import" type="file" accept=".indie,.py,.txt,text/plain"/></label>
               <button type="button" id="indie-source-export" class="secondary">Export source</button>
               <a href="https://charting.com/docs/indie/Overview" target="_blank" rel="noopener noreferrer">Indie documentation</a>
