@@ -1418,7 +1418,8 @@ function renderStorageDays(data: StorageDayInventory): void {
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
-  recycle.disabled = !manual || storageMutationPending || (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING'));
+  const upgradeRecycle = report?.scope === 'recycle' && report.state === 'WAITING_FOR_STOP' && report.include_expired_recovery !== true;
+  recycle.disabled = !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
   recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing optional datasets when active recording is OFF; candle cleanup requires stopped maintenance.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Optional data can be removed while recording is OFF; candles and expired journals need stopped maintenance.';
   if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
