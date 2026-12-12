@@ -93,13 +93,13 @@ async function saveSettings(): Promise<void> {
   try {
     setNote('Saving…');
     const api = opsAPI();
-    const config = await api.getConfig();
+    const { config, version } = await api.configSnapshot();
     config.workspace = {
       chart_engine: chartEngine,
       lightweight_layout: lightweightLayout,
       lightweight_sync: sync.checked,
     };
-    await api.saveConfig(config);
+    await api.saveConfig(config, version);
     setNote('Saved. Reload/open QNext charts to use the new defaults.');
   } catch (error) {
     setNote(`Save failed: ${(error as Error).message}`, true);
