@@ -98,16 +98,16 @@ export async function augmentPineIntelligenceContracts(
       indicator.source &&
       indicator.historical_feature_names.length === 0,
   );
-  if (targets.length === 0) return snapshot;
+  const plans = targets.map(target => ({target, candidates: discoverPineScalarFeatures(target.source ?? '')}))
+    .filter(plan => plan.candidates.length > 0);
+  if (plans.length === 0) return snapshot;
 
   const range = historyRange(snapshot);
   const bars = await fetchBars(snapshot.instrument_id, snapshot.timeframe, range);
   if (bars.length < 5) return snapshot;
 
   const output = cloneSnapshot(snapshot);
-  for (const target of targets) {
-    const candidates = discoverPineScalarFeatures(target.source ?? '');
-    if (candidates.length === 0) continue;
+  for (const {target, candidates} of plans) {
 
     const extracted = await runOffscreenContract(
       target,
@@ -155,27 +155,19 @@ async function runOffscreenContract(
   ].join(';');
   document.body.append(host);
 
-  const chart = new Vela(host, {
-    data: bars,
-    timeframe,
-    live: false,
-    theme: 'dark',
-  });
-  chart.registerEngine('pine', new PineWorkerEngine());
-
+  let chart: Vela | undefined;
   try {
-    const all = await runInstrumented(chart, indicator, candidates, bars);
-    if (all.size > 0) return all;
-
-    const recovered = new Map<string, Array<{ time: number; value: number }>>();
+    chart = new Vela(host, {data: bars, timeframe, live: false, theme: 'dark'});
+    chart.registerEngine('pine', new PineWorkerEngine());
+    const recovered = await runInstrumented(chart, indicator, candidates, bars);
     for (const candidate of candidates) {
+      if (recovered.has(candidate.name)) continue;
       const single = await runInstrumented(chart, indicator, [candidate], bars);
       for (const [name, points] of single) recovered.set(name, points);
     }
     return recovered;
   } finally {
-    chart.destroy();
-    host.remove();
+    try { chart?.destroy(); } finally { host.remove(); }
   }
 }
 
@@ -190,7 +182,7 @@ async function runInstrumented(
     language: 'pine',
     inputs: indicator.inputs,
   });
-  if (!result?.ok || !result.run) return new Map();
+  if (!result?.ok || !result.run) { result?.remove?.(); return new Map(); }
 
   const extracted = new Map<string, Array<{ time: number; value: number }>>();
   try {

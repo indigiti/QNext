@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { LabChartSnapshot } from '../src/intelligence-lab-snapshot';
 
 import {
+  augmentPineIntelligenceContracts,
   discoverPineScalarFeatures,
   instrumentPineSource,
 } from '../src/pine-intelligence-contract';
@@ -46,4 +48,19 @@ describe('Pine Intelligence Lab auto-contract', () => {
     );
     expect(source).not.toContain('QNEXT_FEATURE__');
   });
+});
+
+
+it('does not fetch history for scripts without discoverable scalar features', async () => {
+  const snapshot: LabChartSnapshot = {
+    schema:'QNEXT.INTELLIGENCE.LAB.CHART_SNAPSHOT/1',feature_schema_version:'qnext-chart-indicators-v2',
+    created_at_ms:1,instrument_id:'NSE:NIFTY50',timeframe:'1m',indicator_configuration_hash:'test',
+    indicators:[{instance_id:'a',title:'Drawings',kind:'script',language:'pine',
+      source:'//@version=6\nindicator("Drawings")\nvar box activeBox = na',source_hash:'test',
+      inputs:{},configuration_hash:'test',historical_feature_names:[],current_feature_names:[]}],
+    feature_rows:[],current_features:{},
+  };
+  const fetchBars = vi.fn(async()=>[]);
+  expect(await augmentPineIntelligenceContracts(snapshot,fetchBars)).toBe(snapshot);
+  expect(fetchBars).not.toHaveBeenCalled();
 });

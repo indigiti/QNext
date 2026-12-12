@@ -10,6 +10,7 @@ export interface QNextProviderOptions {
   apiBase?: string;
   streamUrl?: string;
   readScope?: ReturnType<typeof createQNextReadScope>;
+  historicalOnly?: boolean;
   fetchImpl?: typeof fetch;
   webSocketFactory?: (url: string) => WebSocketLike;
   reconnectDelayMs?: number;
@@ -74,7 +75,7 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>()};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>()};
 }
 
 interface CalendarPayload {
@@ -139,6 +140,8 @@ export class QNextProvider {
   // In-flight only, scoped to this provider (and its fetch/auth context).
   private readonly historyRequests: Map<string, Promise<BarsResponse>>;
   private readonly symbolRequests: Map<string, Promise<QNextSymbol[]>>;
+  private readonly calendarRequests: Map<string, Promise<CalendarPayload>>;
+  private readonly historicalOnly: boolean;
 
   private socket?: WebSocketLike;
   private socketConnected = false;
@@ -161,6 +164,8 @@ export class QNextProvider {
     const scope = options.readScope ?? createQNextReadScope();
     this.historyRequests = scope.history;
     this.symbolRequests = scope.symbols;
+    this.calendarRequests = scope.calendars;
+    this.historicalOnly = options.historicalOnly === true;
   }
 
   async resolveInstrumentID(ticker: string): Promise<string> {
@@ -350,15 +355,18 @@ export class QNextProvider {
       session: normalizeSession(range.session),
     });
 
-    const response = await this.fetchImpl(
-      this.endpoint(`/api/v1/calendar/?${query.toString()}`),
-    );
-    if (!response.ok) {
-      throw new Error(`QNext calendar request failed: HTTP ${response.status}`);
+    const url = this.endpoint(`/api/v1/calendar/?${query.toString()}`);
+    let pending = this.calendarRequests.get(url);
+    if (!pending) {
+      pending = Promise.resolve().then(async () => {
+        const response = await this.fetchImpl(url);
+        if (!response.ok) throw new Error(`QNext calendar request failed: HTTP ${response.status}`);
+        return await response.json() as CalendarPayload;
+      }).finally(() => { this.calendarRequests.delete(url); });
+      this.calendarRequests.set(url, pending);
     }
-
-    const payload = (await response.json()) as CalendarPayload;
-    return [...(payload.windows ?? [])].sort((a, b) => a[0] - b[0]);
+    const payload = await pending;
+    return (payload.windows ?? []).map(([start,end]): [number,number] => [start,end]).sort((a,b) => a[0]-b[0]);
   }
 
   subscribe(
@@ -367,6 +375,7 @@ export class QNextProvider {
     onBar: (bar: QNextBar) => void,
     _options?: { session?: string },
   ): () => void {
+    if (this.historicalOnly) return () => {};
     let cancelled = false;
     let attached: SharedBarSubscription | undefined;
 
