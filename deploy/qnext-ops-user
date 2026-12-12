@@ -256,7 +256,7 @@ acquire_lock() {
 }
 
 release_lock() {
-  if [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" != "$" ]]; then
+  if [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" != "${BASHPID}" ]]; then
     echo "QNext supervisor ownership lost" >&2
     return 1
   fi
