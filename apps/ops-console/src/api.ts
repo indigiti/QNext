@@ -357,6 +357,7 @@ export interface HistoricalRepairStatusResponse {
 }
 
 export interface ActiveMarkets {
+  version?: string;
   available: string[];
   active: string[];
 }
@@ -367,6 +368,7 @@ export interface ActiveMarketsSaveResult {
 }
 
 export interface CandleTimeframes {
+  version?: string;
   recording_ids?: string[];
   one_second_disabled?: string[];
   available: string[];
@@ -382,6 +384,7 @@ export interface CandleTimeframesSaveResult {
 }
 
 export interface ChartTimeframes {
+  version?: string;
   available: string[];
   enabled: string[];
   candleEnabled: string[];
@@ -653,10 +656,10 @@ export class OpsAPI {
     return this.request<ActiveMarkets>('/active-markets');
   }
 
-  saveActiveMarkets(active: string[]): Promise<ActiveMarketsSaveResult> {
+  saveActiveMarkets(active: string[], expectedVersion?: string): Promise<ActiveMarketsSaveResult> {
     return this.request<ActiveMarketsSaveResult>('/active-markets', {
       method: 'PUT',
-      body: JSON.stringify({ active }),
+      body: JSON.stringify({ active, expected_version: expectedVersion }),
     });
   }
 
@@ -664,10 +667,10 @@ export class OpsAPI {
     return this.request<CandleTimeframes>('/candle-timeframes');
   }
 
-  saveCandleTimeframes(enabled: string[], disabled?: string[]): Promise<CandleTimeframesSaveResult> {
+  saveCandleTimeframes(enabled: string[], disabled?: string[], expectedVersion?: string): Promise<CandleTimeframesSaveResult> {
     return this.request<CandleTimeframesSaveResult>('/candle-timeframes', {
       method: 'PUT',
-      body: JSON.stringify({ enabled, one_second_disabled: disabled }),
+      body: JSON.stringify({ enabled, one_second_disabled: disabled, expected_version: expectedVersion }),
     });
   }
 
@@ -675,10 +678,10 @@ export class OpsAPI {
     return this.request<ChartTimeframes>('/chart-timeframes');
   }
 
-  saveChartTimeframes(enabled: string[]): Promise<ChartTimeframesSaveResult> {
+  saveChartTimeframes(enabled: string[], expectedVersion?: string): Promise<ChartTimeframesSaveResult> {
     return this.request<ChartTimeframesSaveResult>('/chart-timeframes', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, expected_version: expectedVersion }),
     });
   }
 
