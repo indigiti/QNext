@@ -710,6 +710,35 @@ except (OSError, ValueError, TypeError, AttributeError):
 PY
 }
 
+# The same verified lifecycle contract serves both cron and direct callers.
+execute_control_action() {
+  local request="$1" old_pid=""
+  case "$request" in
+    stop)
+      set_desired stopped && stop_service && ! is_running && ! collector_running && ! market_healthy
+      ;;
+    start|restart)
+      if [[ "$request" == restart ]]; then
+        old_pid="$(read_pid || true)"
+        if ! stop_service || is_running || collector_running || market_healthy; then
+          return 1
+        fi
+      fi
+      if set_desired running && start_service; then
+        for _ in {1..8}; do
+          if is_running && runtime_binary_current && market_healthy &&
+             { [[ -z "$old_pid" ]] || [[ "$(read_pid)" != "$old_pid" ]]; }; then
+            return 0
+          fi
+          sleep 1
+        done
+      fi
+      return 1
+      ;;
+    *) return 2 ;;
+  esac
+}
+
 process_control_request() {
   local request="" request_id="" result=FAILED old_pid=""
   # Coordinate the short claim with PHP. Release the fd before launching
@@ -748,34 +777,8 @@ PY
   rm -f "$CONTROL_REQUEST" || { exec 9>&-; return 1; }
   exec 9>&-
 
-  case "$request" in
-    stop)
-      if set_desired stopped && stop_service && ! is_running && ! collector_running && ! market_healthy; then
-        result=SUCCEEDED
-      fi
-      ;;
-    start|restart)
-      if [[ "$request" == restart ]]; then
-        old_pid="$(read_pid || true)"
-        if ! stop_service || is_running || collector_running || market_healthy; then
-          if [[ -n "$request_id" ]]; then
-            ( flock -x -w 2 9 && control_receipt FAILED "$request_id" "$request" ) 9>"$CONTROL_REQUEST.lock" || true
-          fi
-          return 0
-        fi
-      fi
-      if set_desired running && start_service; then
-        for _ in {1..8}; do
-          if is_running && runtime_binary_current && market_healthy &&
-             { [[ -z "$old_pid" ]] || [[ "$(read_pid)" != "$old_pid" ]]; }; then
-            result=SUCCEEDED
-            break
-          fi
-          sleep 1
-        done
-      fi
-      ;;
-  esac
+  if execute_control_action "$request"; then result=SUCCEEDED; fi
+
   if [[ -n "$request_id" ]]; then
     ( flock -x -w 2 9 && control_receipt "$result" "$request_id" "$request" ) 9>"$CONTROL_REQUEST.lock" || true
   fi
@@ -866,21 +869,14 @@ case "$action" in
   research-status)
     research_status
     ;;
-  start)
+  start|stop|restart)
     acquire_lock
-    set_desired "running"
-    start_service
-    ;;
-  stop)
-    acquire_lock
-    set_desired "stopped"
-    stop_service
-    ;;
-  restart)
-    acquire_lock
-    set_desired "running"
-    stop_service >/dev/null
-    start_service
+    if execute_control_action "$action"; then
+      echo "QNEXT_CONTROL_VERIFIED"
+    else
+      echo "Runtime action did not reach its verified target state" >&2
+      exit 4
+    fi
     ;;
   reconcile)
     # Independent metadata worker: never hold the supervisor lock while scanning.
