@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import { OpsAPI, type FeedStatusBody, type FeedStatusResponse } from './api';
 
 type SynPlusRuntime = {
@@ -343,20 +344,10 @@ function renderPaper(status?: PaperStatus, error?: string) {
 }
 
 async function requestPaper(payload?: Record<string, unknown>): Promise<PaperStatus> {
-  const base = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
-  const separator = base.includes('?') ? '&' : '?';
-  const response = await fetch(`${base}${separator}route=${encodeURIComponent('/syn-plus-paper')}`, {
+  const decoded = await opsAPI().request<PaperEnvelope & PaperStatus>('/syn-plus-paper', {
     method: payload ? 'POST' : 'GET',
-    headers: {
-      Accept: 'application/json',
-      'X-QNext-Admin-Request': '1',
-      ...(payload ? { 'Content-Type': 'application/json' } : {}),
-    },
-    credentials: 'same-origin',
     body: payload ? JSON.stringify(payload) : undefined,
   });
-  const decoded = (await response.json()) as PaperEnvelope & PaperStatus;
-  if (!response.ok) throw new Error(decoded.error ?? `HTTP ${response.status}`);
   if (typeof decoded.ok === 'boolean') {
     if (!decoded.ok) throw new Error(decoded.error ?? 'Paper runtime unavailable');
     return decoded.body ?? {};
@@ -416,15 +407,7 @@ async function loadDiagnostics(force = false) {
   diagnosticsPending = true;
   diagnosticsCheckedAt = Date.now();
   try {
-    const base = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
-    const separator = base.includes('?') ? '&' : '?';
-    const response = await fetch(`${base}${separator}route=${encodeURIComponent('/syn-plus-diagnostics')}`, {
-      headers: { Accept: 'application/json', 'X-QNext-Admin-Request': '1' },
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json() as RuntimeDiagnostic;
+    const data = await opsAPI().request<RuntimeDiagnostic>('/syn-plus-diagnostics');
     const events = (data.events ?? []).slice(-12).reverse();
     output.innerHTML = `
       <div class="line"><strong>SYN+ RUNTIME DIAGNOSTICS</strong>${badge(data.process === 'RUNNING', data.process ?? 'UNKNOWN')}</div>
@@ -449,11 +432,10 @@ async function loadAll(forceDiagnostics = false) {
 
 function start() {
   if (!ensurePanel()) return;
-  void loadAll();
   document.querySelector<HTMLButtonElement>('#refresh-feed')?.addEventListener('click', () => {
     void loadAll();
   });
-  window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'synthetic') void loadAll(); }, 5_000);
+  pollPage('synthetic', 5000, loadAll);
 }
 
 if (document.readyState === 'loading') {

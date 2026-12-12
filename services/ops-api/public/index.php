@@ -279,12 +279,16 @@ try {
     $manualActionsEnabled = in_array(strtolower(trim((string) $manualSetting)), ['1', 'true', 'yes'], true);
     $storagePolicy = new StoragePolicy($config->privateRoot);
     if ($method === 'GET' && $path === '/storage-policy') {
-        respond(200, ['policy' => $storagePolicy->read(), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled]);
+        respond(200, $storagePolicy->snapshot() + ['maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled]);
     }
     if ($method === 'POST' && $path === '/storage-policy') {
-        respond(200, ['policy' => $storagePolicy->save(request_body(), $storageActionsEnabled, $manualActionsEnabled), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
+        $saved = $storagePolicy->save(request_body(), $storageActionsEnabled, $manualActionsEnabled);
+        respond(200, ['policy' => $saved, 'version' => StoragePolicy::version($saved), 'maintenance' => $storagePolicy->status(), 'actions_enabled' => $storageActionsEnabled, 'activation' => 'runtime_settings_on_restart']);
     }
     $storageDays = new StorageDays($config->privateRoot, $storageActionsEnabled, $manualActionsEnabled);
+    if ($method === 'GET' && $path === '/storage-operation') {
+        respond(200, $storageDays->operationStatus());
+    }
     if ($method === 'GET' && $path === '/storage-days') {
         respond(200, $storageDays->inventory());
     }
@@ -361,6 +365,9 @@ try {
             respond(200, ['policy' => $policy->read(), 'activation' => 'future_reload_pending']);
         }
         respond(200, $policy->append(request_body()));
+    }
+    if ($method === 'GET' && $path === '/config-snapshot') {
+        respond(200, $controller->configSnapshot());
     }
     if ($method === 'GET' && $path === '/config') {
         respond(200, $controller->getConfig());

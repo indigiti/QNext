@@ -76,17 +76,26 @@ final class ServiceControl
         $this->validateAction($action, $argument);
 
         if ($this->cronControlAvailable() && in_array($action, ['start', 'stop', 'restart'], true)) {
-            $desired = $action === 'stop' ? 'stopped' : 'running';
-            $this->atomicWrite($this->desiredStatePath, $desired . PHP_EOL, 0640);
-            $this->atomicWrite($this->controlRequestPath, $action . PHP_EOL, 0640);
-
-            return [
-                'ok' => true,
-                'action' => $action,
-                'exitCode' => 0,
-                'output' => 'queued for Cloudways cron supervisor',
-                'error' => '',
-            ];
+            return AtomicFile::withLock($this->controlRequestPath, function () use ($action): array {
+                $previous = $this->operation();
+                if (is_file($this->controlRequestPath) || in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)) {
+                    throw new RuntimeException('A runtime operation is pending; inspect its result before submitting another');
+                }
+                $operation = ['request_id' => bin2hex(random_bytes(16)), 'action' => $action,
+                    'state' => 'QUEUED', 'requested_at' => gmdate('c'), 'checked_at' => gmdate('c')];
+                AtomicFile::writeJson($this->operationPath(), $operation);
+                try {
+                    // Retain the legacy command file format for existing cron installations.
+                    // The supervisor, not the HTTP handler, sets desired state on execution.
+                    $this->atomicWrite($this->controlRequestPath, $action . PHP_EOL, 0640);
+                } catch (RuntimeException $error) {
+                    $operation['state'] = 'FAILED';
+                    AtomicFile::writeJson($this->operationPath(), $operation);
+                    throw $error;
+                }
+                return ['ok' => true, 'action' => $action, 'exitCode' => 0,
+                    'output' => 'queued for Cloudways cron supervisor', 'error' => '', 'operation' => $operation];
+            });
         }
 
         if ($this->processControlAvailable()) {
@@ -110,6 +119,32 @@ final class ServiceControl
         }
 
         throw new RuntimeException('QNext direct process control is unavailable for this action');
+    }
+
+    private function operationPath(): string
+    {
+        return dirname($this->controlRequestPath) . '/control-operation.json';
+    }
+
+    public function operation(): ?array
+    {
+        if ($this->controlRequestPath === '') return null;
+        $path = $this->operationPath();
+        if (!is_file($path) || is_link($path)) return null;
+        $raw = @file_get_contents($path, false, null, 0, 4097);
+        $data = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true) : null;
+        if (!is_array($data) || !is_string($data['request_id'] ?? null)
+            || !preg_match('/^[a-f0-9]{32}$/D', $data['request_id'])
+            || !in_array($data['action'] ?? '', ['start', 'stop', 'restart'], true)
+            || !in_array($data['state'] ?? '', ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'], true)
+            || !is_string($data['checked_at'] ?? null) || strtotime($data['checked_at']) === false) {
+            return null;
+        }
+        if (in_array($data['state'], ['QUEUED', 'RUNNING'], true)
+            && time() - strtotime($data['checked_at']) > 300) {
+            $data['state'] = 'UNVERIFIED';
+        }
+        return $data;
     }
 
     private function validateAction(string $action, ?string $argument): void

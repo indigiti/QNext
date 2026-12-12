@@ -70,6 +70,8 @@ final class OpsController
                 'ok' => (bool) ($service['ok'] ?? false),
                 'state' => $state,
                 'output' => $service['output'] ?? '',
+                'operation' => $this->service->operation(),
+                'desired_state' => $this->service->desiredState(),
             ],
             'marketCore' => [
                 'health' => $health,
@@ -85,8 +87,24 @@ final class OpsController
                 'helperAvailable' => $this->service->helperAvailable(),
                 'helperPath' => $this->config->helperPath,
                 'cronCommand' => $this->service->cronCommand(),
+                'supervisor_identity' => $this->supervisorIdentity(),
             ],
         ];
+    }
+
+    private function supervisorIdentity(): array
+    {
+        $path = $this->config->privateRoot . '/run/supervisor-identity.json';
+        $raw = is_file($path) && !is_link($path) ? @file_get_contents($path, false, null, 0, 1025) : false;
+        $data = is_string($raw) && strlen($raw) <= 1024 ? json_decode($raw, true) : null;
+        $expected = $this->service->helperAvailable() ? @hash_file('sha256', $this->config->helperPath) : false;
+        $observed = is_array($data) ? ($data['helper_sha256'] ?? null) : null;
+        $checked = is_array($data) ? ($data['checked_at'] ?? null) : null;
+        $fresh = is_string($checked) && strtotime($checked) !== false && time() - strtotime($checked) <= 150;
+        $valid = is_string($observed) && preg_match('/^[a-f0-9]{64}$/D', $observed);
+        return ['state' => !$valid || !$fresh || !is_string($expected) ? 'UNVERIFIED'
+            : (hash_equals($expected, $observed) ? 'MATCH' : 'MISMATCH'),
+            'checked_at' => $fresh ? $checked : null];
     }
 
     public function latestPerformanceReport(): array
@@ -315,6 +333,11 @@ final class OpsController
 
     public function getConfig(): array
     {
+        return AtomicFile::withLock($this->config->configPath(), fn (): array => $this->readConfigUnlocked());
+    }
+
+    private function readConfigUnlocked(): array
+    {
         $path = $this->config->configPath();
         if (!is_file($path)) {
             $this->seedDefaultConfig($path);
@@ -427,6 +450,7 @@ final class OpsController
         }
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'active' => $active,
         ];
@@ -468,6 +492,7 @@ final class OpsController
         $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($enabled, ['5s', '1m']))));
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'enabled' => $enabled,
             'protected' => ['5s', '1m'],
@@ -479,57 +504,63 @@ final class OpsController
 
     public function saveCandleTimeframes(array $payload): array
     {
-        $available = $this->availableTimeframes();
-        $requested = $payload['enabled'] ?? null;
-        if (!is_array($requested)) {
-            throw new RuntimeException('enabled candle timeframes must be an array');
-        }
-
-        foreach ($requested as $timeframe) {
-            if (!is_string($timeframe) || !in_array($timeframe, $available, true)) {
-                throw new RuntimeException('unknown candle timeframe');
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            $available = $this->availableTimeframes();
+            $requested = $payload['enabled'] ?? null;
+            if (!is_array($requested)) {
+                throw new RuntimeException('enabled candle timeframes must be an array');
             }
-        }
-        if (!in_array('1m', $requested, true)) {
-            throw new RuntimeException('1m is protected and must remain enabled');
-        }
 
-        // Canonical 5s is a locked-on formation source.
-        $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($requested, ['5s']))));
-        $config = $this->getConfig();
-        $config['timeframes'] = $enabled;
-        if (array_key_exists('one_second_disabled', $payload)) {
-            $disabled = $payload['one_second_disabled'];
-            if (!is_array($disabled) || !array_is_list($disabled)
-                || count($disabled) > count($this->recordingIDs($config))) {
-                throw new RuntimeException('invalid 1s instrument selection');
-            }
-            $seen = [];
-            $ids = $this->recordingIDs($config);
-            foreach ($disabled as $id) {
-                if (!is_string($id) || !in_array($id, $ids, true) || isset($seen[$id])) {
-                    throw new RuntimeException('unknown or duplicate 1s instrument');
+            foreach ($requested as $timeframe) {
+                if (!is_string($timeframe) || !in_array($timeframe, $available, true)) {
+                    throw new RuntimeException('unknown candle timeframe');
                 }
-                $seen[$id] = true;
             }
-            $config['one_second_disabled'] = $disabled;
-        }
+            if (!in_array('1m', $requested, true)) {
+                throw new RuntimeException('1m is protected and must remain enabled');
+            }
 
-        $chartConfigured = $config['chart_timeframes'] ?? $this->defaultTimeframes();
-        $chartRequested = is_array($chartConfigured) ? $chartConfigured : $this->defaultTimeframes();
-        $chartEnabled = $this->orderedSubset($enabled, $chartRequested);
-        if ($chartEnabled === []) {
-            $chartEnabled = ['1m'];
-        }
-        $config['chart_timeframes'] = $chartEnabled;
+            // Canonical 5s is a locked-on formation source.
+            $enabled = $this->orderedSubset($available, array_values(array_unique(array_merge($requested, ['5s']))));
+            $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
+            $config['timeframes'] = $enabled;
+            if (array_key_exists('one_second_disabled', $payload)) {
+                $disabled = $payload['one_second_disabled'];
+                if (!is_array($disabled) || !array_is_list($disabled)
+                    || count($disabled) > count($this->recordingIDs($config))) {
+                    throw new RuntimeException('invalid 1s instrument selection');
+                }
+                $seen = [];
+                $ids = $this->recordingIDs($config);
+                foreach ($disabled as $id) {
+                    if (!is_string($id) || !in_array($id, $ids, true) || isset($seen[$id])) {
+                        throw new RuntimeException('unknown or duplicate 1s instrument');
+                    }
+                    $seen[$id] = true;
+                }
+                $config['one_second_disabled'] = $disabled;
+            }
 
-        AtomicFile::writeJson($this->config->configPath(), $config);
+            $chartConfigured = $config['chart_timeframes'] ?? $this->defaultTimeframes();
+            $chartRequested = is_array($chartConfigured) ? $chartConfigured : $this->defaultTimeframes();
+            $chartEnabled = $this->orderedSubset($enabled, $chartRequested);
+            if ($chartEnabled === []) {
+                $chartEnabled = ['1m'];
+            }
+            $config['chart_timeframes'] = $chartEnabled;
 
-        return [
-            'saved' => true,
-            'enabled' => $enabled,
-            'chartEnabled' => $chartEnabled,
-        ];
+            AtomicFile::writeJson($this->config->configPath(), $config);
+
+            return [
+                'saved' => true,
+                'enabled' => $enabled,
+                'chartEnabled' => $chartEnabled,
+            ];
+        });
     }
 
     public function chartTimeframes(): array
@@ -552,6 +583,7 @@ final class OpsController
         }
 
         return [
+            'version' => $this->configVersion($config),
             'available' => $available,
             'enabled' => $chartEnabled,
             'candleEnabled' => $candleEnabled,
@@ -561,45 +593,51 @@ final class OpsController
 
     public function saveChartTimeframes(array $payload): array
     {
-        $available = $this->availableTimeframes();
-        $requested = $payload['enabled'] ?? null;
-        if (!is_array($requested) || $requested === []) {
-            throw new RuntimeException('at least one chart display timeframe must remain enabled');
-        }
-
-        foreach ($requested as $timeframe) {
-            if (!is_string($timeframe) || !in_array($timeframe, $available, true)) {
-                throw new RuntimeException('unknown chart display timeframe');
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            $available = $this->availableTimeframes();
+            $requested = $payload['enabled'] ?? null;
+            if (!is_array($requested) || $requested === []) {
+                throw new RuntimeException('at least one chart display timeframe must remain enabled');
             }
-        }
 
-        $config = $this->getConfig();
-        $candleConfigured = $config['timeframes'] ?? $this->defaultTimeframes();
-        $candleEnabled = is_array($candleConfigured)
-            ? $this->orderedSubset($available, array_values(array_unique(array_merge($candleConfigured, ['5s']))))
-            : $this->orderedSubset($available, array_merge($this->defaultTimeframes(), ['5s']));
-
-        foreach ($requested as $timeframe) {
-            if (!in_array($timeframe, $candleEnabled, true)) {
-                throw new RuntimeException(
-                    'chart timeframe ' . $timeframe . ' requires Candle Formation to be enabled first'
-                );
+            foreach ($requested as $timeframe) {
+                if (!is_string($timeframe) || !in_array($timeframe, $available, true)) {
+                    throw new RuntimeException('unknown chart display timeframe');
+                }
             }
-        }
 
-        $enabled = $this->orderedSubset($candleEnabled, $requested);
-        if ($enabled === []) {
-            throw new RuntimeException('at least one chart display timeframe must remain enabled');
-        }
+            $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
+            $candleConfigured = $config['timeframes'] ?? $this->defaultTimeframes();
+            $candleEnabled = is_array($candleConfigured)
+                ? $this->orderedSubset($available, array_values(array_unique(array_merge($candleConfigured, ['5s']))))
+                : $this->orderedSubset($available, array_merge($this->defaultTimeframes(), ['5s']));
 
-        $config['timeframes'] = $this->orderedSubset($available, array_values(array_unique(array_merge($candleEnabled, ['5s']))));
-        $config['chart_timeframes'] = $enabled;
-        AtomicFile::writeJson($this->config->configPath(), $config);
+            foreach ($requested as $timeframe) {
+                if (!in_array($timeframe, $candleEnabled, true)) {
+                    throw new RuntimeException(
+                        'chart timeframe ' . $timeframe . ' requires Candle Formation to be enabled first'
+                    );
+                }
+            }
 
-        return [
-            'saved' => true,
-            'enabled' => $enabled,
-        ];
+            $enabled = $this->orderedSubset($candleEnabled, $requested);
+            if ($enabled === []) {
+                throw new RuntimeException('at least one chart display timeframe must remain enabled');
+            }
+
+            $config['timeframes'] = $this->orderedSubset($available, array_values(array_unique(array_merge($candleEnabled, ['5s']))));
+            $config['chart_timeframes'] = $enabled;
+            AtomicFile::writeJson($this->config->configPath(), $config);
+
+            return [
+                'saved' => true,
+                'enabled' => $enabled,
+            ];
+        });
     }
 
     private function availableTimeframes(): array
@@ -631,37 +669,43 @@ final class OpsController
 
     public function saveActiveMarkets(array $payload): array
     {
-        $available = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX'];
-        $requested = $payload['active'] ?? null;
-        if (!is_array($requested)) {
-            throw new RuntimeException('active markets must be an array');
-        }
-
-        $active = [];
-        foreach ($requested as $symbol) {
-            if (!is_string($symbol)) {
-                throw new RuntimeException('active market names must be strings');
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            $available = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX'];
+            $requested = $payload['active'] ?? null;
+            if (!is_array($requested)) {
+                throw new RuntimeException('active markets must be an array');
             }
-            $normalized = strtoupper(trim($symbol));
-            if (!in_array($normalized, $available, true)) {
-                throw new RuntimeException('unknown active market: ' . $normalized);
-            }
-            if (!in_array($normalized, $active, true)) {
-                $active[] = $normalized;
-            }
-        }
-        if ($active === []) {
-            throw new RuntimeException('at least one market must remain active');
-        }
 
-        $config = $this->getConfig();
-        $config['active_markets'] = $active;
-        AtomicFile::writeJson($this->config->configPath(), $config);
+            $active = [];
+            foreach ($requested as $symbol) {
+                if (!is_string($symbol)) {
+                    throw new RuntimeException('active market names must be strings');
+                }
+                $normalized = strtoupper(trim($symbol));
+                if (!in_array($normalized, $available, true)) {
+                    throw new RuntimeException('unknown active market: ' . $normalized);
+                }
+                if (!in_array($normalized, $active, true)) {
+                    $active[] = $normalized;
+                }
+            }
+            if ($active === []) {
+                throw new RuntimeException('at least one market must remain active');
+            }
 
-        return [
-            'saved' => true,
-            'active' => $active,
-        ];
+            $config = $this->readConfigUnlocked();
+            if (array_key_exists('expected_version', $payload) && (!is_string($payload['expected_version'])
+                || !hash_equals($this->configVersion($config), $payload['expected_version']))) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
+            $config['active_markets'] = $active;
+            AtomicFile::writeJson($this->config->configPath(), $config);
+
+            return [
+                'saved' => true,
+                'active' => $active,
+            ];
+        });
     }
 
 
@@ -780,23 +824,48 @@ final class OpsController
         ];
     }
 
+    private function configVersion(array $config): string
+    {
+        return hash('sha256', json_encode($config, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    public function configSnapshot(): array
+    {
+        return AtomicFile::withLock($this->config->configPath(), function (): array {
+            $config = $this->readConfigUnlocked();
+            return ['config' => $config, 'version' => $this->configVersion($config)];
+        });
+    }
+
     public function saveConfig(array $payload): array
     {
-        foreach (['timeframes', 'nifty', 'synthetic'] as $key) {
-            if (!array_key_exists($key, $payload)) {
-                throw new RuntimeException('market configuration is missing ' . $key);
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            // Existing programmatic callers may still submit the legacy raw object.
+            // The browser uses the revision-checked envelope exclusively.
+            if (array_key_exists('expected_version', $payload)) {
+                $expected = $payload['expected_version'];
+                if (!is_string($expected) || !hash_equals($this->configVersion($this->readConfigUnlocked()), $expected)) {
+                    throw new RuntimeException('Market configuration changed; reload before saving');
+                }
+                $payload = $payload['config'] ?? null;
+                if (!is_array($payload)) throw new RuntimeException('Invalid configuration envelope');
             }
-        }
-        if (!is_array($payload['timeframes']) || $payload['timeframes'] === []) {
-            throw new RuntimeException('market configuration requires timeframes');
-        }
-        if (!is_array($payload['nifty']) || !is_array($payload['synthetic'])) {
-            throw new RuntimeException('nifty and synthetic configuration must be objects');
-        }
+            foreach (['timeframes', 'nifty', 'synthetic'] as $key) {
+                if (!array_key_exists($key, $payload)) {
+                    throw new RuntimeException('market configuration is missing ' . $key);
+                }
+            }
+            if (!is_array($payload['timeframes']) || $payload['timeframes'] === []) {
+                throw new RuntimeException('market configuration requires timeframes');
+            }
+            if (!is_array($payload['nifty']) || !is_array($payload['synthetic'])) {
+                throw new RuntimeException('nifty and synthetic configuration must be objects');
+            }
 
-        AtomicFile::writeJson($this->config->configPath(), $payload);
+            AtomicFile::writeJson($this->config->configPath(), $payload);
 
-        return ['saved' => true];
+            return ['saved' => true];
+        });
     }
 
     public function saveSecrets(array $payload): array

@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import { readLiveFeed } from './live-feed-snapshot';
 
 type IntegrityState = 'GOOD' | 'CARRY_FORWARD' | 'RECOVERED' | 'MISSING' | 'DEGRADED';
@@ -265,5 +266,5 @@ const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' 
 ensureCanonicalFormationRow();
 patchChartNote();
 document.querySelector('#market-candle-health')?.addEventListener('toggle', () => { if (candleDetailsOpen()) void refresh(); });
-window.setInterval(() => { if (candleDetailsOpen()) void refresh(); }, 5_000);
+pollPage('market', 5000, async () => { if (candleDetailsOpen()) await refresh(); });
 window.setInterval(patchMarketClockLabel, 1_000);

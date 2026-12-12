@@ -26,9 +26,9 @@ final class OpsConfig
 
         if ($helper === '') {
             $candidates = [
-                $privateRoot . '/deploy/qnext-ops-user',
-                $privateRoot . '/private/deploy/qnext-ops-user',
                 $privateRoot . '/current/private/deploy/qnext-ops-user',
+                $privateRoot . '/private/deploy/qnext-ops-user',
+                $privateRoot . '/deploy/qnext-ops-user',
                 '/usr/local/bin/qnext-ops-web',
             ];
             foreach ($candidates as $candidate) {
@@ -153,11 +153,18 @@ final class OpsConfig
     {
         $candidates = [];
 
-        foreach ([
-            $this->privateRoot . '/bin',
-            $this->privateRoot . '/private/bin',
-            $this->privateRoot . '/current/private/bin',
-        ] as $binRoot) {
+        // Match the supervisor's payload selection. A nonexistent staged
+        // directory must not outrank the flat deployment's version pointer.
+        $roots = [$this->privateRoot . '/bin', $this->privateRoot . '/private/bin'];
+        if (is_link($this->currentLink()) && is_dir($this->privateRoot . '/current/private')) {
+            array_unshift($roots, $this->privateRoot . '/current/private/bin');
+        } elseif (is_dir($this->privateRoot . '/private/bin')
+            && (is_file($this->privateRoot . '/private/bin/qnext-market-core.current')
+                || is_file($this->privateRoot . '/private/bin/qnext-market-core')
+                || glob($this->privateRoot . '/private/bin/qnext-market-core-*'))) {
+            $roots = array_reverse($roots);
+        }
+        foreach ($roots as $binRoot) {
             $pointer = $binRoot . '/qnext-market-core.current';
             if (is_file($pointer)) {
                 $name = trim((string) file_get_contents($pointer));

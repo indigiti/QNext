@@ -1,5 +1,8 @@
 """Test the read-only staging acceptance probe without contacting staging."""
 import json
+import os
+import subprocess
+import tempfile
 import unittest
 from urllib import error
 from pathlib import Path
@@ -157,7 +160,48 @@ class StagingProbeTests(unittest.TestCase):
         for name in helpers:
             with self.subTest(name=name):
                 contents = (repo / name).read_text(encoding="utf-8")
-                self.assertIn("X-QNext-Admin-Request", contents)
+                if not name.endswith("/api.ts"):
+                    # These panels must delegate to the tested shared client,
+                    # not maintain their own potentially header-less fetch.
+                    self.assertIn("OpsAPI", contents)
+                    self.assertRegex(contents, r"\.request<")
+                    self.assertNotRegex(contents, r"\bfetch\s*\(")
+                    shared = (repo / "apps/ops-console/src/api.ts").read_text(encoding="utf-8")
+                    self.assertIn("headers.set('X-QNext-Admin-Request', '1')", shared)
+                else:
+                    self.assertIn("X-QNext-Admin-Request", contents)
+
+    def test_supervisor_receipts_verify_actual_command_result(self):
+        # Execute the real claim/receipt workflow with isolated fixture
+        # service functions. No signals or network calls to a real runtime.
+        repo = Path(__file__).resolve().parents[2]
+        for healthy, expected in ((True, "SUCCEEDED"), (False, "FAILED")):
+            with self.subTest(healthy=healthy), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "run"
+                run.mkdir()
+                request_id = "a" * 32
+                (run / "control-request").write_text("start\n")
+                (run / "control-operation.json").write_text(json.dumps({
+                    "request_id": request_id, "action": "start", "state": "QUEUED",
+                    "requested_at": "2026-12-12T00:00:00Z", "checked_at": "2026-12-12T00:00:00Z",
+                }))
+                script = """
+source <(sed '/^action=/,$d' deploy/qnext-ops-user)
+start_service() { return 0; }
+is_running() { return 0; }
+runtime_binary_current() { return 0; }
+market_healthy() { return "$HEALTH_RESULT"; }
+sleep() { :; }
+process_control_request
+"""
+                result = subprocess.run(["bash", "-c", script], cwd=repo,
+                    env={**os.environ, "QNEXT_PRIVATE_ROOT": root, "HEALTH_RESULT": "0" if healthy else "1"},
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads((run / "control-operation.json").read_text())
+                self.assertEqual(receipt["request_id"], request_id)
+                self.assertEqual(receipt["state"], expected)
+                self.assertFalse((run / "control-request").exists())
 
     def test_execution_marker_exposure_is_rejected(self):
         def leaking_fetch(base, path, timeout):

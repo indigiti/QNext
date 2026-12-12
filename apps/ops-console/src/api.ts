@@ -40,6 +40,14 @@ export interface Probe {
   body?: unknown;
 }
 
+export interface RuntimeOperation {
+  request_id: string;
+  action: ServiceAction;
+  state: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'UNVERIFIED';
+  requested_at: string;
+  checked_at: string;
+}
+
 export interface OpsStatus {
   release: {
     current: string | null;
@@ -50,6 +58,8 @@ export interface OpsStatus {
     ok: boolean;
     state: string;
     output?: string;
+    operation?: RuntimeOperation | null;
+    desired_state?: string;
   };
   marketCore: {
     health: Probe;
@@ -65,6 +75,7 @@ export interface OpsStatus {
     helperAvailable: boolean;
     helperPath: string;
     cronCommand: string;
+    supervisor_identity?: { state: 'MATCH' | 'MISMATCH' | 'UNVERIFIED'; checked_at: string | null };
   };
 }
 
@@ -133,6 +144,7 @@ export interface StoragePolicy {
   critical_percent: number;
 }
 export interface StoragePolicyResponse {
+  version?: string;
   policy: StoragePolicy;
   maintenance: Record<string, unknown>;
   actions_enabled: boolean;
@@ -346,6 +358,7 @@ export interface HistoricalRepairStatusResponse {
 }
 
 export interface ActiveMarkets {
+  version?: string;
   available: string[];
   active: string[];
 }
@@ -356,6 +369,7 @@ export interface ActiveMarketsSaveResult {
 }
 
 export interface CandleTimeframes {
+  version?: string;
   recording_ids?: string[];
   one_second_disabled?: string[];
   available: string[];
@@ -371,6 +385,7 @@ export interface CandleTimeframesSaveResult {
 }
 
 export interface ChartTimeframes {
+  version?: string;
   available: string[];
   enabled: string[];
   candleEnabled: string[];
@@ -550,8 +565,16 @@ export class OpsAPI {
     });
   }
 
+  configSnapshot(): Promise<{ config: Record<string, unknown>; version: string }> {
+    return this.request('/config-snapshot');
+  }
+
   getConfig(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>('/config');
+  }
+
+  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch' | 'manual_actions_enabled' | 'actions_enabled'>> {
+    return this.request('/storage-operation');
   }
 
   storageDays(symbol?: string): Promise<StorageDayInventory> {
@@ -595,7 +618,7 @@ export class OpsAPI {
     return this.request<StoragePolicyResponse>('/storage-policy');
   }
 
-  saveStoragePolicy(policy: StoragePolicy & { confirm?: string }): Promise<StoragePolicyResponse> {
+  saveStoragePolicy(policy: StoragePolicy & { confirm?: string; expected_version?: string }): Promise<StoragePolicyResponse> {
     return this.request<StoragePolicyResponse>('/storage-policy', { method: 'POST', body: JSON.stringify(policy) });
   }
 
@@ -634,10 +657,10 @@ export class OpsAPI {
     return this.request<ActiveMarkets>('/active-markets');
   }
 
-  saveActiveMarkets(active: string[]): Promise<ActiveMarketsSaveResult> {
+  saveActiveMarkets(active: string[], expectedVersion?: string): Promise<ActiveMarketsSaveResult> {
     return this.request<ActiveMarketsSaveResult>('/active-markets', {
       method: 'PUT',
-      body: JSON.stringify({ active }),
+      body: JSON.stringify({ active, expected_version: expectedVersion }),
     });
   }
 
@@ -645,10 +668,10 @@ export class OpsAPI {
     return this.request<CandleTimeframes>('/candle-timeframes');
   }
 
-  saveCandleTimeframes(enabled: string[], disabled?: string[]): Promise<CandleTimeframesSaveResult> {
+  saveCandleTimeframes(enabled: string[], disabled?: string[], expectedVersion?: string): Promise<CandleTimeframesSaveResult> {
     return this.request<CandleTimeframesSaveResult>('/candle-timeframes', {
       method: 'PUT',
-      body: JSON.stringify({ enabled, one_second_disabled: disabled }),
+      body: JSON.stringify({ enabled, one_second_disabled: disabled, expected_version: expectedVersion }),
     });
   }
 
@@ -656,10 +679,10 @@ export class OpsAPI {
     return this.request<ChartTimeframes>('/chart-timeframes');
   }
 
-  saveChartTimeframes(enabled: string[]): Promise<ChartTimeframesSaveResult> {
+  saveChartTimeframes(enabled: string[], expectedVersion?: string): Promise<ChartTimeframesSaveResult> {
     return this.request<ChartTimeframesSaveResult>('/chart-timeframes', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, expected_version: expectedVersion }),
     });
   }
 
@@ -691,10 +714,10 @@ export class OpsAPI {
     });
   }
 
-  saveConfig(config: Record<string, unknown>): Promise<{ saved: boolean }> {
+  saveConfig(config: Record<string, unknown>, expectedVersion?: string): Promise<{ saved: boolean }> {
     return this.request('/config', {
       method: 'PUT',
-      body: JSON.stringify(config),
+      body: JSON.stringify(expectedVersion ? { config, expected_version: expectedVersion } : config),
     });
   }
 
@@ -705,7 +728,7 @@ export class OpsAPI {
     });
   }
 
-  service(action: ServiceAction): Promise<{ ok: boolean; action: string; output: string }> {
+  service(action: ServiceAction): Promise<{ ok: boolean; action: string; output: string; operation?: RuntimeOperation }> {
     return this.request(`/service/${action}`, { method: 'POST' });
   }
 
@@ -741,6 +764,7 @@ export class OpsAPI {
           },
           body: JSON.stringify({ token: this.token }),
           credentials: 'same-origin',
+          signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) return false;
         restoreAdminSession();
@@ -777,10 +801,12 @@ export class OpsAPI {
       ...init,
       headers,
       credentials: 'same-origin',
+      cache: 'no-store',
+      signal: init.signal ?? AbortSignal.timeout(path === '/history-repair' && init.method === 'POST' ? 135_000 : (init.method && init.method !== 'GET' ? 45_000 : 15_000)),
     });
   }
 
-  private async request<T>(
+  async request<T>(
     path: string,
     init: RequestInit = {},
     includeToken = true,

@@ -1,3 +1,4 @@
+import { OpsAPI } from './api';
 import './admin-auth-gate.css';
 import { applyTheme, mountThemeControl } from './theme';
 import './theme.css';
@@ -24,45 +25,10 @@ const appRoot: HTMLDivElement = root;
 
 const apiBase = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
 
-function routeURL(route: string): string {
-  const separator = apiBase.includes('?') ? '&' : '?';
-  return apiBase + separator + 'route=' + encodeURIComponent(route);
-}
-
-async function request<T>(route: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  headers.set('X-QNext-Admin-Request', '1');
-  if (init.body) headers.set('Content-Type', 'application/json');
-
-  const response = await fetch(routeURL(route), {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  });
-
-  const text = await response.text();
-  let payload: unknown = {};
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new Error(`Admin authentication endpoint returned non-JSON HTTP ${response.status}`);
-    }
-  }
-
-  if (!response.ok) {
-    const message = typeof payload === 'object'
-      && payload !== null
-      && 'error' in payload
-      && typeof (payload as { error?: unknown }).error === 'string'
-      ? (payload as { error: string }).error
-      : `HTTP ${response.status}`;
-    throw new Error(message);
-  }
-
-  return payload as T;
+const authAPI = new OpsAPI({ base: apiBase });
+function request<T>(route: string, init: RequestInit = {}): Promise<T> {
+  // Session establishment and recovery must remain callable when signed out.
+  return authAPI.request<T>(route, init, false);
 }
 
 function escapeHTML(value: unknown): string {

@@ -1,0 +1,135 @@
+# QNeXT Admin operational foundation (AD01–AD06)
+
+Baseline: main a76c147b631dfc9253fca1ba96accf85a9c0efc4 (#237).
+No new backend, frontend framework, chart engine or market-feed service.
+
+## AD01: route and ownership inventory
+
+| View | Current owner / action | Required next certification |
+|---|---|---|
+| dashboard | system-flow / universal overview; route shortcuts | incident/action centre, freshness |
+| runtime | OpsController / ServiceControl / supervisor | command receipts; direct mode and live host tests |
+| directory | universal-market-directory | distinguish candidates, configured, live |
+| providers | same directory | provider capability and routing |
+| symbols | directory, instrument-search, direct-feed-editor | selected adapter capacity and active parity |
+| routing | secret form, config editor | typed edits, provider activation evidence |
+| sessions | SessionPolicy | effective dated rules and activation |
+| pipeline | system-flow | instrument-specific end-to-end evidence |
+| market | main, observability, 5s health | coalesced subscriptions and health |
+| candles | main, history-repair API | repair progress and recording/display separation |
+| storage | StorageDays / existing retirement worker | physical deletion, online recording continuity |
+| synthetic | syn-plus-panel / Market Core and PaperProxy | SYN/SYN+ distinct health; paper isolation |
+| indicators | main / catalog | PineTS / Indie source-only parity |
+| lab | IntelligenceLabControl | request ID and terminal result |
+| intelligence | IntelligenceControl | request ID and terminal result |
+| jobs | operations-evidence | read-only job evidence; not a scheduler editor |
+| audit | AdminAudit | API response vs verified execution evidence |
+| diagnostics | main / OpsController | bounded, redacted and scoped evidence |
+| releases | ReleaseCatalog / DigiOps | staged vs direct capabilities |
+| settings | workspace settings / config | revision safety and active defaults |
+| security | Auth / admin-access | session/recovery regression |
+
+All 21 canonical pretty routes are materialized, alongside three legacy
+aliases. Existing route IDs and specialist controls remain. This inventory
+is not an exhaustive per-button browser certification.
+
+## AD02: release identity
+
+Prefer staged current release helper/binary paths over older root copies;
+explicit QNEXT_OPS_HELPER is preserved. Updated stable staged helper
+delegates to the active script. Cron publishes SHA-256 of its executing
+helper and observation time. Admin compares it to its selected helper.
+A matching hash is helper identity evidence, not proof that the full
+release or every service is running. Existing stale cron copies may need
+a host-side migration; no remote filesystem access from CI.
+
+## AD03: command result contract
+
+Extend existing cron command channel, not a second queue or worker.
+The PHP submit path writes a bounded request receipt with an ID and
+QUEUED state under the command lock; pending requests cannot be replaced.
+The supervisor claims it, releases the command lock before spawning,
+records RUNNING, and verifies the target service state before SUCCEEDED
+or FAILED. Restart checks new PID and current executable/health. This
+does not certify provider readiness; /ready and market feed health remain
+separate. Stale receipts show UNVERIFIED after five minutes; do not
+infer success or replay automatically. Direct mode still reports a
+command return, not a tracked receipt. Other domains retain their
+existing operation contracts until migrated. No global job database.
+
+## AD04: configuration integrity
+
+One transaction lock covers market config reads/seeding and scoped
+read-modify-write operations. Browser JSON editor and workspace settings
+use a revision snapshot and reject stale replacements. Other legacy raw
+programmatic callers remain compatible; they do not gain optimistic
+revision checks unless they use the envelope. Scoped saves serialize but
+same-field stale edits, independent secrets/indicator/policy stores and
+cross-process external config writers still require wider migration.
+No existing configuration or default chart engine changed.
+
+## AD05: request client
+
+Intelligence, Lab and SYN+ Admin requests reuse OpsAPI. Default timeouts
+are 15s for reads, 45s for mutations, 135s for existing 120s historical
+repair request. No blind mutation retries; existing auth behavior
+preserved. Auth gate and remaining raw clients not yet migrated.
+
+## AD06: polling
+
+The shared scheduler gates reads by selected view and document visibility,
+refreshes on entry, and avoids overlapping scheduled reads. Runtime,
+Quant and Lab use it. Other existing panels remain on their scoped
+refresh implementations; no claim of eliminating all hidden requests.
+
+## Release gates
+
+Exact-head CI, syntax and smoke tests, route build, release and performance
+budget verification, followed by authenticated staging testing of runtime
+receipts, configuration conflicts, storage worker execution and live
+market continuity. Remaining AD01–AD06 gaps and AD07–AD15 are not
+certified by this increment. Do not redesign Vela or change SYN/SYN+
+calculations. Preserve existing auth and DigiOps deployment structure.
+
+## Reconstruction continuation (AD07–AD15)
+
+- AD01: 21 route inventory and route packaging; exhaustive per-control inventory still open.
+- AD02: selected helper and binary identity, flat deployment pointer precedence fixed;
+  live cron migration and end-to-end release parity remain unverified.
+- AD03: tracked runtime commands and a common read-only view of existing
+  runtime, storage, repair, Quant and Lab receipts; other domain command
+  submission and execution contracts remain distinct.
+- AD04: revision-checked full config, workspace, active-market, candle and
+  chart settings in the browser; independent stores and legacy clients remain.
+- AD05: shared client for migrated panels; auth gate/recovery and other
+  specialist fetchers remain separate. No mutation replay on timeout.
+- AD06: shared visibility-aware scheduler for Runtime, Quant, Lab, Storage,
+  market overview, SYN+, observability and canonical health; storage polling
+  uses a lightweight receipt and scans only after progress changes. Editors
+  load on route selection; several specialist polling paths remain.
+- AD07: eight collapsible workspace groups using existing route IDs and
+  controls. Existing CSS layers and DOM mounting architecture are not fully
+  consolidated.
+- AD08: existing market/direct-feed management preserved; no claim of new
+  universal exchange or provider activation. Unsupported catalog entries are
+  not actionable.
+- AD09: revision-checked recording/display forms, lightweight cleanup receipts
+  and existing repair controls; exclusive 1s/5s/1m persistence and actual
+  physical online deletion remain separate host certification requirements.
+- AD10: SYN+ shared API and scoped refresh; no pricing or feed change.
+- AD11: existing indicator library and intelligence panels preserved, scoped
+  reads and common job evidence; specialist workspace reconstruction remains.
+- AD12: Command Centre links to runtime and job receipts; operations view links
+  to the owning controls; direct release controls gated by capability.
+  Audit remains API response evidence, not a full execution audit.
+- AD13: CSRF delegation, stale config and actual shell receipt tests; broader
+  security review pending.
+- AD14: packaged Chromium fixture checks all routes and selected actions,
+  including restart queue/completion, direct-deployment disabled controls
+  and confirmed Recycle without Stop. Test-only Playwright dependency.
+  This is not full live end-to-end coverage of every action.
+- AD15: exact-head CI, existing size/performance budgets and authenticated
+  staging evidence are release gates. No live deployment claimed.
+
+All changes remain on PR #270 pending CI. No host actions are performed
+by the browser fixture; actual backend behavior is tested separately.

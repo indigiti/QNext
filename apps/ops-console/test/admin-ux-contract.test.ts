@@ -63,7 +63,7 @@ describe('QNeXT admin UX contract', () => {
     }
     const nav = shell.split('const navGroups:')[1]?.split('function html')[0] ?? '';
     expect([...nav.matchAll(/\{ label: '([^']+)', items:/g)].map(match => match[1])).toEqual([
-      'Control Centre', 'Market & Data Manager', 'Research', 'System Operations', 'Settings',
+      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'Intelligence', 'System Operations', 'Settings',
     ]);
     expect(shell).not.toContain('data-ops-area=');
     expect(shell).toContain('group.hidden = matching === 0;');
@@ -98,7 +98,7 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('api.removeStorageDay(scope, date, scope)');
     expect(indicatorPage).toContain('maintenance.research_backup_ready === true');
     expect(indicatorPage).toContain("option_sampling: 'off'");
-    expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, confirm:');
+    expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, expected_version: savedPolicy.version, confirm:');
     expect(indicatorPage).toContain("api.service('restart')");
   });
 
@@ -110,7 +110,8 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('id="india-market-summary"');
     expect(indicatorPage).toContain('id="market-technical"');
     expect(indicatorPage).toContain('body.markets ?? []');
-    expect(observability).toContain('if (technicalOpen()) void refreshObservability()');
+    expect(observability).toContain("pollPage('market', 5000");
+    expect(observability).toContain('if (technicalOpen()) await refreshObservability()');
     expect(indicatorPage).toContain('id="active-option-recording"');
   });
 
