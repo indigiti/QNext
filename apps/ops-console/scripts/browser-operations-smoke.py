@@ -1,0 +1,126 @@
+"""Exercise the packaged Admin in Chromium with isolated API fixtures.
+
+No real credentials, deployment, runtime restart or file deletion occurs.
+The PHP and supervisor tests independently exercise the server-side contracts.
+"""
+import functools
+import http.server
+import json
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import sync_playwright, expect
+
+
+def main():
+    dist = Path(__file__).resolve().parents[1] / "dist"
+    assert (dist / "index.html").is_file()
+    with tempfile.TemporaryDirectory() as root:
+        web = Path(root) / "qnext"
+        web.mkdir()
+        (web / "admin").symlink_to(dist, target_is_directory=True)
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=root)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        origin = f"http://127.0.0.1:{server.server_port}"
+        runtime = {"ok": True, "state": "active", "desired_state": "running", "operation": None}
+        receipt = {"state": "WAITING_FOR_STOP", "scope": "recycle", "symbol": "all",
+                   "date": "2026-11-13", "include_expired_recovery": True, "deleted_files": 3,
+                   "reclaimed_bytes": 4096, "error": "Legacy request"}
+        calls = []
+        stamp = "2026-12-12T00:00:00Z"
+
+        def api(route):
+            request = route.request
+            name = parse_qs(urlparse(request.url).query).get("route", [""])[0]
+            calls.append((name, request.method))
+            if request.method in ("POST", "PUT", "DELETE"):
+                assert request.headers.get("x-qnext-admin-request") == "1"
+            if name == "/session":
+                data = {"authenticated": True}
+            elif name == "/setup-status":
+                data = {"initialized": True}
+            elif name == "/status":
+                data = {"release": {"current": "fixture", "available": [], "mode": "direct"},
+                        "service": runtime,
+                        "marketCore": {x: {"ok": True} for x in ("health", "ready", "version")},
+                        "storageRoot": "/fixture/storage", "configPath": "/fixture/config",
+                        "host": {"processControl": False, "cronControl": True, "controlMode": "cron",
+                                 "helperAvailable": True, "helperPath": "/fixture/helper",
+                                 "cronCommand": "fixture", "supervisor_identity": {"state": "MATCH", "checked_at": stamp}}}
+            elif name == "/service/restart":
+                runtime["operation"] = {"request_id": "a"*32, "action": "restart", "state": "QUEUED",
+                                        "requested_at": stamp, "checked_at": stamp}
+                data = {"ok": True, "action": "restart", "output": "queued", "operation": runtime["operation"]}
+            elif name == "/storage-days/recycle":
+                assert request.post_data_json["confirm"] == "PERMANENTLY REMOVE EXPIRED HISTORY AND JOURNALS"
+                receipt.update(state="QUEUED", error="")
+                data = {**receipt, "ok": True}
+            elif name.startswith("/storage-days") or name == "/storage-operation":
+                data = {"symbol": "NSE_NIFTY50", "symbols": ["NSE_NIFTY50"], "days": [],
+                        "complete": True, "minimum_age_days": 10, "manual_actions_enabled": True,
+                        "actions_enabled": False, "manual_pending": True, "manual_remove": receipt,
+                        "notice": "Fixture", "recycle_dispatch": {"state": "DISPATCHED",
+                        "heartbeat_age_seconds": 10, "checked_at": stamp}}
+            elif name == "/config-snapshot":
+                data = {"config": {"timeframes": ["1m"], "nifty": {}, "synthetic": {}}, "version": "fixture"}
+            elif name == "/active-markets":
+                data = {"available": ["NIFTY"], "active": ["NIFTY"], "version": "fixture"}
+            else:
+                route.fulfill(status=503, json={"error": "Fixture capability not available"})
+                return
+            route.fulfill(status=200, json=data)
+
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                page.route("**/admin/api/index.php?*", api)
+                page.route("**/qnext/api/v1/**", lambda r: r.fulfill(status=503, json={"error": "Fixture offline"}))
+                page.route("**/qnext/qnext-release.json", lambda r: r.fulfill(json={"version": "fixture", "commit": "fixture"}))
+                page.goto(origin + "/qnext/admin/dashboard/")
+                expect(page.locator("body")).to_have_attribute("data-ops-view", "dashboard")
+                expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(8)
+                expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(21)
+
+                def navigate(view):
+                    target = page.locator(f'#ops-sidebar [data-ops-nav="{view}"]')
+                    if not target.is_visible():
+                        target.locator("..").locator("[data-workspace-toggle]").click()
+                    target.click()
+                    expect(page.locator("body")).to_have_attribute("data-ops-view", view)
+
+                navigate("runtime")
+                expect(page.locator('[data-service="restart"]')).to_be_enabled()
+                page.locator('[data-service="restart"]').click()
+                expect(page.locator("#runtime-operation-result")).to_contain_text("QUEUED")
+                expect(page.locator('[data-service="restart"]')).to_be_disabled()
+                runtime["operation"]["state"] = "SUCCEEDED"
+                expect(page.locator("#runtime-operation-result")).to_contain_text("SUCCEEDED", timeout=15000)
+                expect(page.locator('[data-service="restart"]')).to_be_enabled()
+
+                navigate("releases")
+                expect(page.locator("#activate")).to_be_disabled()
+                navigate("storage")
+                expect(page.locator("#recycle-storage")).to_be_enabled()
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#recycle-storage").click()
+                expect(page.locator("#recycle-state")).to_have_text("Queued")
+                expect(page.locator("#recycle-storage")).to_be_disabled()
+                assert ("/storage-days/recycle", "POST") in calls
+                assert ("/service/stop", "POST") not in calls
+
+                for view in ["market", "directory", "providers", "symbols", "routing", "sessions",
+                             "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
+                             "jobs", "audit", "diagnostics", "settings", "security", "dashboard"]:
+                    navigate(view)
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    main()
