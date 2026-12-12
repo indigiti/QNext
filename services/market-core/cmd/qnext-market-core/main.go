@@ -338,6 +338,20 @@ func main() {
 	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
 	go streamHandler.RunCloseClock(ctx)
+	// Keep persistence opt-in until staging certifies durable canonical
+	// source parity. Retain the read cutover on rollback to fill mixed days.
+	var directDerivedFrom, directCanonicalFrom time.Time
+	if value := strings.TrimSpace(os.Getenv("QNEXT_DIRECT_CANONICAL_FROM_UTC")); value != "" {
+		parsed, parseErr := time.Parse("2006-01-02", value)
+		if parseErr == nil && os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
+			directDerivedFrom = parsed
+			if os.Getenv("QNEXT_DIRECT_CANONICAL_ONLY") == "1" {
+				directCanonicalFrom = parsed
+			}
+		} else {
+			log.Printf("direct canonical persistence remains off: invalid cutover or disabled derived reader")
+		}
+	}
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		utcIDs := make(map[string]bool)
@@ -346,7 +360,14 @@ func main() {
 				utcIDs[state.Spec.InstrumentID] = true
 			}
 		}
-		derivedHistory = history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		if !directDerivedFrom.IsZero() {
+			if err := reader.EnableUTCPartialTargetsFrom(directDerivedFrom); err != nil {
+				log.Printf("direct canonical read cutover unavailable: %v", err)
+				directCanonicalFrom = time.Time{}
+			}
+		}
+		derivedHistory = reader
 	}
 	handler := httpapi.New(store, httpapi.Options{
 		DerivedHistory:   derivedHistory,
@@ -444,6 +465,7 @@ func main() {
 				"order_flow":              capturedFlow.Stats(),
 				"live_integrity":          integrityStatus,
 				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
+				"direct_canonical_persistence": map[string]any{"enabled": !directCanonicalFrom.IsZero(), "cutover_utc": directCanonicalFrom, "read_cutover_utc": directDerivedFrom},
 				"direct_feeds":            map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},
 				"okx_xauusd":              map[string]any{"available": true, "requested": okxRequested, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
 				"okx_xauusdt":             map[string]any{"available": true, "requested": swapRequested, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
@@ -468,7 +490,7 @@ func main() {
 	if err := runDirectFeeds(ctx, directStates, store, broker, func(tick domain.Tick) {
 		feedTracker.Observe(tick)
 		capturedFlow.Observe(tick)
-	}); err != nil {
+	}, directCanonicalFrom); err != nil {
 		log.Printf("direct feed pipeline unavailable: %v", err)
 	}
 	if nseMinuteSync != nil {
