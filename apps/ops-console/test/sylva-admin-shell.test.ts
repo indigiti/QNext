@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 // These contracts complement TypeScript compilation and existing admin UX
 // tests. Browser-level visual/performance certification remains required.
 const shell = readFileSync(new URL('../src/admin-shell.ts', import.meta.url), 'utf8');
-const design = readFileSync(new URL('../src/admin-sylva.css', import.meta.url), 'utf8');
+const design = readFileSync(new URL('../src/admin-workspaces.css', import.meta.url), 'utf8').split('/* Workspace rules, cascade section 1 */')[1].split('/* Workspace rules, cascade section ')[0];
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
 const theme = readFileSync(new URL('../src/theme.css', import.meta.url), 'utf8');
 
@@ -18,7 +18,7 @@ describe('QNeXT frosted-glass admin shell contract', () => {
   });
 
   it('provides a dock without removing grouped navigation or accessible labels', () => {
-    expect(shell).toContain("import './admin-sylva.css'");
+    expect(shell).toContain("import './admin-workspaces.css'");
     expect(shell).toContain('id="ops-dock-toggle"');
     expect(shell).toContain('aria-controls="ops-nav-region"');
     expect(shell).toContain('id="ops-nav-region"');
