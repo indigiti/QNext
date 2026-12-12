@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import { readLiveFeed } from './live-feed-snapshot';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
 import { OpsAPI, type OpsStatus } from './api';
@@ -262,8 +263,6 @@ export function startSystemFlow(): void {
     selected = (event.target as HTMLSelectElement).value;
     healthError = ''; render(); void refresh(true);
   });
-  document.addEventListener('visibilitychange', () => { if (active()) void refresh(); });
-  document.addEventListener('click', () => { if (active() && Date.now() - lastFeed > 5_000) void refresh(); });
-  window.setInterval(() => void refresh(), 5_000);
-  if (active()) void refresh();
+  pollPage('dashboard', 5000, refresh);
+  pollPage('pipeline', 5000, refresh);
 }
