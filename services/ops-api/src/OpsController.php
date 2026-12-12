@@ -70,6 +70,8 @@ final class OpsController
                 'ok' => (bool) ($service['ok'] ?? false),
                 'state' => $state,
                 'output' => $service['output'] ?? '',
+                'operation' => $this->service->operation(),
+                'desired_state' => $this->service->desiredState(),
             ],
             'marketCore' => [
                 'health' => $health,
@@ -85,8 +87,24 @@ final class OpsController
                 'helperAvailable' => $this->service->helperAvailable(),
                 'helperPath' => $this->config->helperPath,
                 'cronCommand' => $this->service->cronCommand(),
+                'supervisor_identity' => $this->supervisorIdentity(),
             ],
         ];
+    }
+
+    private function supervisorIdentity(): array
+    {
+        $path = $this->config->privateRoot . '/run/supervisor-identity.json';
+        $raw = is_file($path) && !is_link($path) ? @file_get_contents($path, false, null, 0, 1025) : false;
+        $data = is_string($raw) && strlen($raw) <= 1024 ? json_decode($raw, true) : null;
+        $expected = $this->service->helperAvailable() ? @hash_file('sha256', $this->config->helperPath) : false;
+        $observed = is_array($data) ? ($data['helper_sha256'] ?? null) : null;
+        $checked = is_array($data) ? ($data['checked_at'] ?? null) : null;
+        $fresh = is_string($checked) && strtotime($checked) !== false && time() - strtotime($checked) <= 150;
+        $valid = is_string($observed) && preg_match('/^[a-f0-9]{64}$/D', $observed);
+        return ['state' => !$valid || !$fresh || !is_string($expected) ? 'UNVERIFIED'
+            : (hash_equals($expected, $observed) ? 'MATCH' : 'MISMATCH'),
+            'checked_at' => $fresh ? $checked : null];
     }
 
     public function latestPerformanceReport(): array
