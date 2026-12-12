@@ -44,6 +44,7 @@ type DerivedReader struct {
 	resolve        HistoricalSourceResolver
 	reconstruct    HistoricalReconstructor
 	utcIDs         map[string]bool // explicitly registered direct-market session policy
+	minuteOnlyIDs  map[string]bool // historical NSE/BSE watchlist, never live tick formation
 	utcPartialFrom time.Time       // authorized cutover, configured before serving
 	mu             sync.Mutex
 	buildKey       derivedDayKey
@@ -81,6 +82,18 @@ func (r *DerivedReader) EnableUTCPartialTargetsFrom(from time.Time) error {
 	return nil
 }
 
+// RegisterMinuteOnlyInstruments enables independently complete minute rollups
+// for configured historical-only cash/index symbols, not arbitrary tickers.
+// Set once before the HTTP server starts.
+func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
+	r.minuteOnlyIDs = make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if enabled && (strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) && !r.utcIDs[id] {
+			r.minuteOnlyIDs[id] = true
+		}
+	}
+}
+
 type DerivedStats struct {
 	Entries int    `json:"entries"`
 	Hits    uint64 `json:"hits"`
@@ -102,7 +115,7 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	sourceTF, supported := r.resolve(target)
 	// Indian instruments keep their existing session policy. Direct feeds
 	// use only explicitly registered UTC identities.
-	if err != nil || !supported || len(id) > 128 ||
+	if err != nil || !supported || len(id) > 128 || (r.minuteOnlyIDs[id] && sourceTF != "1m") ||
 		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
 		return stored, err
 	}
@@ -325,32 +338,39 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	// Permit independently complete UTC buckets, never fill a missing child.
 	// Indian sessions retain their existing complete-session/prefix gate.
 	utc := r.utcIDs[id]
+	minuteOnly := r.minuteOnlyIDs[id] && sourceTF == "1m"
+	sparse := utc || minuteOnly
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
-		len(source) > int(end.Sub(start)/step) || (!utc && !current && len(source) != int(end.Sub(start)/step)) ||
+		len(source) > int(end.Sub(start)/step) || (!sparse && !current && len(source) != int(end.Sub(start)/step)) ||
 		!start.UTC().Truncate(24*time.Hour).Equal(day) {
 		return nil
 	}
 	for i, bar := range source {
-		if !bar.Final || (!utc && !bar.OpenTime.Equal(start.Add(time.Duration(i)*step))) ||
-			(utc && (bar.OpenTime.Before(start) || !bar.OpenTime.Before(end) ||
+		if !bar.Final || (!sparse && !bar.OpenTime.Equal(start.Add(time.Duration(i)*step))) ||
+			(sparse && (bar.OpenTime.Before(start) || !bar.OpenTime.Before(end) ||
 				(i > 0 && !bar.OpenTime.After(source[i-1].OpenTime)))) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(current && bar.CloseTime.After(now)) {
 			return nil
 		}
-		if !utc && ((bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
+		if !sparse && ((bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
 			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY")) {
 			return nil
 		}
 	}
-	if utc {
+	if sparse {
 		// Reject unsupported volume units and non-final-quality inputs per
 		// bucket, not per day. A gap must not suppress unrelated valid bars.
 		filtered := source[:0]
 		for _, bar := range source {
-			if (bar.Quality == domain.QualityGood || bar.Quality == domain.QualityRecovered) &&
-				(bar.VolumeSource == "" || (strings.EqualFold(bar.AuthorityProvider, "okx") &&
-					strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))) {
+			volumeOK := bar.VolumeSource == "" || (utc && strings.EqualFold(bar.AuthorityProvider, "okx") &&
+				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))
+			if minuteOnly {
+				volumeOK = strings.EqualFold(bar.AuthorityProvider, "upstox") &&
+					((bar.VolumeSource == "" && bar.Volume == 0) ||
+						(bar.VolumeSource == "UPSTOX_EQUITY_HISTORICAL" && bar.VolumeStatus == "OBSERVED"))
+			}
+			if volumeOK && (bar.Quality == domain.QualityGood || bar.Quality == domain.QualityRecovered) {
 				filtered = append(filtered, bar)
 			}
 		}
@@ -379,7 +399,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	}
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
 	after, stable := derivedSourceFiles(path)
-	if err != nil || (!utc && incomplete != 0) || len(bars) == 0 || !stable ||
+	if err != nil || (!sparse && incomplete != 0) || len(bars) == 0 || !stable ||
 		!info.equal(after) || !r.canDerive(id, target, day) {
 		return nil
 	}
