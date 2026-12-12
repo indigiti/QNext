@@ -67,12 +67,20 @@ func (c Config) MinuteWatchlistEnabled(host string) bool {
 	return host == "1"
 }
 
+// Exchange comes from the validated provider key, never from the ticker.
+func (s NSEMinuteSymbol) Exchange() string {
+	if strings.HasPrefix(s.ProviderKey, "BSE_") {
+		return "BSE"
+	}
+	return "NSE"
+}
+
 func (s NSEMinuteSymbol) InstrumentID() string {
-	return "NSE:" + strings.ToUpper(strings.TrimSpace(s.Symbol))
+	return s.Exchange() + ":" + strings.ToUpper(strings.TrimSpace(s.Symbol))
 }
 
 func (s NSEMinuteSymbol) IsIndex() bool {
-	return strings.HasPrefix(s.ProviderKey, "NSE_INDEX|")
+	return strings.HasPrefix(s.ProviderKey, "NSE_INDEX|") || strings.HasPrefix(s.ProviderKey, "BSE_INDEX|")
 }
 
 type MarketConfig struct {
@@ -260,7 +268,7 @@ func (c Config) Validate() error {
 // market list and block ambiguous duplicate IDs/provider keys.
 func (c Config) validateNSEMinuteSymbols() error {
 	if len(c.NSEOneMinute) > 12 {
-		return errors.New("nse_1m_symbols is limited to 12 selected NSE instruments")
+		return errors.New("nse_1m_symbols is limited to 12 selected NSE/BSE instruments")
 	}
 	seenID := make(map[string]bool)
 	seenKey := make(map[string]bool)
@@ -279,9 +287,10 @@ func (c Config) validateNSEMinuteSymbols() error {
 				return errors.New("nse_1m_symbols contains an invalid stock ticker")
 			}
 		}
-		if !(strings.HasPrefix(key, "NSE_EQ|") || strings.HasPrefix(key, "NSE_INDEX|")) ||
+		if !(strings.HasPrefix(key, "NSE_EQ|") || strings.HasPrefix(key, "NSE_INDEX|") ||
+			strings.HasPrefix(key, "BSE_EQ|") || strings.HasPrefix(key, "BSE_INDEX|")) ||
 			len(strings.TrimSpace(strings.SplitN(key, "|", 2)[1])) == 0 {
-			return errors.New("nse_1m_symbols accepts only genuine NSE_EQ/NSE_INDEX Upstox instrument keys")
+			return errors.New("nse_1m_symbols accepts only genuine NSE/BSE equity or index Upstox instrument keys")
 		}
 		id := item.InstrumentID()
 		if seenID[id] || seenKey[key] {

@@ -238,3 +238,32 @@ builder remain; distinct requests may wait up to 500ms for admission instead
 of immediately returning empty. This is a read-only prerequisite, not parity
 certification for disabling recording, retiring stored targets, calendar bars,
 or live volume repair. No existing recording configuration or disk data changed.
+
+
+### Explicit direct-feed canonical persistence cutover
+
+An opt-in direct UTC pipeline setting separates formation from persistence.
+Set `QNEXT_DIRECT_CANONICAL_FROM_UTC=YYYY-MM-DD` and
+`QNEXT_DIRECT_CANONICAL_ONLY=1` in the managed runtime environment only
+after verifying the source candles and restart recovery on staging. The
+configured UTC day must be retained across rollback. Derived history reads
+must remain enabled. Default is legacy persistence; invalid dates or
+disabled readers leave writes unchanged. The existing direct pipeline
+continues forming and publishing all configured intervals; finalized
+ordinary 15s/30s and supported intraday minute rollups at or after the
+cutover are not written. Canonical 5s/1m and selected 1s writes, explicit
+corrections, degraded evidence, unsupported/direct-tick and calendar
+intervals are retained. No existing files are deleted.
+
+The chart reader fills only missing complete buckets on authorized UTC
+cutover days; persisted corrections win. Retired references and invalid
+paths remain excluded. Known recovered OKX volume units are preserved when
+children agree; conflicting known units fail closed. Partial source gaps
+remain gaps. Disable QNEXT_DIRECT_CANONICAL_ONLY for rollback while keeping
+the read cutover date. /feed-status exposes the configured mode/cutover,
+not a claim of host activation or source completeness.
+
+This is a direct-market pilot, not an automatic global switch for Indian
+index/SYN/SYN+ formation, collector, recovery, or historical repair. Those
+writers require separate parity and a unified storage authority. Existing
+retention policy and calendar history remain protected.

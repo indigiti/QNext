@@ -83,6 +83,16 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 				complete = false
 			}
 		}
+		knownVolume := ""
+		for _, child := range group {
+			if child.VolumeSource == "" {
+				continue
+			}
+			if knownVolume != "" && child.VolumeSource != knownVolume {
+				complete = false
+			}
+			knownVolume = child.VolumeSource
+		}
 		if !complete {
 			incomplete++
 			return
@@ -103,6 +113,21 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 				state.applyMinute(bar)
 			}
 			derived = aggregateRollup(state, target, "candle-rollup-v2-incremental")
+		}
+		// A direct REST source may carry an explicit observed volume unit.
+		// Preserve that label only when every child agrees. Never infer a
+		// unit from a blank live-source field or mix distinct known units.
+		volumeSource, volumeStatus := group[0].VolumeSource, group[0].VolumeStatus
+		if volumeSource != "" && volumeSource != "FUTURES_PROXY" {
+			for _, child := range group[1:] {
+				if child.VolumeSource != volumeSource || child.VolumeStatus != volumeStatus {
+					volumeSource = ""
+					break
+				}
+			}
+			if volumeSource != "" {
+				derived.VolumeSource, derived.VolumeStatus = volumeSource, volumeStatus
+			}
 		}
 		derived.Final = true
 		result = append(result, derived)

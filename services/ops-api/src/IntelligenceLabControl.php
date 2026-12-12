@@ -247,28 +247,37 @@ final class IntelligenceLabControl
     private function queue(string $action, array $payload): array
     {
         $requestPath = $this->requestPath();
-        if (is_file($requestPath) && filesize($requestPath) > 0) {
-            throw new RuntimeException('an Intelligence Lab action is already queued');
-        }
-        $request = [
-            'schema' => 'QNEXT.INTELLIGENCE.LAB.REQUEST/1',
-            'request_id' => bin2hex(random_bytes(12)),
-            'action' => $action,
-            'requested_at_ms' => (int) floor(microtime(true) * 1000),
-            'payload' => $payload,
-        ];
-        AtomicFile::writeJson($requestPath, $request);
-        return [
-            'queued' => true,
-            'requestId' => $request['request_id'],
-            'action' => $action,
-        ];
+        return AtomicFile::withLock($requestPath, function () use ($requestPath, $action, $payload): array {
+            clearstatcache(true, $requestPath);
+            if (is_file($requestPath) && filesize($requestPath) > 0) {
+                throw new RuntimeException('an Intelligence Lab action is already queued');
+            }
+            $request = [
+                'schema' => 'QNEXT.INTELLIGENCE.LAB.REQUEST/1',
+                'request_id' => bin2hex(random_bytes(12)),
+                'action' => $action,
+                'requested_at_ms' => (int) floor(microtime(true) * 1000),
+                'payload' => $payload,
+            ];
+            AtomicFile::writeJson($requestPath, $request);
+            return [
+                'queued' => true,
+                'requestId' => $request['request_id'],
+                'action' => $action,
+            ];
+        });
     }
 
     private function operationStatus(): array
     {
         $queued = $this->readJson($this->requestPath());
+        $result = $this->readJson($this->resultPath());
         if (is_array($queued)) {
+            if (is_array($result) && is_string($queued['request_id'] ?? null)
+                && ($result['request_id'] ?? null) === $queued['request_id']
+                && in_array($result['state'] ?? '', ['RUNNING', 'SUCCESS', 'FAILED'], true)) {
+                return $result;
+            }
             return [
                 'state' => 'QUEUED',
                 'request_id' => $queued['request_id'] ?? null,
@@ -276,7 +285,10 @@ final class IntelligenceLabControl
                 'requested_at_ms' => $queued['requested_at_ms'] ?? null,
             ];
         }
-        $result = $this->readJson($this->resultPath());
+        if (($result['state'] ?? '') === 'RUNNING') {
+            $result['state'] = 'UNVERIFIED';
+            $result['error'] = 'Worker request is no longer present; terminal completion was not recorded.';
+        }
         return is_array($result) ? $result : ['state' => 'IDLE'];
     }
 

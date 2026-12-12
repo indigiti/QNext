@@ -50,6 +50,7 @@ type Pipeline struct {
 	oneSecondIDs     map[string]bool
 	hasCanonical5s   bool
 	lastTicks        map[string]domain.Tick
+	derivedOnlyFrom  time.Time // configured before direct pipeline starts
 	stats            SubminuteSnapshot
 }
 
@@ -420,8 +421,43 @@ func (p *Pipeline) SubminuteSnapshot() SubminuteSnapshot {
 	return out
 }
 
+// EnableDerivedOnlyPersistence is for explicitly certified direct UTC feeds.
+// Keep the live formation/publication intervals; only omit derived final
+// disk writes from the agreed UTC boundary. Direct tick-based intervals and
+// calendar lanes are deliberately excluded. Call before starting the pipeline.
+func (p *Pipeline) EnableDerivedOnlyPersistence(from time.Time) error {
+	if from.IsZero() || !from.Equal(from.UTC().Truncate(24*time.Hour)) || !p.hasCanonical5s {
+		return errors.New("derived-only persistence requires a UTC day boundary and canonical 5s")
+	}
+	hasMinute := false
+	for _, tf := range p.subminuteDerived {
+		hasMinute = hasMinute || tf == "1m"
+	}
+	if !hasMinute {
+		return errors.New("derived-only persistence requires canonical 1m")
+	}
+	p.derivedOnlyFrom = from.UTC()
+	return nil
+}
+
+func (p *Pipeline) omitDerivedFinal(bar domain.Bar) bool {
+	if p.derivedOnlyFrom.IsZero() || bar.OpenTime.Before(p.derivedOnlyFrom) ||
+		bar.Corrected || bar.Revision != 0 ||
+		(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) {
+		return false
+	}
+	// Only these intervals are currently formed from the canonical children
+	// by this same pipeline. Retain corrections and degraded final evidence.
+	switch bar.Timeframe {
+	case "15s", "30s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h":
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Pipeline) persistFinal(bar domain.Bar) error {
-	if !bar.Final || p.history == nil {
+	if !bar.Final || p.history == nil || p.omitDerivedFinal(bar) {
 		return nil
 	}
 	if async, ok := p.history.(AsyncHistoryWriter); ok {

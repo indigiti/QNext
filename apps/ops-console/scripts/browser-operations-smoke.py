@@ -87,7 +87,8 @@ def main():
                     submitted = request.post_data_json
                     assert submitted["expected_version"] == "minute-fixture"
                     assert submitted["enabled"] is True and submitted["symbols"] == [
-                        {"symbol": "RELIANCE", "name": "Reliance Industries", "provider_key": "NSE_EQ|INE002A01018"}
+                        {"symbol": "RELIANCE", "name": "Reliance Industries", "provider_key": "NSE_EQ|INE002A01018"},
+                        {"symbol": "RELIANCE", "name": "Reliance BSE", "provider_key": "BSE_EQ|INE002A01018"}
                     ]
                     data = {"version": "minute-saved", "enabled": True, "symbols": submitted["symbols"],
                             "max_symbols": 12, "activation": "restart_required"}
@@ -97,6 +98,10 @@ def main():
             elif name.startswith("/instrument-search/NSE/"):
                 data = {"instruments": [{"name": "Reliance Industries", "exchange": "NSE", "segment": "NSE_EQ",
                                          "trading_symbol": "RELIANCE", "instrument_key": "NSE_EQ|INE002A01018", "instrument_type": "EQ"}],
+                        "page": {"page_number": 1, "total_pages": 1, "total_records": 1}, "observed_at": stamp}
+            elif name.startswith("/instrument-search/BSE/"):
+                data = {"instruments": [{"name": "Reliance BSE", "exchange": "BSE", "segment": "BSE_EQ",
+                                         "trading_symbol": "RELIANCE", "instrument_key": "BSE_EQ|INE002A01018", "instrument_type": "EQ"}],
                         "page": {"page_number": 1, "total_pages": 1, "total_records": 1}, "observed_at": stamp}
             elif name == "/config-snapshot":
                 data = {"config": {"timeframes": ["1m"], "nifty": {}, "synthetic": {}}, "version": "fixture"}
@@ -167,6 +172,11 @@ def main():
                 panel.locator('input[type="search"]').fill("RELIANCE")
                 panel.locator('form button').click()
                 panel.get_by_role("button", name="Add to 1m").click()
+                panel.locator('form select').select_option("BSE")
+                panel.locator('form button').click()
+                expect(panel.locator('[data-search-rows]')).to_contain_text("BSE_EQ")
+                panel.get_by_role("button", name="Add to 1m").click()
+                expect(panel.locator('[data-minute="rows"]')).to_contain_text("BSE:RELIANCE")
                 panel.locator('[data-minute="enabled"]').check()
                 panel.locator('[data-minute="save"]').click()
                 expect(panel.locator('[data-minute="status"]')).to_contain_text("Watchlist saved")

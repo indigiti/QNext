@@ -42,7 +42,7 @@ type ProductionPointer = {
 };
 
 type Operation = {
-  state?: 'IDLE' | 'QUEUED' | 'SUCCESS' | 'FAILED';
+  state?: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNVERIFIED';
   request_id?: string | null;
   action?: string | null;
   requested_at_ms?: number;
@@ -142,6 +142,8 @@ function operationLabel(operation?: Operation): string {
   const state = operation?.state ?? 'IDLE';
   if (state === 'QUEUED') return `${operation?.action ?? 'action'} queued for supervisor`;
   if (state === 'FAILED') return `${operation?.action ?? 'action'} failed: ${operation?.error ?? 'unknown error'}`;
+  if (state === 'UNVERIFIED') return 'Operation completion unverified';
+  if (state === 'RUNNING') return `${operation?.action ?? 'action'} running`;
   if (state === 'SUCCESS') return `${operation?.action ?? 'action'} completed ${date(operation?.completed_at_ms)}`;
   return 'Ready';
 }
@@ -172,7 +174,7 @@ function render(status: IntelligenceStatus): void {
   `;
 
   state.textContent = operationLabel(status.operation);
-  const busy = status.operation?.state === 'QUEUED';
+  const busy = (status.operation?.state === 'QUEUED' || status.operation?.state === 'RUNNING');
   document.querySelector<HTMLButtonElement>('#qi-train')!.disabled = busy;
   document.querySelector<HTMLButtonElement>('#qi-rollback')!.disabled = busy;
 
