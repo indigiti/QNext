@@ -23,6 +23,7 @@ export function createQNextPineEngine(mode: QNextPineMode = 'worker', trace?: Ve
  */
 export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
+  const preparing = new Map<string, {source: string; promise: Promise<PreparedScript>}>();
   // A same-timestamp correction to the previous bar or a changed history
   // window must not be swallowed by the ordinary forming-bar tick dedupe.
   // O(1) per tick: do not hash or copy the full history in the UI thread.
@@ -38,7 +39,10 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
   return {
     language: engine.language,
     capabilities: engine.capabilities,
-    async prepare(source, id) {
+    prepare(source, id) {
+      const pending = preparing.get(id);
+      if (pending?.source === source) return pending.promise;
+      const promise = Promise.resolve().then(async () => {
       const prepared = await engine.prepare(source, id);
       const explicit = /^[ \t]*\/\/[ \t]*@qnext-confirmed-mtf-recompute[ \t]*\r?$/m.test(source);
       const legacyTrinity = prepared.meta.title?.trim().toLowerCase() === 'trinity midpoint atr ribbon'
@@ -47,6 +51,14 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
         optedIn.add(prepared);
       }
       return prepared;
+      });
+      // Bound retained source references and clear success/failure alike.
+      if (preparing.size < 16 || preparing.has(id)) {
+        preparing.set(id, {source, promise});
+        const clear = () => { if (preparing.get(id)?.promise === promise) preparing.delete(id); };
+        void promise.then(clear, clear);
+      }
+      return promise;
     },
     execute(req, handlers) {
       if (req.mode !== 'live' || !optedIn.has(req.prepared)) {

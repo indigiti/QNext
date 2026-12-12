@@ -210,13 +210,13 @@ root.innerHTML = `
           <button id="refresh-diagnostics" class="secondary">Refresh diagnostics</button>
         </div>
         <div id="diagnostics-meta" class="status-grid diagnostics-meta"></div>
-        <div class="diagnostics-log-wrap">
+        <details class="diagnostics-log-wrap"><summary>Recent runtime log</summary>
           <div class="line">
             <span class="muted">Recent Market Core log</span>
             <button id="copy-diagnostics" class="secondary compact">Copy</button>
           </div>
           <pre id="diagnostics-log">No runtime log available yet.</pre>
-        </div>
+        </details>
       </section>
 
       <section class="card span-3" id="feed-status-card">
@@ -517,10 +517,12 @@ root.innerHTML = `
           </div>
           <button id="load-config" class="secondary">Reload</button>
         </div>
+        <details><summary>Advanced market configuration (JSON)</summary>
         <textarea id="config-editor" spellcheck="false"></textarea>
         <div class="actions">
           <button id="save-config">Validate & save</button>
         </div>
+        </details>
       </section>
       <section class="card span-3" id="session-policy-card">
         <div class="card-head">
