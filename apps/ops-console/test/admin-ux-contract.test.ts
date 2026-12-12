@@ -63,7 +63,7 @@ describe('QNeXT admin UX contract', () => {
     }
     const nav = shell.split('const navGroups:')[1]?.split('function html')[0] ?? '';
     expect([...nav.matchAll(/\{ label: '([^']+)', items:/g)].map(match => match[1])).toEqual([
-      'Control Centre', 'Market & Data Manager', 'Research', 'System Operations', 'Settings',
+      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'Intelligence', 'System Operations', 'Settings',
     ]);
     expect(shell).not.toContain('data-ops-area=');
     expect(shell).toContain('group.hidden = matching === 0;');
