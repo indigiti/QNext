@@ -112,7 +112,15 @@ async function loadWorkspaceSettings(): Promise<WorkspaceSettings> {
   }
 }
 
-async function loadCustomIndicators() {
+let indicatorManifestRequest: ReturnType<typeof fetchCustomIndicators> | undefined;
+function loadCustomIndicators() {
+  if (!indicatorManifestRequest) {
+    indicatorManifestRequest = fetchCustomIndicators().finally(() => { indicatorManifestRequest = undefined; });
+  }
+  return indicatorManifestRequest;
+}
+
+async function fetchCustomIndicators() {
   const apiBase = (runtime.apiBase ?? defaultApiBase).replace(/\/+$/, '');
   try {
     const response = await fetch(`${apiBase}/api/v1/indicators/`, {

@@ -16,6 +16,7 @@ import (
 const (
 	derivedMaxDays        = 30
 	derivedMaxEntries     = 16
+	derivedMaxCachedBars  = 32768
 	derivedMaxSourceBytes = 32 * 1024 * 1024
 	derivedCacheTTL       = time.Minute
 )
@@ -50,6 +51,7 @@ type DerivedReader struct {
 	buildKey       derivedDayKey
 	buildDone      chan struct{}
 	cache          map[derivedDayKey]derivedDay
+	cachedBars     int
 	hits           atomic.Uint64
 	loads          atomic.Uint64
 	joined         atomic.Uint64
@@ -96,6 +98,7 @@ func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 
 type DerivedStats struct {
 	Entries int    `json:"entries"`
+	Bars    int    `json:"bars"`
 	Hits    uint64 `json:"hits"`
 	Loads   uint64 `json:"loads"`
 	Joined  uint64 `json:"joined"`
@@ -104,7 +107,7 @@ type DerivedStats struct {
 func (r *DerivedReader) Stats() DerivedStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return DerivedStats{Entries: len(r.cache), Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load()}
+	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load()}
 }
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
@@ -239,7 +242,7 @@ func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, no
 		ttl = 5 * time.Second
 	}
 	if !ok || now.Sub(entry.at) >= ttl || !entry.info.equal(info) {
-		delete(r.cache, key)
+		r.removeCached(key)
 		return nil, false
 	}
 	r.hits.Add(1)
@@ -404,18 +407,35 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil
 	}
 	r.mu.Lock()
-	if len(r.cache) >= derivedMaxEntries {
-		var oldest derivedDayKey
-		var at time.Time
-		for k, entry := range r.cache {
-			if at.IsZero() || entry.at.Before(at) {
-				oldest, at = k, entry.at
-			}
-		}
-		delete(r.cache, oldest)
-	}
-	r.cache[key] = derivedDay{info: after, bars: bars, at: time.Now()}
+	r.storeCached(key, derivedDay{info: after, bars: bars, at: time.Now()})
 	r.mu.Unlock()
 	r.loads.Add(1)
 	return bars
+}
+
+// Caller owns r.mu. Account for replacement and invalidation as well as eviction.
+func (r *DerivedReader) removeCached(key derivedDayKey) {
+	if entry, ok := r.cache[key]; ok {
+		r.cachedBars -= len(entry.bars)
+		delete(r.cache, key)
+	}
+}
+
+func (r *DerivedReader) storeCached(key derivedDayKey, entry derivedDay) {
+	r.removeCached(key)
+	if len(entry.bars) > derivedMaxCachedBars {
+		return
+	}
+	for len(r.cache) >= derivedMaxEntries || r.cachedBars+len(entry.bars) > derivedMaxCachedBars {
+		var oldest derivedDayKey
+		var at time.Time
+		for k, prior := range r.cache {
+			if at.IsZero() || prior.at.Before(at) {
+				oldest, at = k, prior.at
+			}
+		}
+		r.removeCached(oldest)
+	}
+	r.cache[key] = entry
+	r.cachedBars += len(entry.bars)
 }

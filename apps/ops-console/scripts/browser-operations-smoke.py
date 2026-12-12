@@ -105,6 +105,15 @@ def main():
                         "page": {"page_number": 1, "total_pages": 1, "total_records": 1}, "observed_at": stamp}
             elif name == "/config-snapshot":
                 data = {"config": {"timeframes": ["1m"], "nifty": {}, "synthetic": {}}, "version": "fixture"}
+            elif name == "/candle-timeframes":
+                data = {"version": "fixture", "available": ["1s", "5s", "15s", "30s", "1m", "5m"],
+                        "enabled": ["5s", "15s", "1m"], "protected": ["5s", "1m"],
+                        "defaults": ["5s", "1m"], "recording_ids": ["NSE:NIFTY50"],
+                        "one_second_disabled": []}
+            elif name == "/chart-timeframes":
+                data = {"version": "fixture", "available": ["1s", "5s", "15s", "1m"],
+                        "enabled": ["5s", "1m"], "candleEnabled": ["5s", "15s", "1m"],
+                        "defaults": ["5s", "1m"]}
             elif name == "/active-markets":
                 data = {"available": ["NIFTY"], "active": ["NIFTY"], "version": "fixture"}
             else:
@@ -187,6 +196,19 @@ def main():
                              "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
                              "jobs", "audit", "diagnostics", "settings", "security", "dashboard"]:
                     navigate(view)
+                    # Every route must expose its own content without showing
+                    # another specialist route's top-level cards.
+                    assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, view
+                    assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, view
+                navigate("candles")
+                expect(page.locator('#candle-timeframes-grid input[value="5s"]')).to_have_count(1)
+                expect(page.locator('#candle-timeframes-grid input[value="5s"]')).to_be_disabled()
+                expect(page.locator('#candle-timeframes-grid input[value="1m"]')).to_be_disabled()
+                expect(page.locator('#candle-timeframes-grid details')).not_to_have_attribute("open", "")
+                expect(page.locator("#chart-timeframes-card")).not_to_be_visible()
+                navigate("settings")
+                expect(page.locator("#chart-timeframes-card")).to_be_visible()
+                expect(page.locator("#candle-timeframes-card")).not_to_be_visible()
                 navigate("symbols")
                 expect(page.locator("#universal-directory-rows")).to_contain_text("NSE:NIFTY50")
                 for width in [1440, 1920, 1024, 390]:

@@ -106,14 +106,16 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let stopped = false;
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
+    let emitted: AdaptiveEmaCalculation | undefined;
 
-    const run = (): void => {
+    const run = (skipUnchanged = false): void => {
       if (stopped) return;
 
       try {
         const bars = req.getBars?.() ?? req.bars;
         const settings = settingsFromInputs(values, defaults);
         const result = calculator.calculate(bars, settings);
+        if (skipUnchanged && result === emitted) return;
         const emaId = stableSeriesId({
           instanceId: prepared.instanceId,
           kind: 'line',
@@ -204,7 +206,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
               })
             : [],
           inputs: schema,
-          inputValues: values,
+          inputValues: { ...values },
         };
 
         // Keep immutable model times and calculation arrays; build the nine
@@ -297,6 +299,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         };
 
         handlers.onModel(model);
+        emitted = result;
         if (req.mode === 'static') handlers.onDone?.();
       } catch (error) {
         handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
@@ -314,6 +317,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       stop: () => {
         stopped = true;
         calculator.clear();
+        emitted = undefined;
         snapshot = null;
       },
       update: (next) => {
@@ -322,7 +326,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        if (reason !== 'backfill') run();
+        if (reason !== 'backfill') run(req.mode === 'live' && reason !== 'complete');
       },
     };
   }
