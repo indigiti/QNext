@@ -694,6 +694,8 @@ expect(realpath($selected->helperPath) === realpath($staged . '/private/deploy/q
 unlink($flatRoot . '/current');
 
 // Verify stale indicator edits/deletes do not overwrite a newer revision.
+$flatController->createCustomIndicator(['id' => 'indie-example', 'name' => 'Indie revision fixture',
+    'kind' => 'indie-v5', 'enabled' => false, 'script' => $indieSource]);
 $indicatorBefore = $flatController->customIndicators();
 $indicatorChanged = $flatController->updateCustomIndicator('indie-example', ['description' => 'new description', 'expected_revision' => $indicatorBefore['revision']]);
 $rejected = false;
