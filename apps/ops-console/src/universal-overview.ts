@@ -9,7 +9,14 @@ export function universalOverviewMarkup(): string {
       <div><small>Observed provider records</small><strong id="universal-provider-count">—</strong><span class="muted">Not connection count</span></div>
       <div><small>Market Core</small><strong id="universal-runtime-state">—</strong><span class="muted">Authenticated service probe</span></div>
       <div><small>Browser connections</small><strong id="universal-client-count">—</strong><span class="muted">Market Core WebSockets</span></div>
+      <div><small>Registered symbols</small><strong id="universal-symbol-count">—</strong><span class="muted">Runtime catalog</span></div>
+      <div><small>Persistence queue</small><strong id="universal-pending">—</strong><span class="muted">Pending writes</span></div>
     </div>
+    <div class="overview-workspace">
+      <section class="overview-market"><header class="universal-head"><h3>Market activity</h3><button class="secondary" data-flow-route="symbols">All symbols</button></header>
+      <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Instrument</th><th>Provider</th><th>Quality</th><th>Last event</th></tr></thead><tbody id="universal-market-activity"></tbody></table></div>
+      <p class="universal-note">Reported observations, not subscription or recording certification.</p></section>
+      <section class="overview-operations"><h3>Operational controls</h3>
     <div class="universal-workflow" aria-label="System ownership">
       <span>Providers</span><span aria-hidden="true">→</span><span>Go Market Core</span><span aria-hidden="true">→</span><span>Canonical candles</span><span aria-hidden="true">→</span><span>Storage / Vela</span>
     </div>
@@ -21,11 +28,12 @@ export function universalOverviewMarkup(): string {
       <button type="button" data-flow-route="storage"><strong>Storage &amp; retention</strong><small>Inspect verified inventory</small></button>
       <button type="button" data-flow-route="routing"><strong>Provider routing</strong><small>Credentials and configuration</small></button>
     </div>
+    </section></div>
     <p class="universal-note" id="universal-overview-evidence">Awaiting current telemetry. Unknown values are not zero.</p>
   </section>`;
 }
 
-export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsStatus | undefined, statusAt: number, now: number): void {
+export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsStatus | undefined, statusAt: number, now: number, catalog?: readonly { instrument_id: string }[]): void {
   const set = (id: string, value: string) => {
     const el = document.getElementById(id);
     if (el && el.textContent !== value) el.textContent = value;
@@ -38,5 +46,29 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
   set('universal-last-operation', operation ? operation.action + ' · ' + operation.state : 'Review execution receipts');
   set('universal-supervisor', 'Supervisor · ' + (freshStatus?.host.supervisor_identity?.state ?? 'UNVERIFIED'));
   set('universal-client-count', String(feed?.telemetry?.runtime?.broker?.websocket_connections ?? '—'));
+  set('universal-symbol-count', String(catalog?.length ?? '—'));
+  set('universal-pending', String(feed?.telemetry?.runtime?.history?.persistence?.pending ?? '—'));
+  const body = document.getElementById('universal-market-activity');
+  if (body) {
+    const observations = Object.entries(feed?.telemetry?.instruments ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    const values = observations.slice(0, 8).map(([id, tick]) => [id, tick.provider ?? '—', tick.quality ?? '—',
+      tick.last_event_time_ms && Number.isFinite(tick.last_event_time_ms) ? new Date(tick.last_event_time_ms).toLocaleString() : '—']);
+    const signature = JSON.stringify(values);
+    if (body.dataset.signature !== signature) {
+      body.dataset.signature = signature;
+      const fragment = document.createDocumentFragment();
+      for (const valuesRow of values.length ? values : [['No instrument telemetry available']]) {
+        const tr = document.createElement('tr');
+        for (const value of valuesRow) {
+          const td = document.createElement('td');
+          td.textContent = value;
+          if (!values.length) td.colSpan = 4;
+          tr.append(td);
+        }
+        fragment.append(tr);
+      }
+      body.replaceChildren(fragment);
+    }
+  }
   set('universal-overview-evidence', feed ? 'Feed sample available · India session: ' + (feed.telemetry?.system_flow?.market_session?.cash_phase ?? 'Not reported') + '. Crypto session and adapter health are separate.' : 'Feed telemetry unavailable. Unknown values are not zero.');
 }

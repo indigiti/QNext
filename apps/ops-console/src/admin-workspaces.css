@@ -197,7 +197,7 @@ body.ops-shell-ready .ops-page-heading .muted {
   font-size: .74rem;
 }
 body.ops-shell-ready #ops-content-grid {
-  max-width: 1740px;
+  max-width: none;
   padding: clamp(1rem, 2.25vw, 2rem);
   gap: clamp(.8rem, 1.3vw, 1.25rem);
 }
@@ -537,7 +537,7 @@ body.ops-shell-ready .ops-page-heading .muted {
   line-height: 1.45;
 }
 body.ops-shell-ready #ops-content-grid {
-  max-width: 1760px;
+  max-width: none;
   padding: clamp(1.05rem, 2.1vw, 2.25rem);
   gap: clamp(.9rem, 1.4vw, 1.25rem);
 }
@@ -1730,10 +1730,7 @@ body.ops-shell-ready :is(#quant-intelligence-card,#intelligence-lab-card) .feed-
   body.ops-shell-ready[data-ops-view="settings"] #broker-secrets-card { grid-column: span 4; }
   body.ops-shell-ready[data-ops-view="settings"] #market-config-card { grid-column: span 8; }
 }
-body.ops-shell-ready[data-ops-view="releases"] #release-card,
-body.ops-shell-ready[data-ops-view="security"] #admin-access-card {
-  max-width: 1050px;
-}
+
 body.ops-shell-ready[data-ops-view="settings"] #broker-secrets-card #secret-form {
   display: grid;
   gap: .75rem;

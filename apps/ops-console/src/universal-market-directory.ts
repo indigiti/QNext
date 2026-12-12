@@ -36,19 +36,23 @@ export function installMarketDirectory(grid: HTMLElement): void {
   section.hidden = true;
   section.innerHTML = `
     <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 id="directory-title" tabindex="-1">Exchanges</h2><p class="muted">Catalog discovery is separate from activation and live subscriptions.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
+    <div class="directory-layout"><div class="directory-registry">
     <div class="universal-tabs" role="group" aria-label="Directory">
       <button type="button" data-directory-route="candles">Recording settings</button>
       <button type="button" id="directory-open-okx">Manage OKX</button>
+      <button type="button" id="directory-open-india">India 1m watchlist</button>
     </div>
     <label id="directory-candidate-label"><input id="directory-candidates" type="checkbox"> Show candidate catalog</label>
     <div class="universal-filters"><label>Search <input id="universal-search" type="search" autocomplete="off" placeholder="Name, market, state"></label><label>Category <select id="universal-family"><option>All</option></select></label></div>
     <p id="universal-directory-status" role="status" class="muted">Select this page to read the current configuration and runtime registry.</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Name</th><th>Category</th><th>Evidence</th><th>State</th><th>Manage</th></tr></thead><tbody id="universal-directory-rows"></tbody></table></div>
     <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
-    <p class="universal-note">Candidate entries cannot be activated here. Registered is not a live subscription.</p>`;
+    <p class="universal-note">Registered is not a live subscription. Candidate entries require a certified adapter.</p>
+    </div><aside class="directory-tools" aria-label="Symbol management tools"><h3>Discovery &amp; configuration</h3></aside></div>`;
   grid.prepend(section);
-  installDirectFeedEditor(section, api);
-  installInstrumentSearch(section, api);
+  const tools = section.querySelector<HTMLElement>('.directory-tools')!;
+  installDirectFeedEditor(tools, api);
+  installInstrumentSearch(tools, api);
   section.addEventListener('click', e => {
     if (!(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLButtonElement>('button');
@@ -61,7 +65,10 @@ export function installMarketDirectory(grid: HTMLElement): void {
     else if (button.id === 'universal-next') {page++; renderDirectory();}
     else if (button.id === 'directory-open-okx') {
       const editor = section.querySelector<HTMLDetailsElement>('.direct-feed-editor');
-      if (editor) {editor.open = true; editor.scrollIntoView({block: 'start'});}
+      if (editor) {editor.open = true; editor.scrollIntoView({block: 'nearest'});}
+    } else if (button.id === 'directory-open-india') {
+      const editor = section.querySelector<HTMLDetailsElement>('#indian-instrument-search');
+      if (editor) {editor.open = true; editor.scrollIntoView({block: 'nearest'});}
     } else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings' || button.dataset.directoryRoute === 'candles') {
       document.querySelector<HTMLButtonElement>('[data-ops-nav="' + (button.dataset.directoryRoute === 'settings' ? 'routing' : button.dataset.directoryRoute) + '"]')?.click();
       const scope = button.dataset.directoryScope;
@@ -82,12 +89,14 @@ export function selectDirectoryPage(view: string): void {
   const host = document.getElementById('universal-market-directory');
   if (!host || !['directory','providers','symbols'].includes(view)) return;
   host.dataset.opsView = view;
+  host.querySelector<HTMLElement>('.directory-tools')!.hidden = view !== 'symbols';
   const next: Tab = view === 'directory' ? 'exchanges' : view as Tab;
   if (next !== tab) {tab = next; page = 0; family = 'All';}
   text('directory-title', {exchanges:'Exchanges',providers:'Data providers',symbols:'All symbols'}[tab]);
   host.querySelector<HTMLElement>('.direct-feed-editor')!.hidden = tab !== 'symbols';
   host.querySelector<HTMLElement>('#indian-instrument-search')!.hidden = tab !== 'symbols';
   host.querySelector<HTMLElement>('#directory-open-okx')!.hidden = tab !== 'symbols';
+  host.querySelector<HTMLElement>('#directory-open-india')!.hidden = tab !== 'symbols';
   renderDirectory();
 }
 

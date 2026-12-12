@@ -195,3 +195,21 @@ completion preserve request identity. The packaged release fixture holds a
 model worker open while testing verified runtime stop and a second cron
 invocation. Upgrade/rollback must avoid overlap with legacy supervisor
 workers; live-host verification is still required.
+
+
+## Responsive full-width operations console
+
+Remove the legacy implicit half-width card selector and desktop content
+caps. All 21 routes retain their current owning panels and access controls.
+Overview uses six measured/catalog summary tiles plus market observations
+and operational navigation. All Symbols uses independent registry and
+configuration columns on wide screens; the existing OKX and India 1m
+editors stack on narrower screens. Exchanges/providers retain a full-width
+registry without the symbol editor rail. Existing repair, runtime,
+storage, indicator, intelligence and security pages inherit the shared
+spacing, width and theme; appropriate paired settings share desktop rows.
+No dummy market data, made-up storage utilization, invented subscriptions,
+new frontend dependencies or extra background telemetry polling. Browser
+acceptance checks actual width and overflow at 1920/1440/1024/390 pixels.
+The visual mock is a direction, not evidence of provider support or live
+capacity. Authenticated host review remains necessary after deployment.
