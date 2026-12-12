@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 use QNext\Ops\AtomicFile;
 use QNext\Ops\StorageDays;
+use QNext\Ops\StoragePolicy;
 
 require_once dirname(__DIR__) . '/src/AtomicFile.php';
 require_once dirname(__DIR__) . '/src/StorageDays.php';
+require_once dirname(__DIR__) . '/src/StoragePolicy.php';
 
 function checkStorage(bool $ok, string $message): void {
     if (!$ok) { fwrite(STDERR, $message . PHP_EOL); exit(1); }
@@ -109,4 +111,17 @@ checkStorage(!isset($receiptOnly['days'], $receiptOnly['symbols']), 'Receipt-onl
 checkStorage($disabled->operationStatus()['manual_actions_enabled'] === false, 'Receipt-only endpoint preserves disabled host permission.');
 $dispatch = $manualOnly->inventory($symbol)['recycle_dispatch'];
 checkStorage($dispatch['state'] === 'BINARY_MISMATCH' && $dispatch['heartbeat_age_seconds'] !== null, 'Supervisor blocker visible.');
+$policy = new StoragePolicy($root);
+$snapshot = $policy->snapshot();
+$changed = $policy->save(array_replace($snapshot['policy'], ['online_recycle_daily' => true,
+    'expected_version' => $snapshot['version'], 'confirm' => 'APPLY STORAGE POLICY']), true, true);
+checkStorage($changed['online_recycle_daily'] === true, 'Revision-checked daily recycle policy saves.');
+$staleRejected = false;
+try {
+    $policy->save(array_replace($snapshot['policy'], ['expected_version' => $snapshot['version'],
+        'confirm' => 'APPLY STORAGE POLICY']), true, true);
+} catch (RuntimeException $e) {
+    $staleRejected = str_contains($e->getMessage(), 'reload');
+}
+checkStorage($staleRejected && $policy->read() === $changed, 'Stale storage edit cannot undo newer retention settings.');
 echo "storage-days OK\n";
