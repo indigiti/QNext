@@ -206,3 +206,21 @@ new service. Runtime policy must be validated on the host; unmanaged external
 writers are not certified by the managed PID proof. Actual deletion and live
 continuity require staging/host evidence after release. Exclusive 1s/5s/1m
 persistence and full cross-provider/calendar reconstruction remain separate.
+
+### Recycle dispatch visibility and retry recovery
+
+A deployment does not itself confirm permanent removal. An existing expanded
+request in WAITING_FOR_STOP or WAITING_FOR_WRITERS may be explicitly retried
+with the same cutoff and cumulative counters; legacy consent is never silently
+expanded. The worker reports RECONFIRM_REQUIRED for legacy waiting requests.
+When optional recording remains active, eligible expired candle cleanup still
+proceeds with the existing runtime protocol and cold lock; blocked raw/options
+remain untouched. The automatic policy parser cannot suppress independent
+manual work. The supervisor publishes bounded dispatch state and timestamp;
+Admin exposes this and heartbeat age separately from the actual deletion report.
+A dispatch success is not proof of deletion. The Storage overview defaults to
+expired dates, displays actual counters, active recording state, and polls
+pending work only while visible. Advanced recovery controls remain available.
+If the host runs a stale helper, missing worker, or incompatible runtime,
+the dashboard shows the missing or failed dispatch instead of claiming cleanup.
+Live filesystem access and deployment verification are still required.
