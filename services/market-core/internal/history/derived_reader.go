@@ -42,6 +42,7 @@ type DerivedReader struct {
 	store       *Store
 	resolve     HistoricalSourceResolver
 	reconstruct HistoricalReconstructor
+	utcIDs      map[string]bool // explicitly registered direct-market session policy
 	mu          sync.Mutex
 	buildKey    derivedDayKey
 	buildDone   chan struct{}
@@ -52,7 +53,19 @@ type DerivedReader struct {
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
-	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, cache: make(map[derivedDayKey]derivedDay)}
+	return NewDerivedReaderWithUTCInstruments(store, resolve, reconstruct, nil)
+}
+
+// Only direct instruments with a verified UTC session binding are admitted.
+// An unknown ticker or provider prefix is not evidence of a 24-hour calendar.
+func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor, ids map[string]bool) *DerivedReader {
+	utcIDs := make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if enabled {
+			utcIDs[id] = true
+		}
+	}
+	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay)}
 }
 
 type DerivedStats struct {
@@ -74,10 +87,10 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 		return stored, err
 	}
 	sourceTF, supported := r.resolve(target)
-	// Initial rollout is limited to the established Indian index/synthetic
-	// session family. Other providers need explicit calendar/volume parity.
+	// Indian instruments keep their existing session policy. Direct feeds
+	// use only explicitly registered UTC identities.
 	if err != nil || !supported || len(id) > 128 ||
-		!(strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
+		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
 		return stored, err
 	}
 	from, to = from.UTC(), to.UTC()
@@ -250,6 +263,9 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil
 	}
 	policy := candle.New("history-derived-read")
+	if r.utcIDs[id] {
+		policy = candle.NewWithUTCInstruments("history-derived-read", map[string]bool{id: true})
+	}
 	for _, bar := range source {
 		policy.ObserveSourceExpiry(domain.Tick{InstrumentID: id, EventTime: bar.OpenTime, SourceExpiry: bar.SourceExpiry})
 	}
