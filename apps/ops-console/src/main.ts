@@ -1650,9 +1650,12 @@ function renderActiveMarkets(available: string[], active: string[]) {
   });
 }
 
+let activeMarketsVersion: string | undefined;
 async function loadActiveMarkets() {
+  activeMarketsVersion = undefined;
   try {
     const state = await api.activeMarkets();
+    activeMarketsVersion = state.version;
     renderActiveMarkets(state.available, state.active);
   } catch (error) {
     toast((error as Error).message, true);
@@ -1710,11 +1713,14 @@ function renderCandleTimeframes(
   });
 }
 
+let candleVersion: string | undefined;
 async function loadCandleTimeframes() {
+  candleVersion = undefined;
   document.getElementById("core-recording-symbols")!.replaceChildren();
   document.querySelector<HTMLButtonElement>('#candle-core-profile')!.disabled = true;
   try {
     const state = await api.candleTimeframes();
+    candleVersion = state.version;
     renderCandleTimeframes(state.available, state.enabled, state.protected, state.defaults);
     const symbols = document.getElementById('core-recording-symbols')!;
     const disabled = new Set(state.one_second_disabled ?? []);
@@ -1787,9 +1793,12 @@ function renderChartTimeframes(
   });
 }
 
+let chartVersion: string | undefined;
 async function loadChartTimeframes() {
+  chartVersion = undefined;
   try {
     const state = await api.chartTimeframes();
+    chartVersion = state.version;
     renderChartTimeframes(state.available, state.enabled, state.candleEnabled, state.defaults);
   } catch (error) {
     toast((error as Error).message, true);
@@ -2433,7 +2442,9 @@ document.querySelector('#save-candle-timeframes')!.addEventListener('click', asy
   try {
     const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="core-recording-1s"]'));
     const disabled = inputs.length ? inputs.filter(input => !input.checked).map(input => input.value) : undefined;
-    const saved = await api.saveCandleTimeframes(selectedCandleTimeframes(), disabled);
+    if (!candleVersion) throw new Error('Reload candle settings before saving.');
+    const saved = await api.saveCandleTimeframes(selectedCandleTimeframes(), disabled, candleVersion);
+    candleVersion = undefined;
     const result = await api.service('restart');
     const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
@@ -2469,7 +2480,9 @@ document.querySelector('#save-chart-timeframes')!.addEventListener('click', asyn
     return;
   }
   try {
-    const saved = await api.saveChartTimeframes(enabled);
+    if (!chartVersion) throw new Error('Reload chart settings before saving.');
+    const saved = await api.saveChartTimeframes(enabled, chartVersion);
+    chartVersion = undefined;
     const result = await api.service('restart');
     const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
@@ -2528,7 +2541,9 @@ document.querySelector('#save-active-markets')!.addEventListener('click', async 
     return;
   }
   try {
-    const saved = await api.saveActiveMarkets(active);
+    if (!activeMarketsVersion) throw new Error('Reload market settings before saving.');
+    const saved = await api.saveActiveMarkets(active, activeMarketsVersion);
+    activeMarketsVersion = undefined;
     const result = await api.service('restart');
     const queued = result.operation?.state === 'QUEUED' || result.output.toLowerCase().includes('queued');
     toast(
