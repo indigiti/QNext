@@ -40,6 +40,14 @@ export interface Probe {
   body?: unknown;
 }
 
+export interface RuntimeOperation {
+  request_id: string;
+  action: ServiceAction;
+  state: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'UNVERIFIED';
+  requested_at: string;
+  checked_at: string;
+}
+
 export interface OpsStatus {
   release: {
     current: string | null;
@@ -50,6 +58,8 @@ export interface OpsStatus {
     ok: boolean;
     state: string;
     output?: string;
+    operation?: RuntimeOperation | null;
+    desired_state?: string;
   };
   marketCore: {
     health: Probe;
@@ -65,6 +75,7 @@ export interface OpsStatus {
     helperAvailable: boolean;
     helperPath: string;
     cronCommand: string;
+    supervisor_identity?: { state: 'MATCH' | 'MISMATCH' | 'UNVERIFIED'; checked_at: string | null };
   };
 }
 
@@ -709,7 +720,7 @@ export class OpsAPI {
     });
   }
 
-  service(action: ServiceAction): Promise<{ ok: boolean; action: string; output: string }> {
+  service(action: ServiceAction): Promise<{ ok: boolean; action: string; output: string; operation?: RuntimeOperation }> {
     return this.request(`/service/${action}`, { method: 'POST' });
   }
 
