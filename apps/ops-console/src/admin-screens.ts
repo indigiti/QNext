@@ -104,12 +104,18 @@ export function installScreenPages(grid: HTMLElement, _navigate: (route: ScreenR
 }
 
 export function syncScreenPageSections(grid: HTMLElement): void {
+  const grouped = new Map<string, HTMLElement[]>();
+  for (const card of grid.querySelectorAll<HTMLElement>(':scope > .card')) {
+    const route = card.dataset.opsView ?? '';
+    const group = grouped.get(route);
+    if (group) group.push(card);
+    else grouped.set(route, [card]);
+  }
   for (const plan of screenPlans) {
     const frame = grid.querySelector<HTMLElement>('#ops-screen-' + plan.route);
     const nav = frame?.querySelector<HTMLElement>('.ops-screen-sections');
     if (!nav) continue;
-    const cards = Array.from(grid.querySelectorAll<HTMLElement>(':scope > .card'))
-      .filter((card) => card.dataset.opsView === plan.route);
+    const cards = grouped.get(plan.route) ?? [];
     const summary: Array<{ id: string; title: string }> = [];
 
     cards.forEach((card, i) => {
