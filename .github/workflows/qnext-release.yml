@@ -296,6 +296,18 @@ jobs:
           touch "$runtime_root/run/worker-release"
           wait "$worker_pid"
           test ! -e "$runtime_root/run/intelligence-request.json"
+          # Interrupted worker with an uncertain side effect is not replayed.
+          printf '%s\n' '{"action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-request.json"
+          printf '%s\n' '{"state":"RUNNING","action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-result.json"
+          timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >/dev/null
+          test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
+          test ! -e "$runtime_root/run/intelligence-request.json"
+          python3 - "$runtime_root/run/intelligence-result.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as handle:
+              result = json.load(handle)
+          assert result["state"] == "UNVERIFIED" and result["request_id"] == "interrupted"
+          PY
           rm -rf "$runtime_root"
 
       - name: Assemble public/private release bundle
