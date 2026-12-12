@@ -815,6 +815,16 @@ export class OpsAPI {
   }
 
   async request<T>(path: string, init: RequestInit = {}, includeToken = true): Promise<T> {
+    if (init.method && init.method !== 'GET' && init.method !== 'HEAD') {
+      // A read started before a mutation cannot serve its post-mutation
+      // verification. Clear references, not the requests themselves.
+      const invalidate = () => {
+        for (const key of sharedReads.keys()) if (key.startsWith(this.base + '|')) sharedReads.delete(key);
+      };
+      invalidate();
+      try { return await this.executeRequest<T>(path, init, includeToken); }
+      finally { invalidate(); }
+    }
     if (!this.sharedTransport || !includeToken || authRejected || Object.keys(init).length !== 0 || !coalescedRoutes.has(path)) {
       return this.executeRequest<T>(path, init, includeToken);
     }
