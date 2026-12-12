@@ -47,7 +47,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     <p id="universal-directory-status" role="status" class="muted">Loading registry…</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Name</th><th>Category</th><th>Evidence</th><th>State</th><th>Manage</th></tr></thead><tbody id="universal-directory-rows"></tbody></table></div>
     <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
-    <p class="universal-note">Registered ≠ live. Candidates need adapters.</p>
+    <p class="universal-note">Registered ≠ live. Candidate entries require a certified adapter.</p>
     </div><aside class="directory-tools" aria-label="Symbol management tools"><h3>Discovery &amp; configuration</h3></aside></div>`;
   grid.prepend(section);
   const tools = section.querySelector<HTMLElement>('.directory-tools')!;
