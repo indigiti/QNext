@@ -638,4 +638,51 @@ $diagnosticText = implode("\n", $diagnostics['logLines']);
 expect(!str_contains($diagnosticText, 'secret-token'), 'diagnostics should redact bearer tokens');
 expect(!str_contains($diagnosticText, 'secret-value'), 'diagnostics should redact access tokens');
 
+// Regression: an operator editing an older snapshot must not overwrite newer
+// scoped config changes, and successful revision-checked saves preserve them.
+$before = $flatController->configSnapshot();
+$flatController->saveActiveMarkets(['active' => ['NIFTY']]);
+$after = $flatController->configSnapshot();
+expect($before['version'] !== $after['version'], 'scoped save changes config revision');
+$rejected = false;
+try {
+    $flatController->saveConfig(['expected_version' => $before['version'], 'config' => $before['config']]);
+} catch (RuntimeException $error) {
+    $rejected = str_contains($error->getMessage(), 'reload');
+}
+expect($rejected && $flatController->configSnapshot() === $after, 'stale editor must preserve newer configuration');
+$edited = $after['config'];
+$edited['workspace'] = ['chart_engine' => 'vela'];
+$flatController->saveConfig(['expected_version' => $after['version'], 'config' => $edited]);
+expect($flatController->getConfig()['active_markets'] === ['NIFTY'], 'fresh editor preserves scoped settings');
+
+// A live cron heartbeat is not proof that a command ran. Queue IDs must
+// survive page reload, duplicate commands must be rejected, and a stale
+// receipt must never be presented as success.
+$receiptRoot = $flatRoot . '/runtime-receipt-fixture';
+mkdir($receiptRoot, 0750, true);
+file_put_contents($receiptRoot . '/heartbeat', (string) time());
+file_put_contents($receiptRoot . '/desired-state', "stopped\n");
+$tracked = new ServiceControl($flatConfig->helperPath, [], $receiptRoot . '/control-request',
+    $receiptRoot . '/desired-state', $receiptRoot . '/heartbeat');
+$queued = $tracked->run('start');
+expect($queued['operation']['state'] === 'QUEUED' && $tracked->operation() === $queued['operation'], 'runtime receipt must persist');
+expect($tracked->desiredState() === 'stopped', 'queue must not claim requested state has been applied');
+$rejected = false;
+try { $tracked->run('restart'); } catch (RuntimeException) { $rejected = true; }
+expect($rejected && trim(file_get_contents($receiptRoot . '/control-request')) === 'start', 'pending command cannot be overwritten');
+$oldReceipt = $queued['operation'];
+$oldReceipt['checked_at'] = gmdate('c', time()-301);
+AtomicFile::writeJson($receiptRoot . '/control-operation.json', $oldReceipt);
+expect($tracked->operation()['state'] === 'UNVERIFIED', 'stale receipt is not a verified success');
+
+// Staged release must win over an obsolete root helper.
+$staged = $flatRoot . '/staged-release';
+mkdir($staged . '/private/deploy', 0750, true);
+file_put_contents($staged . '/private/deploy/qnext-ops-user', "#!/bin/bash\n");
+symlink($staged, $flatRoot . '/current');
+$selected = OpsConfig::fromEnvironment();
+expect(realpath($selected->helperPath) === realpath($staged . '/private/deploy/qnext-ops-user'), 'active release helper takes precedence');
+unlink($flatRoot . '/current');
+
 echo "QNext Ops API smoke: PASS\n";
