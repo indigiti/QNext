@@ -511,3 +511,9 @@ body.ops-shell-ready .diagnostics-log-wrap {
 .storage-table th { color: var(--ops-muted, #8e98aa); font-weight: 600; }
 #storage-health-notes { margin-top: 1rem; font-size: .85rem; line-height: 1.6; }
 #storage-health-summary strong { overflow-wrap: anywhere; }
+
+/* Workspace headings collapse only inactive sections; route buttons keep their identity. */
+button.ops-workspace-toggle { width:100%; text-align:left; background:transparent; border:0; cursor:pointer; color:inherit; }
+button.ops-workspace-toggle::after { content:'›'; float:right; }
+button.ops-workspace-toggle[aria-expanded="true"]::after { content:'⌄'; }
+body[data-ops-dock="collapsed"] button.ops-workspace-toggle { display:none; }
