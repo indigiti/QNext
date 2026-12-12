@@ -20,9 +20,9 @@ const researchStoreMaxOpenFiles = 8
 type JSONLStore struct {
 	root string
 
-	mu     sync.Mutex
-	files  map[string]*os.File
-	closed bool
+	mu      sync.Mutex
+	files   map[string]*os.File
+	closed  bool
 	openDay string
 }
 
