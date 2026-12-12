@@ -83,20 +83,30 @@ root.innerHTML = `
       <section class="card span-3" id="storage-health-card">
         <div class="card-head">
           <div>
-            <p class="eyebrow">File-backed persistence</p>
+            <p class="eyebrow">Data lifecycle</p>
             <h2>Storage &amp; cleanup</h2>
-            <p class="muted">Review disk usage, reclaim eligible data and protect chart history.</p>
+            <p class="muted">30-day rolling history · online recycle · protected Keep dates</p>
           </div>
-          <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>♻ Recycle older than 30 days</button>
+          <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
         </div>
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
-        <p id="recycle-storage-status" role="status" aria-live="polite">Recycle removes expired intraday candles, fully expired calendar candles, raw captures, option snapshots and expired SYN+ journals after confirmation. Keep pins, current recovery data and backups are retained.</p>
-        <details class="storage-advanced" id="storage-candle-details" open><summary>Date-wise chart history</summary>
+        <div class="storage-recycle-panel">
+          <div class="storage-recycle-head"><h3>Cleanup progress</h3><strong id="recycle-state">Checking</strong></div>
+          <div class="status-grid" id="recycle-metrics">
+            <div><span>Files removed</span><strong id="recycle-files">—</strong></div>
+            <div><span>Allocated bytes removed</span><strong id="recycle-bytes">—</strong></div>
+            <div><span>Keep history from (UTC)</span><strong id="recycle-cutoff">—</strong></div>
+            <div><span>Supervisor</span><strong id="recycle-worker">Checking</strong></div>
+          </div>
+          <p id="recycle-storage-status" role="status" aria-live="polite">Checking cleanup state…</p>
+          <p id="recycle-dispatch-status" class="muted"></p>
+        </div>
+        <details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
         <div class="card-head storage-days-heading">
           <div>
-            <p class="eyebrow">Canonical market candles only</p>
-            <h2>Manage storage by date</h2>
+            <p class="eyebrow">History inventory</p>
+            <h2>Inspect expired data</h2>
             <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
@@ -105,7 +115,7 @@ root.innerHTML = `
         </div>
         <p class="muted" id="candle-expiry-state">30-day intraday expiry requires certified activation. Date filtering is a preview.</p>
         <div class="status-grid">
-          <label>Period <select id="storage-days-period"><option value="all">All available dates</option><option value="recent">Last 30 calendar days (UTC)</option><option value="older">Older than 30 calendar days (UTC)</option><option value="custom">Custom date range (UTC)</option></select></label>
+          <label>Period <select id="storage-days-period"><option value="older" selected>Expired: older than 30 days (UTC)</option><option value="recent">Retained: last 30 days (UTC)</option><option value="all">All available dates</option><option value="custom">Custom date range (UTC)</option></select></label>
           <label>From <input type="date" id="storage-days-from" disabled/></label>
           <label>To <input type="date" id="storage-days-to" disabled/></label>
         </div>
@@ -115,6 +125,7 @@ root.innerHTML = `
         <div id="storage-days-notes" class="muted">Choose a symbol to inspect its stored dates.</div>
         <div id="storage-days-list" class="storage-table-wrap"></div>
         </details>
+        <details class="storage-advanced"><summary>Optional recording and verified research cleanup</summary>
         <div class="storage-task">
           <h3>1. Verify saved 1s / 5s / 1m candles</h3>
           <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
@@ -141,6 +152,7 @@ root.innerHTML = `
           <h3>3. Confirm results</h3><p id="policy-cleanup-result" role="status">No cleanup completed.</p>
           <div id="storage-raw-retention" class="muted" aria-live="polite">Raw capture cleanup status is loading…</div>
         </div>
+        </details>
         <p id="policy-message" role="status" aria-live="polite"></p>
         <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
         <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
@@ -1067,7 +1079,7 @@ async function loadStorageHealth(): Promise<void> {
 document.querySelector('#refresh-storage')!.addEventListener('click', () => {
   void loadStorageHealth();
   void loadStoragePolicy();
-  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) {
+  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')) {
     void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 });
@@ -1144,7 +1156,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   document.getElementById('candle-expiry-state')!.textContent =
     p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
-      : '30-day intraday expiry not enabled. Date filtering is a preview.';
+      : 'Daily automatic recycle is OFF. Manual expired-history Recycle remains available.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
   const research = maintenance.research as Record<string, unknown> | undefined;
   const job = maintenance.chart_cleanup as Record<string, unknown> | undefined;
@@ -1421,15 +1433,29 @@ function renderStorageDays(data: StorageDayInventory): void {
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
-  const upgradeRecycle = report?.scope === 'recycle' && report.state === 'WAITING_FOR_STOP' && report.include_expired_recovery !== true;
+  const upgradeRecycle = report?.scope === 'recycle' && ['WAITING_FOR_STOP', 'WAITING_FOR_WRITERS', 'RECONFIRM_REQUIRED'].includes(report.state);
   recycle.disabled = !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
-  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing expired partitions online; busy readers or incompatible writers are retried.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Expired candles and journals are removed online with the retention protocol; optional data requires recording OFF.';
-  if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
+  const dispatch = data.recycle_dispatch;
+  const isRecycle = report?.scope === 'recycle';
+  const state = isRecycle ? report.state : 'READY';
+  const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+  const labels: Record<string, string> = {READY: 'Ready', QUEUED: 'Queued', RUNNING: 'Deleting', WAITING_FOR_STOP: 'Retry available', WAITING_FOR_WRITERS: 'Writer check', RECONFIRM_REQUIRED: 'Confirm again', COMPLETED: 'Completed', COMPLETED_WITH_HELD: 'Completed with held files', FAILED: 'Needs attention'};
+  document.getElementById('recycle-state')!.textContent = labels[state] ?? state;
+  document.getElementById('recycle-files')!.textContent = String(isRecycle ? report.deleted_files ?? 0 : 0);
+  document.getElementById('recycle-bytes')!.textContent = formatStorageBytes(isRecycle ? report.reclaimed_bytes ?? 0 : 0);
+  document.getElementById('recycle-cutoff')!.textContent = isRecycle ? report.date : cutoff;
+  const heartbeat = dispatch?.heartbeat_age_seconds;
+  document.getElementById('recycle-worker')!.textContent = heartbeat == null ? 'Not observed' : heartbeat > 180 ? 'Stale heartbeat' : 'Active';
+  const dispatchLabels: Record<string, string> = {NOT_OBSERVED: 'New worker dispatch not yet observed. Check active supervisor release.', WORKER_MISSING: 'Cleanup worker missing from active release.', RUNTIME_UNAVAILABLE: 'Managed runtime unavailable.', BINARY_MISMATCH: 'Running binary differs from deployed release.', WORKER_ERROR: 'Worker exited unsuccessfully; inspect runtime diagnostics.', RUNNING: 'Worker executing.', DISPATCHED: 'Worker invoked successfully; see cleanup result.'};
+  document.getElementById('recycle-dispatch-status')!.textContent = (dispatchLabels[dispatch?.state ?? 'NOT_OBSERVED'] ?? '') + (dispatch?.checked_at ? ' Last dispatch: ' + dispatch.checked_at : '') + (isRecycle && report.checked_at ? ' Last job check: ' + report.checked_at : '');
+  recycle.textContent = upgradeRecycle ? 'Retry / confirm cleanup' : 'Recycle expired history';
+  recycleStatus.textContent = !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Previous request is waiting under the old cleanup flow. Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
+  if (report && report.scope !== 'recycle') notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
       : day.state === 'mixed' ? 'Mixed — review'
-      : day.kept ? 'Kept' : day.protected ? 'Protected' : 'Eligible';
+      : day.kept ? 'Kept' : day.date < cutoff ? 'Expired' : day.protected ? 'Retained' : 'Eligible';
     const toggle = day.state === 'active' || day.state === 'quarantined'
       ? `<button type="button" class="secondary compact" data-storage-action="keep" data-day="${day.date}" data-keep="${day.kept ? 'false' : 'true'}">${day.kept ? 'Unkeep' : 'Keep'}</button>`
       : '';
@@ -2613,7 +2639,7 @@ function refreshStorageOnEntry(): void {
   if (view === 'storage') {
     void loadStorageHealth();
     void loadStoragePolicy();
-    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
@@ -2634,6 +2660,23 @@ async function bootstrapAuthenticatedAdmin() {
   await probeBrowserStream();
 }
 
+let recyclePolling = false;
+window.setInterval(async () => {
+  if (recyclePolling || storageMutationPending || !cleanupVisible() || !latestStorageInventory?.manual_pending) return;
+  recyclePolling = true;
+  const generation = storageReadGeneration;
+  const previous = latestStorageInventory.manual_remove;
+  try {
+    const data = await api.storageDays(latestStorageInventory.symbol ?? undefined);
+    if (generation !== storageReadGeneration || storageMutationPending || !cleanupVisible()) return;
+    renderStorageDays(data);
+    if (previous?.deleted_files !== data.manual_remove?.deleted_files || previous?.state !== data.manual_remove?.state) void loadStorageHealth();
+  } catch {
+    // Explicit refresh remains available; avoid overlapping polling requests.
+  } finally {
+    recyclePolling = false;
+  }
+}, 15000);
 let marketOverviewPending = false;
 window.setInterval(async () => {
   if (marketOverviewPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'market' || document.body.dataset.marketScope !== 'india') return;
