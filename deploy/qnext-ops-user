@@ -798,9 +798,6 @@ reconcile() {
 
   # User runtime requests take precedence over maintenance workloads.
   if process_control_request; then return; fi
-  process_intelligence_request
-  process_intelligence_lab_request
-  process_intelligence_lab_shadow_inbox
 
   desired="$(tr -d '\r\n' < "$DESIRED_STATE" 2>/dev/null || true)"
   case "$desired" in
@@ -837,6 +834,9 @@ reconcile() {
       ;;
     stopped|"")
       stop_service
+      if ! is_running && ! collector_running && [[ -n "$BINARY" && -x "$BINARY" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
+        nice -n 19 timeout -k 5s 30s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" "$BINARY" >/dev/null 2>&1 || true
+      fi
       if ! is_running && ! collector_running && [[ -d "$PAYLOAD_PRIVATE/intelligence/qnext_intelligence" ]]; then
         PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.automatic_cleanup "$PRIVATE_ROOT" >/dev/null 2>&1 || true
       fi
@@ -849,9 +849,6 @@ reconcile() {
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]]; then
         nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" >/dev/null 2>&1 || true
       fi
-      if ! is_running && ! collector_running && [[ -n "$BINARY" && -x "$BINARY" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
-        nice -n 19 timeout -k 5s 30s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" "$BINARY" >/dev/null 2>&1 || true
-      fi
       ;;
     *)
       echo "invalid desired state: $desired" >&2
@@ -859,6 +856,10 @@ reconcile() {
       stop_service
       ;;
   esac
+  # Confirmed storage work and runtime checks precede optional model workloads.
+  process_intelligence_request
+  process_intelligence_lab_request
+  process_intelligence_lab_shadow_inbox
 }
 
 action="${1:-}"
