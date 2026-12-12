@@ -572,7 +572,7 @@ export class OpsAPI {
     return this.request<Record<string, unknown>>('/config');
   }
 
-  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch'>> {
+  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch' | 'manual_actions_enabled' | 'actions_enabled'>> {
     return this.request('/storage-operation');
   }
 
