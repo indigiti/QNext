@@ -405,3 +405,84 @@ func TestOneSecondUnhealthyClockDoesNotFillGap(t *testing.T) {
 		t.Fatalf("unhealthy source must not fabricate 1s candles: %+v err=%v", bars, err)
 	}
 }
+
+func TestDirectDerivedOnlyPersistencePreservesLiveAndHistory(t *testing.T) {
+	store := history.New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	ids := map[string]bool{id: true}
+	p, err := New(candle.NewWithUTCInstruments("fixture", ids), syncHistoryWriter{store: store}, []string{"1s", "5s", "15s", "30s", "1m", "2m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableDerivedOnlyPersistence(day); err != nil {
+		t.Fatal(err)
+	}
+	start := day.Add(12 * time.Hour)
+	live := map[string]domain.Bar{}
+	for i := 0; i <= 24; i++ {
+		at := start.Add(time.Duration(i) * 5 * time.Second)
+		bars, err := p.ApplyTick(domain.Tick{InstrumentID: id, Provider: "fixture",
+			EventTime: at, ReceivedTime: at, Price: float64(100 + i), Quantity: 2,
+			Sequence: uint64(i + 1), Quality: domain.QualityGood})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bar := range bars {
+			if bar.Final && bar.OpenTime.Equal(start) {
+				live[bar.Timeframe] = bar
+			}
+		}
+	}
+	for _, tf := range []string{"1s", "5s", "1m"} {
+		bars, err := store.LoadDay(id, tf, day)
+		if err != nil || len(bars) == 0 {
+			t.Fatalf("canonical persistence missing: %s %v", tf, err)
+		}
+	}
+	reader := history.NewDerivedReaderWithUTCInstruments(store, HistoricalSourceTimeframe, ReconstructClosedIntraday, ids)
+	if err := reader.EnableUTCPartialTargetsFrom(day); err != nil {
+		t.Fatal(err)
+	}
+	for _, tf := range []string{"15s", "30s", "2m"} {
+		persisted, err := store.LoadDay(id, tf, day)
+		if err != nil || len(persisted) != 0 {
+			t.Fatalf("unexpected derived persistence: %s %d %v", tf, len(persisted), err)
+		}
+		got, err := reader.LoadRange(id, tf, start, start.Add(time.Second))
+		want, ok := live[tf]
+		if !ok || err != nil || len(got) != 1 || !historicalBarEqual(want, got[0]) {
+			t.Fatalf("live and reconstructed %s differ: live=%+v history=%+v err=%v", tf, want, got, err)
+		}
+	}
+	// Preserve an explicit fallback correction on a mixed cutover day.
+	corrected := live["15s"]
+	corrected.Revision = 1
+	corrected.Corrected = true
+	corrected.Close = 101
+	if err := p.persistFinal(corrected); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.LoadRange(id, "15s", start, start.Add(30*time.Second))
+	if err != nil || len(got) != 2 || got[0].Revision != 1 || got[0].Close != 101 || got[1].Revision != 0 {
+		t.Fatalf("fallback correction must coexist with reconstructed missing buckets: %+v %v", got, err)
+	}
+}
+
+func TestDerivedOnlyPersistenceRequiresCanonicalSources(t *testing.T) {
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	p, err := New(candle.New("fixture"), nil, []string{"5s", "15s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnableDerivedOnlyPersistence(day) == nil {
+		t.Fatal("cutover without canonical minute accepted")
+	}
+	p, err = New(candle.New("fixture"), nil, []string{"1m", "15s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnableDerivedOnlyPersistence(day.Add(time.Minute)) == nil {
+		t.Fatal("non-UTC-day cutover accepted")
+	}
+}
