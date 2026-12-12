@@ -20,6 +20,18 @@ describe('Admin operational foundation', () => {
     expect(await api.saveConfig(snapshot.config, snapshot.version)).toEqual({ saved: true });
   });
 
+  it('joins concurrent default telemetry requests but never caches or joins writes', async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal('fetch', fetcher);
+    const a = new OpsAPI(), b = new OpsAPI();
+    await Promise.all([a.status(), b.status()]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await a.status();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await Promise.all([a.service('start'), b.service('start')]);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
   it('packages every pretty-route destination and preserves aliases', () => {
     const router = readFileSync(new URL('../src/admin-router.ts', import.meta.url), 'utf8');
     const materialize = readFileSync(new URL('../scripts/materialize-routes.mjs', import.meta.url), 'utf8');
