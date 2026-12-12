@@ -274,3 +274,41 @@ func TestDerivedReaderUTCGapsDoNotInventCandles(t *testing.T) {
 		t.Fatalf("gap must not be filled or suppress complete adjacent buckets: %+v %v", bars, err)
 	}
 }
+
+func TestDerivedReaderWaitsForDistinctConcurrentDay(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	started, release := make(chan struct{}), make(chan struct{})
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			if target == "5m" {
+				close(started)
+				<-release
+			}
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	first, second := make(chan int, 1), make(chan int, 1)
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+		first <- len(bars)
+	}()
+	<-started
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "3m", day, day.Add(24*time.Hour))
+		second <- len(bars)
+	}()
+	// The distinct request must not immediately return empty while the
+	// first builder owns the slot. Release it before the 500ms deadline.
+	select {
+	case count := <-second:
+		close(release)
+		<-first
+		t.Fatalf("distinct request returned early: %d", count)
+	case <-time.After(20 * time.Millisecond):
+		close(release)
+	}
+	if a, b := <-first, <-second; a != 75 || b != 125 {
+		t.Fatalf("distinct reconstruction: %d %d", a, b)
+	}
+}
