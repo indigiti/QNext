@@ -200,7 +200,14 @@ def main():
                     # another specialist route's top-level cards.
                     assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, view
                     assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, view
+                navigate("indicators")
+                expect(page.locator("#indicator-lab-host iframe")).to_have_count(0)
+                page.route("**/qnext/?indicator_lab=1", lambda r: r.fulfill(content_type="text/html", body="<h1>Fixture chart</h1>"))
+                page.locator("#indicator-lab-open").click()
+                expect(page.locator("#indicator-lab-host iframe")).to_have_count(1)
+                expect(page.locator("#indicator-lab-host iframe")).to_have_attribute("src", "/qnext/?indicator_lab=1")
                 navigate("candles")
+                expect(page.locator("#indicator-lab-host iframe")).to_have_count(0)
                 expect(page.locator('#candle-timeframes-grid input[value="5s"]')).to_have_count(1)
                 expect(page.locator('#candle-timeframes-grid input[value="5s"]')).to_be_disabled()
                 expect(page.locator('#candle-timeframes-grid input[value="1m"]')).to_be_disabled()

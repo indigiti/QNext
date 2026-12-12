@@ -92,14 +92,6 @@ function carryEligible(feed: FeedStatus, instrumentID: string): boolean {
     && providerAge <= 8_000;
 }
 
-function patchMarketClockLabel(): void {
-  document.querySelectorAll<HTMLElement>('#live-observability strong').forEach((element) => {
-    if (element.textContent?.trim() === 'MARKET CLOCK') {
-      element.textContent = 'MARKET DATA CLOCK';
-    }
-  });
-}
-
 function ensurePanel(): HTMLDivElement | null {
   const card = document.querySelector<HTMLElement>('#market-candle-health');
   if (!card) return null;
@@ -204,7 +196,6 @@ function render(feed: FeedStatus): void {
 }
 
 async function refresh(): Promise<void> {
-  patchMarketClockLabel();
   try {
     render(await readLiveFeed<FeedStatus>());
   } catch (error) {
@@ -223,4 +214,3 @@ async function refresh(): Promise<void> {
 const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
 document.querySelector('#market-candle-health')?.addEventListener('toggle', () => { if (candleDetailsOpen()) void refresh(); });
 pollPage('market', 5000, async () => { if (candleDetailsOpen()) await refresh(); });
-window.setInterval(patchMarketClockLabel, 1_000);

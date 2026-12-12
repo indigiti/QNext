@@ -371,7 +371,7 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
 
   panel.innerHTML = `
     <div class="feed-provider-card">
-      <div class="line"><strong>MARKET CLOCK</strong>${stateBadge(marketHealthy, marketHealthy ? 'LIVE' : 'STALE')}</div>
+      <div class="line"><strong>MARKET DATA CLOCK</strong>${stateBadge(marketHealthy, marketHealthy ? 'LIVE' : 'STALE')}</div>
       <div class="feed-kv"><span>Market age</span><strong>${duration(marketAge)}</strong></div>
       <div class="feed-kv"><span>Trade age</span><strong>${duration(tradeAge)}</strong></div>
       <div class="feed-kv"><span>Processing lag</span><strong>${duration(processingLag)}</strong></div>
