@@ -36,8 +36,9 @@ type Config struct {
 	// NSEOneMinute enables a small, explicitly selected stock/index history
 	// watchlist. These entries never activate SYN/SYN+, derivatives or live
 	// broker subscriptions; candles are sourced from Upstox 1m history.
-	NSEOneMinute  []NSEMinuteSymbol `json:"nse_1m_symbols,omitempty"`
-	ActiveMarkets []string          `json:"active_markets,omitempty"`
+	NSEOneMinute     []NSEMinuteSymbol `json:"nse_1m_symbols,omitempty"`
+	NSEMinuteEnabled *bool             `json:"nse_1m_enabled,omitempty"`
+	ActiveMarkets    []string          `json:"active_markets,omitempty"`
 
 	// Legacy single-market fields are retained for backwards compatibility
 	// with already-deployed q1-market.json files.
@@ -51,6 +52,19 @@ type NSEMinuteSymbol struct {
 	Symbol      string `json:"symbol"`
 	Name        string `json:"name"`
 	ProviderKey string `json:"provider_key"`
+}
+
+// An explicit host disable is a safety override. Otherwise the operator's
+// saved selection takes precedence; legacy deployments keep their opt-in.
+func (c Config) MinuteWatchlistEnabled(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "0" {
+		return false
+	}
+	if c.NSEMinuteEnabled != nil {
+		return *c.NSEMinuteEnabled
+	}
+	return host == "1"
 }
 
 func (s NSEMinuteSymbol) InstrumentID() string {
