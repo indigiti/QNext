@@ -118,11 +118,33 @@ def main():
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 page.route("**/admin/api/index.php?*", api)
                 page.route("**/qnext/api/v1/**", lambda r: r.fulfill(status=503, json={"error": "Fixture offline"}))
+                page.route("**/qnext/api/v1/symbols/", lambda r: r.fulfill(json={"symbols": [
+                    {"instrument_id": "NSE:NIFTY50", "ticker": "NIFTY", "exchange": "NSE", "type": "index"},
+                    {"instrument_id": "QNEXT:NIFTY-SYN+", "ticker": "NIFTY-SYN+", "exchange": "QNEXT", "synthetic": True},
+                    {"instrument_id": "OKX:XAU-USDT-SWAP", "ticker": "XAU-USDT-SWAP", "exchange": "OKX", "type": "futures"}
+                ]}))
+                page.route("**/qnext/api/v1/feed-status/", lambda r: r.fulfill(json={
+                    "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": "GOOD",
+                        "last_event_time_ms": 1797033600000}}, "runtime": {"history": {"persistence": {"pending": 0}}}}
+                }))
                 page.route("**/qnext/qnext-release.json", lambda r: r.fulfill(json={"version": "fixture", "commit": "fixture"}))
                 page.goto(origin + "/qnext/admin/dashboard/")
                 expect(page.locator("body")).to_have_attribute("data-ops-view", "dashboard")
                 expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(8)
                 expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(21)
+
+                # Real browser geometry, not a selector-only CSS contract.
+                def assert_full_width(selector):
+                    bounds = page.locator(selector).bounding_box()
+                    grid = page.locator("#ops-content-grid").bounding_box()
+                    assert bounds and grid and bounds["width"] >= grid["width"] * 0.90, (selector, bounds, grid)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+
+                expect(page.locator("#universal-symbol-count")).to_have_text("3")
+                expect(page.locator("#universal-market-activity")).to_contain_text("NSE:NIFTY50")
+                expect(page.locator("#universal-pending")).to_have_text("0")
+                assert_full_width("#ops-dashboard-card")
+
 
                 def navigate(view):
                     target = page.locator(f'#ops-sidebar [data-ops-nav="{view}"]')
@@ -166,6 +188,18 @@ def main():
                              "jobs", "audit", "diagnostics", "settings", "security", "dashboard"]:
                     navigate(view)
                 navigate("symbols")
+                expect(page.locator("#universal-directory-rows")).to_contain_text("NSE:NIFTY50")
+                for width in [1440, 1920, 1024, 390]:
+                    page.set_viewport_size({"width": width, "height": 1000})
+                    assert_full_width("#universal-market-directory")
+                    left = page.locator(".directory-registry").bounding_box()
+                    right = page.locator(".directory-tools").bounding_box()
+                    assert left and right
+                    if width >= 1440:
+                        assert right["x"] > left["x"] + left["width"] - 2
+                    else:
+                        assert right["y"] >= left["y"] + left["height"] - 2
+                page.set_viewport_size({"width": 1440, "height": 1000})
                 panel = page.locator("#indian-instrument-search")
                 panel.locator("summary").click()
                 expect(panel.locator('[data-minute="enabled"]')).to_be_enabled()
