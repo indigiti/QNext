@@ -90,3 +90,46 @@ receipts, configuration conflicts, storage worker execution and live
 market continuity. Remaining AD01–AD06 gaps and AD07–AD15 are not
 certified by this increment. Do not redesign Vela or change SYN/SYN+
 calculations. Preserve existing auth and DigiOps deployment structure.
+
+## Reconstruction continuation (AD07–AD15)
+
+- AD01: 21 route inventory and route packaging; exhaustive per-control inventory still open.
+- AD02: selected helper and binary identity, flat deployment pointer precedence fixed;
+  live cron migration and end-to-end release parity remain unverified.
+- AD03: tracked runtime commands and a common read-only view of existing
+  runtime, storage, repair, Quant and Lab receipts; other domain command
+  submission and execution contracts remain distinct.
+- AD04: revision-checked full config, workspace, active-market, candle and
+  chart settings in the browser; independent stores and legacy clients remain.
+- AD05: shared client for migrated panels; auth gate/recovery and other
+  specialist fetchers remain separate. No mutation replay on timeout.
+- AD06: shared visibility-aware scheduler for Runtime, Quant, Lab, Storage,
+  market overview, SYN+, observability and canonical health; storage polling
+  uses a lightweight receipt and scans only after progress changes. Editors
+  load on route selection; several specialist polling paths remain.
+- AD07: eight collapsible workspace groups using existing route IDs and
+  controls. Existing CSS layers and DOM mounting architecture are not fully
+  consolidated.
+- AD08: existing market/direct-feed management preserved; no claim of new
+  universal exchange or provider activation. Unsupported catalog entries are
+  not actionable.
+- AD09: revision-checked recording/display forms, lightweight cleanup receipts
+  and existing repair controls; exclusive 1s/5s/1m persistence and actual
+  physical online deletion remain separate host certification requirements.
+- AD10: SYN+ shared API and scoped refresh; no pricing or feed change.
+- AD11: existing indicator library and intelligence panels preserved, scoped
+  reads and common job evidence; specialist workspace reconstruction remains.
+- AD12: Command Centre links to runtime and job receipts; operations view links
+  to the owning controls; direct release controls gated by capability.
+  Audit remains API response evidence, not a full execution audit.
+- AD13: CSRF delegation, stale config and actual shell receipt tests; broader
+  security review pending.
+- AD14: packaged Chromium fixture checks all routes and selected actions,
+  including restart queue/completion, direct-deployment disabled controls
+  and confirmed Recycle without Stop. Test-only Playwright dependency.
+  This is not full live end-to-end coverage of every action.
+- AD15: exact-head CI, existing size/performance budgets and authenticated
+  staging evidence are release gates. No live deployment claimed.
+
+All changes remain on PR #270 pending CI. No host actions are performed
+by the browser fixture; actual backend behavior is tested separately.
