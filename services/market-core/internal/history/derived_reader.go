@@ -346,7 +346,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	if utc {
 		// Reject unsupported volume units and non-final-quality inputs per
 		// bucket, not per day. A gap must not suppress unrelated valid bars.
-		filtered := make([]domain.Bar, 0, len(source))
+		filtered := source[:0]
 		for _, bar := range source {
 			if (bar.Quality == domain.QualityGood || bar.Quality == domain.QualityRecovered) &&
 				(bar.VolumeSource == "" || (strings.EqualFold(bar.AuthorityProvider, "okx") &&
