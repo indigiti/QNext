@@ -38,6 +38,11 @@ final class AtomicFile
 
     public static function writeSecrets(string $path, array $secrets): array
     {
+        return self::withLock($path, fn (): array => self::writeSecretsUnlocked($path, $secrets));
+    }
+
+    private static function writeSecretsUnlocked(string $path, array $secrets): array
+    {
         $allowed = [
             'UPSTOX_ACCESS_TOKEN',
             'DHAN_CLIENT_ID',
