@@ -186,7 +186,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           colors: result.trend.map((trend) => trend > 0 ? upFill : downFill),
         };
 
-        const barColors: IndicatorModel['barColors'] = [];
+        const barColors: NonNullable<IndicatorModel['barColors']> = [];
         if (settings.colorBars) {
           for (let i = 0; i < bars.length; i++) {
             const trend = result.trend[i] ?? 0;
@@ -227,67 +227,65 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         };
 
         // Diagnostic contexts are rarely requested during live rendering.
-        // Capture immutable calculation results and rendered timestamps, not
+        // Capture immutable calculation results and copied timestamps, not
         // the mutable provider bar array. Build the nine arrays at most once.
+        const times = bars.map(bar => bar.time);
         materializePlots = () => ({
-            EMA: emaSeries.points.map((point) => ({
-              time: point.time,
-              value: point.value,
-            })),
-            PRICE: emaSeries.points.map((bar, index) => ({
-              time: bar.time,
+            EMA: times.map((time, index) => ({ time, value: result.ema[index] ?? null })),
+            PRICE: times.map((time, index) => ({
+              time,
               value: result.source[index] ?? null,
             })),
-            ATR: emaSeries.points.map((bar, index) => ({
-              time: bar.time,
+            ATR: times.map((time, index) => ({
+              time,
               value: result.atr[index] ?? null,
             })),
-            STDDEV: emaSeries.points.map((bar, index) => ({
-              time: bar.time,
+            STDDEV: times.map((time, index) => ({
+              time,
               value: result.stddev[index] ?? null,
             })),
-            TREND: emaSeries.points.map((bar, index) => ({
-              time: bar.time,
+            TREND: times.map((time, index) => ({
+              time,
               value: result.trend[index] ?? 0,
             })),
-            EMA_DISTANCE_PCT: emaSeries.points.map((bar, index) => {
+            EMA_DISTANCE_PCT: times.map((time, index) => {
               const price = result.source[index];
               const ema = result.ema[index];
               return {
-                time: bar.time,
+                time,
                 value:
                   price !== undefined && ema !== undefined && ema !== 0
                     ? (price / ema) - 1
                     : null,
               };
             }),
-            EMA_SLOPE_PCT: emaSeries.points.map((bar, index) => {
+            EMA_SLOPE_PCT: times.map((time, index) => {
               const current = result.ema[index];
               const previous = index > 0 ? result.ema[index - 1] : undefined;
               return {
-                time: bar.time,
+                time,
                 value:
                   current !== undefined && previous !== undefined && previous !== 0
                     ? (current / previous) - 1
                     : null,
               };
             }),
-            ATR_PCT: emaSeries.points.map((bar, index) => {
+            ATR_PCT: times.map((time, index) => {
               const price = result.source[index];
               const atr = result.atr[index];
               return {
-                time: bar.time,
+                time,
                 value:
                   price !== undefined && price !== 0 && atr !== null && atr !== undefined
                     ? atr / price
                     : null,
               };
             }),
-            STDDEV_PCT: emaSeries.points.map((bar, index) => {
+            STDDEV_PCT: times.map((time, index) => {
               const ema = result.ema[index];
               const stddev = result.stddev[index];
               return {
-                time: bar.time,
+                time,
                 value:
                   ema !== undefined && ema !== 0 && stddev !== null && stddev !== undefined
                     ? stddev / ema
