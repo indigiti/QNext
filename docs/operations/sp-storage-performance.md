@@ -136,3 +136,19 @@ to twelve optional dataset/dates and 32 candle symbol/days, with cumulative
 file/allocated-byte reporting, fixed cutoff and held-day reporting. Failed or
 interrupted requests require inspection and explicit retry. This is not online
 cleanup certification, automatic expiry activation or proof of live disk savings.
+
+### Recycle scheduling while running
+
+The running supervisor now dispatches the confirmed Recycle queue under its
+existing lifecycle lock. Raw and optional option-snapshot deletion is limited
+to four dataset/dates per pass, after managed PID/executable/storage-root,
+startup environment and live feed-status checks prove the relevant writers
+OFF. Recheck before unlink; use the existing archive and storage locks and
+file identity/age/Keep gates. No live service is stopped. An unavailable or
+ON writer is reported as WAITING_FOR_WRITERS. Once optional data is handled,
+WAITING_FOR_STOP explicitly identifies the remaining candle cleanup. Existing
+24-hour request TTL remains; expired requests require a new confirmation.
+Inventory coalesces refresh to 60 seconds after a recorded removal (otherwise
+15 minutes). This does not certify unmanaged external writers, online candle
+recovery locks, or automatic expiry. Actual reclaimed space requires host
+verification. Existing scope exclusions remain unchanged.
