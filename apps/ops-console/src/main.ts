@@ -258,6 +258,7 @@ root.innerHTML = `
           <button id="nifty-only" class="secondary">NIFTY only</button>
           <button id="enable-all-markets" class="secondary">Enable all</button>
           <button id="save-active-markets">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span id="active-markets-note" class="muted">At least one market must remain active.</span>
         </div>
       </section>
@@ -351,6 +352,7 @@ root.innerHTML = `
           <button id="candle-defaults" class="secondary">Use defaults</button>
           <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
           <button id="save-candle-timeframes">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span class="muted">Preset adds 1s/5s/1m without changing markets, retention or chart visibility.</span>
         </div>
       </section>
@@ -368,6 +370,7 @@ root.innerHTML = `
         <div class="actions">
           <button id="chart-defaults" class="secondary">Use defaults</button>
           <button id="save-chart-timeframes">Save settings</button>
+          <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
           <span class="muted">Hiding an interval does not stop recording.</span>
         </div>
       </section>
@@ -2586,6 +2589,12 @@ document.querySelector('#save-active-markets')!.addEventListener('click', async 
   } catch (error) {
     toast((error as Error).message, true);
   }
+});
+document.querySelectorAll<HTMLButtonElement>('[data-open-runtime]').forEach(button => {
+  button.addEventListener('click', () => {
+    document.querySelector<HTMLButtonElement>('[data-ops-nav="runtime"]')?.click();
+    toast('Use Restart in System Health to apply saved configuration. Verify the operation receipt.');
+  });
 });
 document.querySelector('#copy-cron')!.addEventListener('click', async () => {
   const command = document.querySelector<HTMLElement>('#cron-command')!.textContent?.trim() ?? '';
