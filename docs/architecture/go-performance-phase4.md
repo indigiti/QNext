@@ -71,3 +71,5 @@ Do not add server and browser percentile numbers to claim end-to-end latency:
 the correct next step for absolute tick-to-paint latency requires synchronized
 clocks, a sampled correlation ID and actual paint timing. This release makes
 the current server and browser segments directly measurable instead.
+
+The compact runtime profiler retains token-protected loopback CPU, heap, allocation, goroutine, mutex, block, thread-create, execution trace, command-line and GET symbol endpoints. The index is plain text. CPU/trace captures are bounded to 1–60 seconds and end on disconnect. Named profiles are cumulative snapshots; the generic HTTP profiler's delta query is deliberately unsupported. Capture separate snapshots and compare them offline. Production profiling remains explicitly opt-in. No default HTTP mux registration.
