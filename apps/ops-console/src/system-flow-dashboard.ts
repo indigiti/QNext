@@ -26,8 +26,7 @@ let releaseManifest: ReleaseManifest | undefined;
 let opsStatus: OpsStatus | undefined;
 let identityAt = 0;
 let identityAttempt = 0;
-const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase, fetcher: (input, init) =>
-  fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }) });
+const certificationAPI = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase });
 
 export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
