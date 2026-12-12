@@ -134,6 +134,25 @@ func (s *Store) AppendBar(bar domain.Bar) error {
 	return nil
 }
 
+// MaxRecoveryBatch bounds the temporary encoded write buffer during REST repair.
+const MaxRecoveryBatch = 256
+
+// AppendRecoveryBatch acknowledges only durable same-file records. Validate the
+// entire bounded batch before writing; retain the existing retention and lock
+// checks and update the current-day cache only after a successful fsync.
+func (s *Store) AppendRecoveryBatch(bars []domain.Bar) error {
+	if len(bars) > MaxRecoveryBatch {
+		return errors.New("history recovery batch exceeds bound")
+	}
+	if err := s.appendSameFileBatch(bars); err != nil {
+		return err
+	}
+	for _, bar := range bars {
+		s.observeBar(bar)
+	}
+	return nil
+}
+
 func (s *Store) appendBarDisk(bar domain.Bar) error {
 	return s.appendSameFileBatch([]domain.Bar{bar})
 }
