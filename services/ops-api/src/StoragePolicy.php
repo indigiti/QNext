@@ -15,6 +15,7 @@ final class StoragePolicy
         return [
             'schema' => 'QNEXT.STORAGE.POLICY/1',
             'raw_days' => null,
+            'online_recycle_daily' => false,
             'raw_capture' => 'inherit',
             'option_sampling' => 'inherit',
             'archive_enabled' => false,
@@ -43,6 +44,7 @@ final class StoragePolicy
             || !in_array($value['raw_days'], [null, 0, 7, 15, 30, 90], true)
             || !in_array($value['raw_capture'], ['inherit', 'off', 'on'], true)
             || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s', 'off'], true)
+            || !is_bool($value['online_recycle_daily'])
             || !is_bool($value['archive_enabled'])
             || !is_bool($value['research_auto_retire'])
             || !in_array($value['chart_cleanup'], ['off', 'verify', 'local', 'external'], true)
@@ -78,7 +80,7 @@ final class StoragePolicy
         return self::validate($data);
     }
 
-    public function save(array $data, bool $actionsEnabled): array
+    public function save(array $data, bool $actionsEnabled, bool $manualActionsEnabled = false): array
     {
         $confirm = $data['confirm'] ?? null;
         unset($data['confirm']);
@@ -91,6 +93,9 @@ final class StoragePolicy
             || $value['quant_quarantine_days'] !== null || $value['lab_quarantine_days'] !== null)
             && !$actionsEnabled) {
             throw new RuntimeException('retention changes require enabled storage actions and explicit confirmation');
+        }
+        if ($value['online_recycle_daily'] && !$manualActionsEnabled) {
+            throw new RuntimeException('Daily recycle requires enabled manual storage actions and explicit confirmation.');
         }
         $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
         if (in_array($value['chart_cleanup'], ['local', 'external'], true)) {

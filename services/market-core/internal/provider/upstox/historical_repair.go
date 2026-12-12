@@ -14,6 +14,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 	"github.com/indigiti/QNext/services/market-core/internal/volumeledger"
 )
 
@@ -139,6 +140,9 @@ func (r *HistoricalRepairer) Repair(
 		0, 0, 0, 0, location,
 	).AddDate(0, 0, -(request.Days - 1))
 	from := localStart.UTC()
+	if retention.Enabled() && from.Before(retention.Cutoff(current)) {
+		from = retention.Cutoff(current)
+	}
 	to := current
 
 	selected, err := r.selectMarkets(request.Markets)
@@ -477,6 +481,9 @@ func (r *HistoricalRepairer) repairBarsWithVolumePolicy(
 ) (HistoricalRepairCounts, bool, error) {
 	filtered := make([]domain.Bar, 0, len(candidates))
 	for _, candidate := range candidates {
+		if retention.Enabled() && retention.FullyExpired(candidate.Timeframe, candidate.OpenTime, time.Now()) {
+			continue
+		}
 		if candidate.CloseTime.After(from) && !candidate.CloseTime.After(to) {
 			filtered = append(filtered, candidate)
 		}

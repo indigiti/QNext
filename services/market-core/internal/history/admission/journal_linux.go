@@ -19,8 +19,10 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 const (
@@ -233,6 +235,9 @@ func (j *Journal) usable() error {
 // fsync. A publication whose durability is ambiguous latches the journal;
 // restart validation is required, not blind admission of a later record.
 func (j *Journal) Admit(bar domain.Bar) error {
+	if retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+		return errors.New("admission outside rolling retention")
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := j.usable(); err != nil {
@@ -303,8 +308,12 @@ func (j *Journal) ReplayOne(apply func(domain.Bar) error) (bool, error) {
 		j.failed = err
 		return false, err
 	}
-	if err := apply(bar); err != nil {
-		return false, err
+	// An expired admitted record is intentionally retired, not replayed into
+	// a deleted partition. All retained records still require durable apply.
+	if !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+		if err := apply(bar); err != nil {
+			return false, err
+		}
 	}
 	if err := os.Remove(filepath.Join(j.root, filename(seq))); err != nil {
 		j.failed = err

@@ -9,6 +9,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/observability"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 type persistRequest struct {
@@ -29,6 +30,7 @@ type AsyncWriter struct {
 
 	enqueued       atomic.Uint64
 	writes         atomic.Uint64
+	expired        atomic.Uint64
 	durableBatches atomic.Uint64
 	batchedRecords atomic.Uint64
 	errors         atomic.Uint64
@@ -45,6 +47,7 @@ type PersistenceStats struct {
 	Pending        uint64 `json:"pending"`
 	Enqueued       uint64 `json:"enqueued"`
 	Writes         uint64 `json:"writes"`
+	Expired        uint64 `json:"expired"`
 	DurableBatches uint64 `json:"durable_batches"`
 	BatchedRecords uint64 `json:"batched_records"`
 	Errors         uint64 `json:"errors"`
@@ -210,6 +213,10 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 		return err
 	}
 
+	if retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+		return ErrHistoryExpired
+	}
+
 	// Fast rejection even when a previously accepted submission is blocked.
 	select {
 	case <-w.closing:
@@ -296,6 +303,10 @@ drain:
 func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 	for {
 		if err := w.batchFn(bars); err != nil {
+			if retention.Enabled() && errors.Is(err, ErrHistoryExpired) && retention.FullyExpired(bars[0].Timeframe, bars[0].OpenTime, time.Now()) {
+				w.expired.Add(uint64(len(bars)))
+				return
+			}
 			w.recordWriteError(err)
 			time.Sleep(100 * time.Millisecond)
 			continue
@@ -312,6 +323,10 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 func (w *AsyncWriter) persist(request persistRequest) {
 	for {
 		if err := w.writeFn(request.bar); err != nil {
+			if retention.Enabled() && errors.Is(err, ErrHistoryExpired) && retention.FullyExpired(request.bar.Timeframe, request.bar.OpenTime, time.Now()) {
+				w.expired.Add(1)
+				return
+			}
 			w.recordWriteError(err)
 			time.Sleep(100 * time.Millisecond)
 			continue
@@ -390,9 +405,10 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 	}
 	enqueued := w.enqueued.Load()
 	writes := w.writes.Load()
+	expired := w.expired.Load()
 	pending := uint64(0)
-	if enqueued > writes {
-		pending = enqueued - writes
+	if enqueued > writes+expired {
+		pending = enqueued - writes - expired
 	}
 	lastQueued := w.lastQueuedAtMS.Load()
 	lastFlush := w.lastFlushAtMS.Load()
@@ -417,6 +433,7 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		Pending:        pending,
 		Enqueued:       enqueued,
 		Writes:         writes,
+		Expired:        expired,
 		DurableBatches: w.durableBatches.Load(),
 		BatchedRecords: w.batchedRecords.Load(),
 		Errors:         w.errors.Load(),

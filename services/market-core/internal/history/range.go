@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([]domain.Bar, error) {
@@ -21,6 +22,10 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
 	var result []domain.Bar
 	for day.Before(to) {
+		unlock, lockErr := retention.LockClosed(s.root, day, time.Now())
+		if lockErr != nil {
+			return nil, lockErr
+		}
 		var bars []domain.Bar
 		var err error
 		next := day.AddDate(0, 0, 1)
@@ -38,6 +43,7 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		} else {
 			bars, err = s.loadDayDisk(instrumentID, timeframe, day)
 		}
+		unlock()
 		if err != nil {
 			return nil, err
 		}

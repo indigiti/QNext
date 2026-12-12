@@ -113,6 +113,7 @@ export interface FullStorageInventory {
   expired_raw_preview: StorageInventoryCount & { keep_days: number; cutoff_utc: string };
 }
 export interface StoragePolicy {
+  online_recycle_daily?: boolean;
   schema: 'QNEXT.STORAGE.POLICY/1';
   raw_days: number | null;
   raw_capture?: 'inherit' | 'off' | 'on';

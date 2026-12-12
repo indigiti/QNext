@@ -18,7 +18,7 @@ import tempfile
 import time
 import uuid
 
-DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit",
+DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit", "online_recycle_daily": False,
            "option_sampling": "inherit", "archive_enabled": False,
            "archive_after_days": 7, "research_auto_retire": False, "chart_cleanup": "off", "chart_cleanup_run": "", "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
@@ -48,6 +48,7 @@ def policy(root):
             or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
             or p["raw_capture"] not in ("inherit", "off", "on")
             or p["option_sampling"] not in ("inherit", "1s+15s", "15s", "off")
+            or type(p["online_recycle_daily"]) is not bool
             or type(p["archive_enabled"]) is not bool
             or type(p["research_auto_retire"]) is not bool
             or p["chart_cleanup"] not in ("off", "verify", "local", "external")

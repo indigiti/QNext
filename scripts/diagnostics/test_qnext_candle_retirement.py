@@ -360,6 +360,82 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertTrue(all(p.exists() for p in retained))
 
 
+    def test_full_online_recycle_removes_expired_candles_and_journals(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        old = cutoff - dt.timedelta(days=50)
+        def put(base, day):
+            path = self.root / "storage" / base / day.strftime("%Y/%m") / (day.isoformat() + ".jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            os.utime(path, (self.now.timestamp()-172800,)*2)
+            return path
+        targets = [self.source, put("research/synthetic/1s", old),
+                   put("market/NSE_NIFTY50/1D", old), put("market/NSE_NIFTY50/1s", old)]
+        retained = [put("market/NSE_NIFTY50/1m", cutoff),
+                    put("research/synthetic/1s", cutoff),
+                    put("market/NSE_NIFTY50/1M", cutoff-dt.timedelta(days=1))]
+        path = self.root / "run/storage-manual-remove.json"
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "WAITING_FOR_STOP",
+                   "scope": "recycle", "symbol": "all", "date": cutoff.isoformat(),
+                   "requested_at": self.now.isoformat(), "include_expired_recovery": True}
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "WAITING_FOR_WRITERS")
+        self.assertTrue(all(p.exists() for p in targets))
+        with patch.object(retirement, "online_history_guard", return_value=[]):
+            with retirement.history_cleanup_lock(self.root):
+                self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+                self.assertEqual(json.loads(path.read_text())["state"], "QUEUED")
+                self.assertTrue(all(p.exists() for p in targets))
+            expected = sum(p.stat().st_blocks * 512 for p in targets)
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "COMPLETED")
+        self.assertEqual(report["reclaimed_bytes"], expected)
+        self.assertEqual(report["deleted_files"], len(targets))
+        self.assertTrue(all(not p.exists() for p in targets))
+        self.assertTrue(all(p.exists() for p in retained))
+        self.assertEqual((self.root / "run/desired-state").read_text(), "running")
+
+
+    def test_daily_recycle_is_explicit_and_runs_once_per_utc_day(self):
+        path = self.root / "run/storage-manual-remove.json"
+        policy = self.root / "config/storage-policy.json"
+        (self.root / "run/desired-state").write_text("running")
+        self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+        self.assertTrue(self.source.exists())
+        policy.write_text(json.dumps({"online_recycle_daily": True}))
+        with patch.object(retirement, "online_history_guard", return_value=[]):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+            report = json.loads(path.read_text())
+            self.assertTrue(report["automatic_daily"])
+            self.assertEqual(report["state"], "COMPLETED")
+            self.assertFalse(self.source.exists())
+            self.assertFalse(retirement.manual_remove_pass(self.root, self.now, self.h, online=True, schedule_daily=True))
+            tomorrow = self.now + dt.timedelta(days=1)
+            self.assertTrue(retirement.manual_remove_pass(self.root, tomorrow, self.h, online=True, schedule_daily=True))
+            self.assertEqual(json.loads(path.read_text())["date"], (tomorrow.date()-dt.timedelta(days=29)).isoformat())
+
+    def test_online_individual_expiry_and_interrupted_report(self):
+        path = self.root / "run/storage-manual-remove.json"
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "RUNNING",
+                   "scope": "candles", "symbol": "NSE_NIFTY50", "date": "2026-10-01",
+                   "requested_at": self.now.isoformat()}
+        path.write_text(json.dumps(request))
+        (self.root / "run/desired-state").write_text("running")
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "FAILED")
+        self.assertTrue(self.source.exists())
+        request["state"] = "QUEUED"
+        path.write_text(json.dumps(request))
+        with patch.object(retirement, "online_history_guard", return_value=[]):
+            self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h, online=True))
+        self.assertEqual(json.loads(path.read_text())["state"], "EXPIRED")
+        self.assertFalse(self.source.exists())
+        self.assertEqual((self.root / "run/desired-state").read_text(), "running")
+
+
 
 if __name__ == "__main__":
     unittest.main()

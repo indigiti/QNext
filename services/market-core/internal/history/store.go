@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 // Expiry is enabled only on hosts where every historical writer, recovery
@@ -149,14 +150,14 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 	path := s.dayPath(bars[0].InstrumentID, bars[0].Timeframe, bars[0].OpenTime)
 	var data []byte
 	var now time.Time
-	if s.rollingExpiry {
+	if s.rollingExpiry || retention.Enabled() {
 		now = time.Now()
 	}
 	for _, bar := range bars {
 		if err := validateBar(bar); err != nil {
 			return err
 		}
-		if s.rollingExpiry && expiredIntradayBar(bar, now) {
+		if (s.rollingExpiry && expiredIntradayBar(bar, now)) || (retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, now)) {
 			return ErrHistoryExpired
 		}
 		if s.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime) != path {
@@ -173,6 +174,14 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 			data = append(data, '\n')
 		}
 	}
+	unlock, err := retention.LockClosed(s.root, bars[0].OpenTime, time.Now())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if retention.Enabled() && retention.FullyExpired(bars[0].Timeframe, bars[0].OpenTime, time.Now()) {
+		return ErrHistoryExpired
+	}
 	lock := s.diskLock(path)
 	lock.Lock()
 	defer lock.Unlock()
@@ -188,6 +197,11 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 }
 
 func (s *Store) LoadDay(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
+	unlock, err := retention.LockClosed(s.root, day.UTC().Truncate(24*time.Hour), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return s.loadDay(instrumentID, timeframe, day, true)
 }
 

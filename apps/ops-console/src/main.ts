@@ -97,7 +97,7 @@ root.innerHTML = `
           <div>
             <p class="eyebrow">Canonical market candles only</p>
             <h2>Manage storage by date</h2>
-            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Stop QNext first. Quarantine hides candles from charts but frees no disk space.</p>
+            <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
           </div>
           <label class="storage-symbol-picker">Symbol key
             <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
@@ -145,6 +145,7 @@ root.innerHTML = `
         <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
         <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
         <div class="status-grid">
+          <label><input id="policy-daily-recycle" type="checkbox"/> Automatically recycle expired history daily (30 days, online)</label>
           <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
           <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
@@ -1125,6 +1126,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyCapture.value = p.raw_capture ?? 'inherit';
   policySampling.value = p.option_sampling;
   policyArchive.checked = p.archive_enabled;
+  document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked = p.online_recycle_daily === true;
   policyArchiveDays.value = String(p.archive_after_days);
   policyRetire.checked = p.research_auto_retire;
   policyLogs.checked = p.log_rotation_enabled;
@@ -1140,7 +1142,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
   document.getElementById('candle-expiry-state')!.textContent =
-    maintenance.candle_expiry_configured === true
+    p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
       : '30-day intraday expiry not enabled. Date filtering is a preview.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
@@ -1253,9 +1255,10 @@ policySave.addEventListener('click', () => {
     policyMessage.textContent = 'Research retirement blocked: separate mounted backup not detected.';
     return;
   }
-  if (window.prompt('Review retention and recording settings. Verify required backups, archive-compatible readers and offline maintenance. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  const daily = document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked;
+  if (window.prompt('Review storage settings. Daily Recycle, if enabled, permanently deletes expired candles, journals and optional captures every UTC day, retaining Keep pins and overlapping calendar periods. Other runtime settings may require restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   void savePolicy({
-    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
+    schema: 'QNEXT.STORAGE.POLICY/1', online_recycle_daily: daily, raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
     option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
     archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
     research_auto_retire: policyRetire.checked, chart_cleanup: savedPolicy.policy.chart_cleanup, chart_cleanup_run: savedPolicy.policy.chart_cleanup_run, log_rotation_enabled: policyLogs.checked,
@@ -1407,7 +1410,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Stop QNext before removal.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Expired candles can be removed online.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
   const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
@@ -1421,7 +1424,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   const upgradeRecycle = report?.scope === 'recycle' && report.state === 'WAITING_FOR_STOP' && report.include_expired_recovery !== true;
   recycle.disabled = !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
-  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing optional datasets when active recording is OFF; candle cleanup requires stopped maintenance.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Optional data can be removed while recording is OFF; candles and expired journals need stopped maintenance.';
+  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing expired partitions online; busy readers or incompatible writers are retried.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Expired candles and journals are removed online with the retention protocol; optional data requires recording OFF.';
   if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
@@ -1476,7 +1479,7 @@ document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventLis
 document.querySelector('#recycle-storage')!.addEventListener('click', async () => {
   if (storageMutationPending || !latestStorageInventory) return;
   const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
-  if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, fully expired calendar candles, raw captures, option snapshots and SYN+ journals dated before ${cutoff} UTC? Keeps latest 30 calendar days, overlapping calendar periods, Keep pins, current recovery data, volume ledgers and backups. Expired history and journal replay will be lost. Raw/options cleanup can run when recording is OFF; candle/journal cleanup requires stopped maintenance. Does not stop live feeds.`)) return;
+  if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, fully expired calendar candles, raw captures, option snapshots and SYN+ journals dated before ${cutoff} UTC? Keeps latest 30 calendar days, overlapping calendar periods, Keep pins, current recovery data, volume ledgers and backups. Expired history and journal replay will be lost. Raw/options cleanup requires recording OFF. Expired candle/journal cleanup uses the shared retention lock while QNext runs. Does not stop live feeds.`)) return;
   storageMutationPending = true;
   const button = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
   button.disabled = true;
@@ -1496,12 +1499,12 @@ document.querySelector('#storage-dated-datasets')!.addEventListener('click', asy
   const scope = button?.dataset.datasetRemove;
   const date = button?.dataset.day;
   if (!button || !date || (scope !== 'raw' && scope !== 'options') || storageMutationPending) return;
-  if (!window.confirm(`Permanently delete all active ${scope === 'raw' ? 'raw captures' : 'optional option snapshots'} for ${date} across all providers? Historical replay/research may be lost. Candles, SYN+ journals and backups are excluded. Stop QNext first.`)) return;
+  if (!window.confirm(`Permanently delete all active ${scope === 'raw' ? 'raw captures' : 'optional option snapshots'} for ${date} across all providers? Historical replay/research may be lost. Candles, SYN+ journals and backups are excluded. Online removal requires the relevant recording OFF.`)) return;
   storageMutationPending = true;
   button.disabled = true;
   try {
     await api.removeStorageDay(scope, date, scope);
-    toast('Removal queued. Refresh storage after stopped maintenance to verify reclaimed bytes.');
+    toast('Removal queued. Refresh storage to verify reclaimed bytes.');
     await loadStorageDays(latestStorageInventory?.symbol ?? undefined);
   } catch (error) {
     toast((error as Error).message, true);
@@ -1524,7 +1527,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
     confirmed = true;
   } else if (action === 'remove') {
     confirmed = window.confirm(
-      `Permanently delete all eligible intraday candles (including 1s, 5s and 1m) for ${symbol} on ${date}? This is irreversible locally and charts/backtests may lose this date. QNext must already be stopped. Calendar candles and external backups are excluded.`,
+      `Permanently delete all eligible intraday candles (including 1s, 5s and 1m) for ${symbol} on ${date}? This is irreversible locally and charts/backtests may lose this date. Expired dates can be removed online; dates within the retained 30-day window require stopped maintenance. Calendar candles and external backups are excluded.`,
     );
   } else if (action === 'quarantine') {
     confirmed = window.confirm(
@@ -1549,7 +1552,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
       await api.moveStorageDay(symbol, date, action);
     }
     await Promise.all([loadStorageDays(symbol), loadStorageHealth()]);
-    toast(action === 'remove' ? `Removal requested for ${symbol} on ${date}. Refresh after the stopped maintenance pass to verify the result.` : `Storage retention updated for ${symbol} on ${date}.`);
+    toast(action === 'remove' ? `Removal requested for ${symbol} on ${date}. Refresh storage to verify the result.` : `Storage retention updated for ${symbol} on ${date}.`);
   } catch (error) {
     button.disabled = false;
     toast((error as Error).message, true);
