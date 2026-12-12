@@ -174,7 +174,12 @@ final class StorageDays
         if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal is disabled by the host.');
         return $this->locked(function () use ($includeExpiredRecovery): array {
             $previous = $this->manualReport();
-            if ($this->manualPending($previous)) throw new RuntimeException('A removal request is already pending.');
+            // A newly confirmed expanded request may supersede a legacy recycle
+            // only after its optional pass has stopped and released this lock.
+            $upgrade = $includeExpiredRecovery && ($previous['scope'] ?? '') === 'recycle'
+                && ($previous['state'] ?? '') === 'WAITING_FOR_STOP'
+                && ($previous['include_expired_recovery'] ?? false) !== true;
+            if ($this->manualPending($previous) && !$upgrade) throw new RuntimeException('A removal request is already pending.');
             $cutoff = gmdate('Y-m-d', time() - 29 * 86400);
             $request = ['schema' => 'QNEXT.STORAGE.MANUAL_REMOVE/1', 'state' => 'QUEUED',
                 'scope' => 'recycle', 'symbol' => 'all', 'date' => $cutoff, 'requested_at' => gmdate('c'),
