@@ -249,7 +249,12 @@ async function bootstrapVela(timeframes: string[]) {
   window.__QNEXT_WORKSPACE__ = workspace;
   if (indicatorLabMode) {
     document.title = 'QNeXT Indicator Lab (historical)';
-    installVelaPanHistory(workspace);
+    const disposeHistory = installVelaPanHistory(workspace);
+    window.addEventListener('pagehide', event => {
+      if (event.persisted) return;
+      disposeHistory();
+      workspace.destroy();
+    });
     return; // No tab quote subscriptions or Shadow-Live observations in the lab.
   }
   const tab = installBrowserTab(quotes, () => workspace.chart.market);
