@@ -51,6 +51,7 @@ type Pipeline struct {
 	hasCanonical5s   bool
 	lastTicks        map[string]domain.Tick
 	derivedOnlyFrom  time.Time // configured before direct pipeline starts
+	derivedOnlyIDs   map[string]bool
 	stats            SubminuteSnapshot
 }
 
@@ -425,7 +426,7 @@ func (p *Pipeline) SubminuteSnapshot() SubminuteSnapshot {
 // Keep the live formation/publication intervals; only omit derived final
 // disk writes from the agreed UTC boundary. Direct tick-based intervals and
 // calendar lanes are deliberately excluded. Call before starting the pipeline.
-func (p *Pipeline) EnableDerivedOnlyPersistence(from time.Time) error {
+func (p *Pipeline) EnableDerivedOnlyPersistence(from time.Time, allowed ...map[string]bool) error {
 	if from.IsZero() || !from.Equal(from.UTC().Truncate(24*time.Hour)) || !p.hasCanonical5s {
 		return errors.New("derived-only persistence requires a UTC day boundary and canonical 5s")
 	}
@@ -437,11 +438,18 @@ func (p *Pipeline) EnableDerivedOnlyPersistence(from time.Time) error {
 		return errors.New("derived-only persistence requires canonical 1m")
 	}
 	p.derivedOnlyFrom = from.UTC()
+	if len(allowed) > 0 {
+		p.derivedOnlyIDs = make(map[string]bool, len(allowed[0]))
+		for id, enabled := range allowed[0] {
+			p.derivedOnlyIDs[id] = enabled
+		}
+	}
 	return nil
 }
 
 func (p *Pipeline) omitDerivedFinal(bar domain.Bar) bool {
 	if p.derivedOnlyFrom.IsZero() || bar.OpenTime.Before(p.derivedOnlyFrom) ||
+		(p.derivedOnlyIDs != nil && !p.derivedOnlyIDs[bar.InstrumentID]) ||
 		bar.Corrected || bar.Revision != 0 ||
 		(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) {
 		return false

@@ -28,14 +28,17 @@ final class DirectFeedConfig
             $key = $feed['provider_key'] ?? null;
             $id = $feed['instrument_id'] ?? null;
             $one = $feed['record_1s'] ?? false;
-            if (($feed['adapter'] ?? '') !== 'okx-linear-swap'
-                || !is_string($key) || !preg_match('/^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}-SWAP$/D', $key)
-                || $id !== 'OKX:' . $key || $key === 'XAU-USDT-SWAP'
-                || !is_bool($feed['enabled'] ?? null) || !is_bool($one) || isset($seen[$key])) {
+            $adapter = $feed['adapter'] ?? '';
+            $valid = is_string($key) && (
+                ($adapter === 'okx-linear-swap' && preg_match('/^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}-SWAP$/D', $key)
+                    && $id === 'OKX:' . $key && $key !== 'XAU-USDT-SWAP')
+                || ($adapter === 'bitunix-perpetual' && in_array($key, ['BTCUSDT', 'ETHUSDT'], true)
+                    && $id === 'BITUNIX:' . $key));
+            if (!$valid || !is_bool($feed['enabled'] ?? null) || !is_bool($one) || isset($seen[$id])) {
                 throw new RuntimeException('Unsupported, duplicate or reserved direct feed');
             }
-            $seen[$key] = true;
-            $result[] = ['adapter' => 'okx-linear-swap', 'instrument_id' => $id,
+            $seen[$id] = true;
+            $result[] = ['adapter' => $adapter, 'instrument_id' => $id,
                 'provider_key' => $key, 'enabled' => $feed['enabled'], 'record_1s' => $one];
         }
         return $result;

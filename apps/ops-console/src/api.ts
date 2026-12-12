@@ -477,11 +477,11 @@ export interface APIOptions {
 }
 
 export type DirectFeed = {
-  adapter: 'okx-linear-swap'; instrument_id: string; provider_key: string;
+  adapter: 'okx-linear-swap' | 'bitunix-perpetual'; instrument_id: string; provider_key: string;
   enabled: boolean; record_1s: boolean;
 };
 export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
-export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string }[] };
+export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string; adapter?: DirectFeed['adapter']; candidate?: boolean }[] };
 
 export type MinuteSymbol = {symbol: string; name: string; provider_key: string};
 export type MinuteWatchlist = {version: string; enabled: boolean | null; symbols: MinuteSymbol[]; max_symbols: number; activation: 'restart_required'};

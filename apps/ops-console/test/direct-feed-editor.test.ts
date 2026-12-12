@@ -19,3 +19,9 @@ describe('direct feed editor', () => {
     expect(availableDirectSymbols(catalog,added,'eth')).toEqual([catalog.instruments[1]]);
   });
 });
+
+it('adds explicitly labelled staging candidates with their own adapter and disabled state', () => {
+  const combined: DirectCatalog = {...catalog,instruments:[...catalog.instruments,{adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',candidate:true}]};
+  const next = addDirectSymbol(empty,combined,'BITUNIX:BTCUSDT');
+  expect(next.feeds[0]).toEqual({adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false});
+});

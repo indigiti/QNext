@@ -125,6 +125,8 @@ type Engine struct {
 	bars           map[string]domain.Bar
 	pendingVolume  map[string]float64
 	utcInstruments map[string]bool
+	// Immutable per-instrument provenance for mixed direct adapters.
+	instrumentVersions map[string]string
 	// Only expiry-day observations are recorded; no per-tick history is stored.
 	expirySessions sync.Map
 }
@@ -139,12 +141,20 @@ func New(version string) *Engine {
 
 // NewWithUTCInstruments uses explicitly certified continuous UTC instruments.
 // Copy identities once at startup; all candle/clock/rollup lookups are O(1).
-func NewWithUTCInstruments(version string, instruments map[string]bool) *Engine {
+func NewWithUTCInstruments(version string, instruments map[string]bool, versions ...map[string]string) *Engine {
 	e := New(version)
 	e.utcInstruments = make(map[string]bool, len(instruments))
 	for id, enabled := range instruments {
 		if enabled {
 			e.utcInstruments[id] = true
+		}
+	}
+	if len(versions) > 0 && len(versions[0]) > 0 {
+		e.instrumentVersions = make(map[string]string, len(versions[0]))
+		for id, value := range versions[0] {
+			if e.utcInstruments[id] && value != "" {
+				e.instrumentVersions[id] = value
+			}
 		}
 	}
 	return e
@@ -377,9 +387,13 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	version := e.version
+	if specific := e.instrumentVersions[tick.InstrumentID]; specific != "" {
+		version = specific
+	}
 	current, exists := e.bars[key]
 	if !exists {
-		bar := newBar(tick, timeframe, openTime, closeTime, e.version)
+		bar := newBar(tick, timeframe, openTime, closeTime, version)
 		e.consumePendingVolume(&bar)
 		e.bars[key] = bar
 		return []domain.Bar{bar}, nil
@@ -395,7 +409,7 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 		// bucket, replace the placeholder completely so Open and lineage come
 		// from the first real observation rather than the previous close.
 		if current.CarryForward && !current.Final {
-			observed := newBar(tick, timeframe, openTime, closeTime, e.version)
+			observed := newBar(tick, timeframe, openTime, closeTime, version)
 			observed.Volume += current.Volume
 			e.consumePendingVolume(&observed)
 			e.bars[key] = observed
@@ -415,7 +429,7 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 	}
 
 	current.Final = true
-	next := newBar(tick, timeframe, openTime, closeTime, e.version)
+	next := newBar(tick, timeframe, openTime, closeTime, version)
 	e.consumePendingVolume(&next)
 	e.bars[key] = next
 	return []domain.Bar{current, next}, nil

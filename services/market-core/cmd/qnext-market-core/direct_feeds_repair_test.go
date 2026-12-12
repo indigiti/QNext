@@ -90,3 +90,22 @@ func TestDirectRepairRejectsInvalidResponseBeforeWriteAndUpgradesEvidence(t *tes
 		t.Fatalf("metadata recovery failed: %+v %v", bars, err)
 	}
 }
+
+func TestDirectRepairRespectsProviderHistoryCapabilities(t *testing.T) {
+	store := history.New(t.TempDir())
+	to := time.Now().UTC().Truncate(time.Minute)
+	binding := directfeed.Binding{
+		Instrument:        symbol.Instrument{ID: "BITUNIX:BTCUSDT"},
+		Provider:          "bitunix",
+		HistoryTimeframes: []string{"1m"},
+		History: func(_ context.Context, tf string, _, _ time.Time) ([]domain.Bar, error) {
+			if tf != "1m" {
+				t.Fatalf("unsupported repair requested: %s", tf)
+			}
+			return nil, nil
+		},
+	}
+	if err := repairDirectFeed(context.Background(), binding, store, stream.NewBroker(32, 8), to.Add(-time.Minute), to); err != nil {
+		t.Fatal(err)
+	}
+}
