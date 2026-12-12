@@ -209,7 +209,7 @@ def main():
                         assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, (width, view)
                         assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, (width, view)
                         assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, (width, view)
-                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), (width, view, "page overflow")
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), (width, view, page.evaluate("Array.from(document.querySelectorAll('main *')).filter(e => e.getBoundingClientRect().right > innerWidth + 2 && e.getBoundingClientRect().width).slice(0,12).map(e => [e.tagName,e.id,e.className])"))
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 navigate("indicators")
                 expect(page.locator("#indicator-lab-host iframe")).to_have_count(0)
