@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import { OpsAPI, type FeedStatusBody, type FeedStatusResponse } from './api';
 
 type SynPlusRuntime = {
@@ -431,11 +432,10 @@ async function loadAll(forceDiagnostics = false) {
 
 function start() {
   if (!ensurePanel()) return;
-  void loadAll();
   document.querySelector<HTMLButtonElement>('#refresh-feed')?.addEventListener('click', () => {
     void loadAll();
   });
-  window.setInterval(() => { if (document.visibilityState === 'visible' && document.body.dataset.opsView === 'synthetic') void loadAll(); }, 5_000);
+  pollPage('synthetic', 5000, loadAll);
 }
 
 if (document.readyState === 'loading') {
