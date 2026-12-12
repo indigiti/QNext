@@ -71,22 +71,25 @@ final class IntelligenceControl
     private function queue(string $action, array $payload): array
     {
         $requestPath = $this->requestPath();
-        if (is_file($requestPath) && filesize($requestPath) > 0) {
-            throw new RuntimeException('a Quant Intelligence action is already queued');
-        }
-        $request = [
-            'schema' => 'QNEXT.INTELLIGENCE.REQUEST/1',
-            'request_id' => bin2hex(random_bytes(12)),
-            'action' => $action,
-            'requested_at_ms' => (int) floor(microtime(true) * 1000),
-            'payload' => $payload,
-        ];
-        AtomicFile::writeJson($requestPath, $request);
-        return [
-            'queued' => true,
-            'requestId' => $request['request_id'],
-            'action' => $action,
-        ];
+        return AtomicFile::withLock($requestPath, function () use ($requestPath, $action, $payload): array {
+            clearstatcache(true, $requestPath);
+            if (is_file($requestPath) && filesize($requestPath) > 0) {
+                throw new RuntimeException('a Quant Intelligence action is already queued');
+            }
+            $request = [
+                'schema' => 'QNEXT.INTELLIGENCE.REQUEST/1',
+                'request_id' => bin2hex(random_bytes(12)),
+                'action' => $action,
+                'requested_at_ms' => (int) floor(microtime(true) * 1000),
+                'payload' => $payload,
+            ];
+            AtomicFile::writeJson($requestPath, $request);
+            return [
+                'queued' => true,
+                'requestId' => $request['request_id'],
+                'action' => $action,
+            ];
+        });
     }
 
     private function operationStatus(): array
