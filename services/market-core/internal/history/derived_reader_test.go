@@ -312,3 +312,31 @@ func TestDerivedReaderWaitsForDistinctConcurrentDay(t *testing.T) {
 		t.Fatalf("distinct reconstruction: %d %d", a, b)
 	}
 }
+
+func TestDerivedReaderUTCRecoveredVolumeAndQualityGaps(t *testing.T) {
+	store := New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	start := day.Add(12 * time.Hour)
+	var source []domain.Bar
+	for i := 0; i < 15; i++ {
+		at := start.Add(time.Duration(i) * time.Minute)
+		quality := domain.QualityRecovered
+		if i == 7 {
+			quality = domain.QualityDegraded
+		}
+		source = append(source, domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 2, VolumeSource: "OKX_BTC_CONTRACT_TRADES", VolumeStatus: "OBSERVED",
+			Final: true, Quality: quality, AuthorityProvider: "okx", Recovered: true})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, map[string]bool{id: true})
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 2 || bars[0].Volume != 10 || bars[0].VolumeSource != "OKX_BTC_CONTRACT_TRADES" ||
+		bars[0].VolumeStatus != "OBSERVED" || !bars[1].OpenTime.Equal(start.Add(10*time.Minute)) {
+		t.Fatalf("recovered direct volume or quality gap incorrect: %+v %v", bars, err)
+	}
+}
