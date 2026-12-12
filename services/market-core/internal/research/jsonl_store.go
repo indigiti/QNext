@@ -66,7 +66,7 @@ func (s *JSONLStore) Append(relativePath string, payload []byte) error {
 			if day.Before(retention.Cutoff(time.Now())) {
 				return errors.New("research partition is outside rolling 30-day retention")
 			}
-			historical = day.Before(now.Truncate(24*time.Hour))
+			historical = day.Before(now.Truncate(24 * time.Hour))
 		}
 	}
 	s.mu.Lock()
