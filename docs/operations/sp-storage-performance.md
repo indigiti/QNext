@@ -168,3 +168,41 @@ OFF; candles and journals still require stopped maintenance. Volume ledger,
 archives, unknown paths and configuration remain untouched. This does not
 prevent old backfill from recreating history, certify all recovery consumers,
 or activate automatic expiry. No live host deletion is performed by CI.
+
+### Online expired-history retirement (protocol V1)
+
+The managed Linux supervisor launches both release binaries with
+QNEXT_ONLINE_RETENTION_V1=1. Their common history Store and research
+JSONLStore refuse expired writes. Calendar expiry uses conservative coverage
+bounds (1D/1W/1M/3M/6M/12M); overlapping periods remain. Historical Upstox
+repair clips its UTC range and skips expired candidates. Async admission
+rejects expired entries and explicitly counts already queued records that
+cross the cutoff; durable admission replay retires expired entries rather
+than retrying forever. The last 30 UTC dates remain writable.
+
+Expanded confirmed Recycle and single-date Remove outside the retention
+window now execute while the managed runtime runs. The supervisor verifies
+current deployed binary identities, and the worker checks managed PID,
+executable, root and startup protocol. Python takes a nonblocking exclusive
+flock on storage/.history-retention.lock; Go takes shared locks for reads
+and writes near or outside the cold cutoff. Today's candle and journal
+recording and recent history bypass this lock. Busy cold partitions retry
+in bounded passes. Closed history caches and indexes recheck file identities;
+old journal descriptors are closed at day rollover and checked before unlink.
+No service stop or restart is requested by cleanup. Normal deployment may
+restart updated binaries once. Legacy recycle consent must be upgraded;
+manual candles inside 30 days still need stopped maintenance because
+per-date tombstones are not implemented. Raw/options require writer OFF.
+Expired pins, overlapping periods, volume ledger, archives, unknown paths
+and recent file mutations remain excluded. A timed-out RUNNING request is
+reported as interrupted with potentially partial counters, not left stuck.
+
+Admin > Storage > Advanced retention settings > Automatically recycle expired
+history daily enables the existing supervisor to enqueue one expanded cleanup
+per UTC day. Explicit APPLY STORAGE POLICY confirmation and manual storage
+permission are required; default OFF for migration. Disable the setting to
+cancel queued automatic cleanup. This is the same worker and storage, not a
+new service. Runtime policy must be validated on the host; unmanaged external
+writers are not certified by the managed PID proof. Actual deletion and live
+continuity require staging/host evidence after release. Exclusive 1s/5s/1m
+persistence and full cross-provider/calendar reconstruction remain separate.
