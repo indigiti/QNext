@@ -341,19 +341,19 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Candles</p>
-            <h2>Enabled timeframes</h2>
-            <p class="muted">Core live formation. 15s/30s derive from 5s; 1m is protected for recovery and rollups.</p>
+            <h2>Candle recording</h2>
+            <p class="muted">1s optional; 5s and 1m protected. Higher intervals remain configurable until canonical-only storage is certified.</p>
           </div>
           <button id="reload-candle-timeframes" class="secondary">Reload</button>
         </div>
-        <div id="candle-timeframes-grid" class="market-toggle-grid"></div>
+        <div id="candle-timeframes-grid" class="recording-policy"></div>
         <details><summary>1s recording by Indian symbol</summary><p class="muted">Global 1s must be enabled. 5s / 1m remain protected. Historical data is retained.</p><div id="core-recording-symbols" class="market-toggle-grid"></div></details>
         <div class="actions">
           <button id="candle-defaults" class="secondary">Use defaults</button>
           <button id="candle-core-profile" class="secondary" type="button" disabled>Enable 1s / 5s / 1m</button>
           <button id="save-candle-timeframes">Save settings</button>
           <button type="button" class="secondary" data-open-runtime>Apply saved settings</button>
-          <span class="muted">Preset adds 1s/5s/1m without changing markets, retention or chart visibility.</span>
+          <span class="muted">Save then apply in System Health. Preset adds core intervals without removing existing history.</span>
         </div>
       </section>
 
@@ -361,8 +361,8 @@ root.innerHTML = `
         <div class="card-head">
           <div>
             <p class="eyebrow">Chart Display</p>
-            <h2>Enabled timeframes</h2>
-            <p class="muted">Display only. Visible intervals must be enabled in Candle Formation.</p>
+            <h2>Chart visibility</h2>
+            <p class="muted">Choose toolbar intervals. This does not change candle recording.</p>
           </div>
           <button id="reload-chart-timeframes" class="secondary">Reload</button>
         </div>
@@ -1720,7 +1720,7 @@ function renderCandleTimeframes(
   const defaultSet = new Set(defaults);
 
   grid.dataset.defaults = JSON.stringify(defaults);
-  grid.innerHTML = available.map((timeframe) => {
+  const renderInterval = (timeframe: string) => {
     const locked = protectedSet.has(timeframe);
     const checked = enabledSet.has(timeframe) || locked;
     const detail = locked
@@ -1743,7 +1743,16 @@ function renderCandleTimeframes(
         </span>
       </label>
     `;
-  }).join('');
+  };
+  const core = ['1s', '5s', '1m'];
+  const unique = Array.from(new Set(available));
+  const advanced = unique.filter(tf => !core.includes(tf));
+  const coreMarkup = core.filter(tf => unique.includes(tf)).map(renderInterval).join('');
+  // A read-only fallback only when the server does not expose the canonical
+  // interval. Never inject a second 5s input or invent a writable setting.
+  const internal = unique.includes('5s') ? '' : '<div class="market-toggle"><span><strong>5s</strong><small>INTERNAL / LOCKED</small></span></div>';
+  grid.innerHTML = '<div class="market-toggle-grid">' + coreMarkup + internal + '</div>' +
+    (advanced.length ? '<details><summary>Advanced candle formation (' + advanced.length + ' intervals)</summary><div class="market-toggle-grid">' + advanced.map(renderInterval).join('') + '</div></details>' : '');
 
   grid.querySelectorAll<HTMLInputElement>('input[name="candle-timeframe"]').forEach((input) => {
     input.addEventListener('change', () => {
@@ -2738,7 +2747,8 @@ function loadSelectedView(): void {
   if (view === 'routing') jobs.push(loadConfig());
   if (view === 'sessions') jobs.push(loadSessionPolicy());
   if (view === 'market') jobs.push(loadActiveMarkets(), probeBrowserStream());
-  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes(), loadChartTimeframes(), loadHistoricalRepairStatus());
+  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes(), loadHistoricalRepairStatus());
+  if (view === 'settings') jobs.push(loadChartTimeframes());
   if (view === 'indicators') jobs.push(loadCustomIndicators());
   if (view === 'diagnostics' || view === 'releases') jobs.push(refresh());
   void Promise.allSettled(jobs);

@@ -125,3 +125,13 @@ body.ops-shell-ready #ops-content-grid .universal-kpis > div .muted { font-size:
 @media (max-width:640px) {
   body.ops-shell-ready #ops-content-grid > .card.ops-screen-card { padding:10px; }
 }
+
+/* Compact control-plane layout: keep operational cards flat and avoid
+ * expensive glass compositing; retain existing responsive route grids. */
+body.ops-shell-ready .ops-sidebar { backdrop-filter:none; -webkit-backdrop-filter:none; }
+body.ops-shell-ready #ops-content-grid > .card { box-shadow:none; }
+body.ops-shell-ready #ops-content-grid > #candle-timeframes-card,
+body.ops-shell-ready #ops-content-grid > #chart-timeframes-card { grid-column:1/-1; }
+.recording-policy { display:grid; gap:10px; }
+.recording-policy details > summary { cursor:pointer; padding:8px 0; }
+.recording-policy details .market-toggle-grid { margin-top:8px; }

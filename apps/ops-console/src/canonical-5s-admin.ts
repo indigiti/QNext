@@ -92,41 +92,6 @@ function carryEligible(feed: FeedStatus, instrumentID: string): boolean {
     && providerAge <= 8_000;
 }
 
-function ensureCanonicalFormationRow(): void {
-  const card = document.querySelector<HTMLElement>('#candle-timeframes-card');
-  if (!card) return;
-
-  const description = card.querySelector<HTMLParagraphElement>('.card-head p.muted');
-  if (description) {
-    description.textContent = '5s is the locked canonical live source. 15s, 30s and live 1m are derived from complete 5s children; 2m+ roll up from 1m. Upstox 1m remains the historical recovery authority.';
-  }
-
-  const note = card.querySelector<HTMLSpanElement>('.actions span.muted');
-  if (note) {
-    note.textContent = '5s is always ON internally. 1m is also protected because provider 1m is the recovery authority.';
-  }
-
-  const grid = card.querySelector<HTMLDivElement>('#candle-timeframes-grid');
-  if (!grid || grid.querySelector('[data-canonical-five-second="true"]')) return;
-
-  const locked = document.createElement('label');
-  locked.className = 'market-toggle';
-  locked.dataset.canonicalFiveSecond = 'true';
-  locked.innerHTML = `
-    <input type="checkbox" checked disabled aria-label="5s canonical candle source, locked on" />
-    <span><strong>5s</strong><small>CANONICAL / LOCKED</small></span>
-  `;
-  grid.prepend(locked);
-}
-
-function patchChartNote(): void {
-  const card = document.querySelector<HTMLElement>('#chart-timeframes-card');
-  const description = card?.querySelector<HTMLParagraphElement>('.card-head p.muted');
-  if (description) {
-    description.textContent = 'Controls chart-visible intervals only. Canonical 5s formation remains internal and locked ON; chart-visible intervals must have their Candle Formation interval enabled.';
-  }
-}
-
 function patchMarketClockLabel(): void {
   document.querySelectorAll<HTMLElement>('#live-observability strong').forEach((element) => {
     if (element.textContent?.trim() === 'MARKET CLOCK') {
@@ -239,8 +204,6 @@ function render(feed: FeedStatus): void {
 }
 
 async function refresh(): Promise<void> {
-  ensureCanonicalFormationRow();
-  patchChartNote();
   patchMarketClockLabel();
   try {
     render(await readLiveFeed<FeedStatus>());
@@ -257,14 +220,7 @@ async function refresh(): Promise<void> {
   }
 }
 
-const candleGrid = document.querySelector('#candle-timeframes-grid');
-if (candleGrid) {
-  new MutationObserver(() => ensureCanonicalFormationRow()).observe(candleGrid, { childList: true });
-}
-
 const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
-ensureCanonicalFormationRow();
-patchChartNote();
 document.querySelector('#market-candle-health')?.addEventListener('toggle', () => { if (candleDetailsOpen()) void refresh(); });
 pollPage('market', 5000, async () => { if (candleDetailsOpen()) await refresh(); });
 window.setInterval(patchMarketClockLabel, 1_000);
