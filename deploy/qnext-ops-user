@@ -682,39 +682,122 @@ recycle_dispatch_status() {
   mv -f "$temp" "$PRIVATE_ROOT/run/storage-recycle-dispatch.json"
 }
 
+# Update the receipt only when the current request ID still matches.
+control_receipt() {
+  local state="$1" request_id="$2" action="$3"
+  python3 - "$PRIVATE_ROOT/run/control-operation.json" "$state" "$request_id" "$action" <<'PY'
+import json, os, sys, tempfile, datetime
+path, state, request_id, action = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if data.get("request_id") != request_id or data.get("action") != action:
+        sys.exit(1)
+    data.update(state=state, checked_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+    fd, tmp = tempfile.mkstemp(prefix=".control-operation-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fchmod(handle.fileno(), 0o640)
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+except (OSError, ValueError, TypeError, AttributeError):
+    sys.exit(1)
+PY
+}
+
+process_control_request() {
+  local request="" request_id="" result=FAILED old_pid=""
+  # Coordinate the short claim with PHP. Release the fd before launching
+  # children so no market process can inherit the command lock.
+  exec 9>"$CONTROL_REQUEST.lock" || return 1
+  if ! flock -x -w 2 9; then
+    exec 9>&-
+    return 1
+  fi
+  if [[ ! -s "$CONTROL_REQUEST" ]]; then
+    exec 9>&-
+    return 1
+  fi
+  request="$(tr -d '\r\n' < "$CONTROL_REQUEST")"
+  case "$request" in start|stop|restart) ;; *)
+    rm -f "$CONTROL_REQUEST"
+    exec 9>&-
+    return 1
+    ;;
+  esac
+  request_id="$(python3 - "$PRIVATE_ROOT/run/control-operation.json" "$request" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+    if data.get("state") == "QUEUED" and data.get("action") == sys.argv[2] and re.fullmatch(r"[a-f0-9]{32}", data.get("request_id", "")):
+        print(data["request_id"])
+except (OSError, ValueError, TypeError, AttributeError):
+    pass
+PY
+)" || request_id=""
+  if [[ -n "$request_id" ]] && ! control_receipt RUNNING "$request_id" "$request"; then
+    exec 9>&-
+    return 1
+  fi
+  rm -f "$CONTROL_REQUEST" || { exec 9>&-; return 1; }
+  exec 9>&-
+
+  case "$request" in
+    stop)
+      if set_desired stopped && stop_service && ! is_running && ! collector_running && ! market_healthy; then
+        result=SUCCEEDED
+      fi
+      ;;
+    start|restart)
+      if [[ "$request" == restart ]]; then
+        old_pid="$(read_pid || true)"
+        if ! stop_service || is_running || collector_running || market_healthy; then
+          if [[ -n "$request_id" ]]; then
+            ( flock -x -w 2 9 && control_receipt FAILED "$request_id" "$request" ) 9>"$CONTROL_REQUEST.lock" || true
+          fi
+          return 0
+        fi
+      fi
+      if set_desired running && start_service; then
+        for _ in {1..8}; do
+          if is_running && runtime_binary_current && market_healthy &&
+             { [[ -z "$old_pid" ]] || [[ "$(read_pid)" != "$old_pid" ]]; }; then
+            result=SUCCEEDED
+            break
+          fi
+          sleep 1
+        done
+      fi
+      ;;
+  esac
+  if [[ -n "$request_id" ]]; then
+    ( flock -x -w 2 9 && control_receipt "$result" "$request_id" "$request" ) 9>"$CONTROL_REQUEST.lock" || true
+  fi
+  return 0
+}
+
 reconcile() {
   date +%s > "$CRON_HEARTBEAT"
+  local helper_hash temp
+  helper_hash="$(sha256sum "${BASH_SOURCE[0]}" | cut -d ' ' -f1)" || helper_hash=""
+  if [[ "$helper_hash" =~ ^[a-f0-9]{64}$ ]]; then
+    temp="$(mktemp "$PRIVATE_ROOT/run/.supervisor-identity-XXXXXX")"
+    printf '{"helper_sha256":"%s","checked_at":"%s"}\n' "$helper_hash" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$temp"
+    chmod 0640 "$temp"
+    mv -f "$temp" "$PRIVATE_ROOT/run/supervisor-identity.json"
+  fi
+
+  # User runtime requests take precedence over maintenance workloads.
+  if process_control_request; then return; fi
   process_intelligence_request
   process_intelligence_lab_request
   process_intelligence_lab_shadow_inbox
-
-  local request=""
-  if [[ -s "$CONTROL_REQUEST" ]]; then
-    request="$(tr -d '\r\n' < "$CONTROL_REQUEST")"
-    rm -f "$CONTROL_REQUEST"
-
-    case "$request" in
-      start)
-        set_desired "running"
-        start_service
-        return
-        ;;
-      stop)
-        set_desired "stopped"
-        stop_service
-        return
-        ;;
-      restart)
-        set_desired "running"
-        stop_service >/dev/null || true
-        start_service
-        return
-        ;;
-      *)
-        echo "ignoring invalid QNext control request: $request" >&2
-        ;;
-    esac
-  fi
 
   desired="$(tr -d '\r\n' < "$DESIRED_STATE" 2>/dev/null || true)"
   case "$desired" in
