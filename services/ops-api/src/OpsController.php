@@ -472,12 +472,13 @@ final class OpsController
                 $symbol = strtoupper(trim($row['symbol']));
                 $name = trim($row['name']);
                 $key = trim($row['provider_key']);
+                $id = (str_starts_with($key, 'BSE_') ? 'BSE:' : 'NSE:') . $symbol;
                 if (!preg_match('/^[A-Z0-9_.&-]{1,32}$/D', $symbol) || $name === '' || strlen($name) > 120
-                    || !preg_match('/^NSE_(?:EQ|INDEX)\\|[^\\r\\n\\x00]{1,128}$/D', $key)
-                    || trim(explode('|', $key, 2)[1]) === '' || isset($ids['NSE:' . $symbol]) || isset($keys[$key])) {
+                    || !preg_match('/^(?:NSE|BSE)_(?:EQ|INDEX)\\|[^\\r\\n\\x00]{1,128}$/D', $key)
+                    || trim(explode('|', $key, 2)[1]) === '' || isset($ids[$id]) || isset($keys[$key])) {
                     throw new RuntimeException('Invalid, duplicate or core minute-watchlist instrument');
                 }
-                $ids['NSE:' . $symbol] = $keys[$key] = true;
+                $ids[$id] = $keys[$key] = true;
                 $validated[] = ['symbol' => $symbol, 'name' => $name, 'provider_key' => $key];
             }
             $config['nse_1m_symbols'] = $validated;
