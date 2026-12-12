@@ -30,7 +30,7 @@ func TestAPSynPlusTopologyParity(t *testing.T) {
 	if !c.pairReusable || c.pairCount != 4 {
 		t.Fatal("expected reusable topology")
 	}
-	c.legs["a-CE"] = synPlusLeg{state: upstox.MarketState{LTPC: &upstox.LTPC{LTP: 112}}, updatedAt: at}
+	c.legs["a-CE"] = captureSynPlusLeg(upstox.MarketState{LTPC: &upstox.LTPC{LTP: 112}}, at)
 	check(at)
 	check(at.Add(3 * time.Second))
 	// Replan in the same map with the same number of contracts.
