@@ -74,7 +74,7 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>()};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>()};
 }
 
 interface CalendarPayload {
@@ -138,6 +138,7 @@ export class QNextProvider {
   private catalogPromise?: Promise<ReturnType<typeof normalizeCatalog>>;
   // In-flight only, scoped to this provider (and its fetch/auth context).
   private readonly historyRequests: Map<string, Promise<BarsResponse>>;
+  private readonly symbolRequests: Map<string, Promise<QNextSymbol[]>>;
 
   private socket?: WebSocketLike;
   private socketConnected = false;
@@ -157,7 +158,9 @@ export class QNextProvider {
     this.pollIntervalMs = options.pollIntervalMs ?? 250;
     this.onDeliveredBar = options.onDeliveredBar;
     this.onHistoryBar = options.onHistoryBar;
-    this.historyRequests = (options.readScope ?? createQNextReadScope()).history;
+    const scope = options.readScope ?? createQNextReadScope();
+    this.historyRequests = scope.history;
+    this.symbolRequests = scope.symbols;
   }
 
   async resolveInstrumentID(ticker: string): Promise<string> {
@@ -854,7 +857,10 @@ export class QNextProvider {
 
   private async loadSymbols(): Promise<QNextSymbol[]> {
     if (!this.symbolsPromise) {
-      this.symbolsPromise = this.fetchImpl(this.endpoint('/api/v1/symbols/'))
+      const url = this.endpoint('/api/v1/symbols/');
+      let request = this.symbolRequests.get(url);
+      if (!request) {
+        request = Promise.resolve().then(() => this.fetchImpl(url))
         .then(async (response) => {
           if (!response.ok) {
             throw new Error(
@@ -864,10 +870,10 @@ export class QNextProvider {
           const payload = (await response.json()) as SymbolsPayload;
           return payload.symbols ?? [];
         })
-        .catch((error) => {
-          this.symbolsPromise = undefined;
-          throw error;
-        });
+        .finally(() => { this.symbolRequests.delete(url); });
+        this.symbolRequests.set(url, request);
+      }
+      this.symbolsPromise = request.catch(error => { this.symbolsPromise = undefined; throw error; });
     }
     return this.symbolsPromise;
   }

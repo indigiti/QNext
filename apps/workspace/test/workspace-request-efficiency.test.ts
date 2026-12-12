@@ -143,3 +143,19 @@ it('joins exact in-flight chart history across explicitly scoped provider instan
   await b.getBars('NIFTY','1m',range);
   expect(calls).toBe(2);
 });
+
+
+it('coalesces simultaneous registry requests across panes, then retries a failed registry', async () => {
+  const first = deferred<Response>();
+  let calls = 0;
+  const fetchImpl = vi.fn(async () => ++calls === 1 ? first.promise : json(symbols));
+  const readScope = createQNextReadScope();
+  const a = new QNextProvider({fetchImpl,readScope});
+  const b = new QNextProvider({fetchImpl,readScope});
+  const x = a.listCatalog(), y = b.listSymbols();
+  await vi.waitFor(()=>expect(calls).toBe(1));
+  first.resolve(json({},502));
+  expect((await Promise.allSettled([x,y])).every(r=>r.status==='rejected')).toBe(true);
+  expect(await a.resolveInstrumentID('NIFTY')).toBe('NSE:NIFTY50');
+  expect(calls).toBe(2);
+});

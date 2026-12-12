@@ -1,3 +1,4 @@
+import type {DirectFeedConfig, MinuteWatchlist} from './api';
 // Candidate metadata is not a claim of API availability, entitlement or adapter support.
 // Only authenticated configuration and observed runtime data establish readiness.
 export const exchangeCandidates = [
@@ -33,4 +34,19 @@ export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: re
 export function marketScopeFor(exchange: string, mode?: string): MarketScope {
   if (mode === 'historical_1m' || mode === 'history_1m') return 'nse-minute';
   return ['NSE','BSE','QNEXT'].includes(exchange.toUpperCase()) ? 'india' : 'other';
+}
+
+// Desired configuration never implies an active subscription or fresh bars.
+export function configuredSymbolRows(rows: DirectoryRow[], direct?: DirectFeedConfig, minute?: MinuteWatchlist): DirectoryRow[] {
+  const byID = new Map(rows.map(row => [row.name,row]));
+  function add(name: string, detail: string, route: 'direct-editor' | 'minute-editor', scope: MarketScope) {
+    const prior = byID.get(name);
+    byID.set(name,{name,family:name.split(':')[0]!,detail: (prior ? prior.detail+' · ' : '')+detail,
+      state: prior ? 'Registered' : 'Configured',route,scope});
+  }
+  for (const item of direct?.feeds ?? []) add(item.instrument_id,
+    'Saved '+(item.enabled?'ON':'OFF')+' · 1s '+(item.record_1s?'ON':'OFF'),'direct-editor','other');
+  for (const item of minute?.symbols ?? []) add(item.provider_key.split('_')[0]+':'+item.symbol,
+    '1m · Saved '+(minute!.enabled===null?'host setting':minute!.enabled?'ON':'OFF'),'minute-editor','nse-minute');
+  return [...byID.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }

@@ -113,6 +113,7 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
       config = await api.saveDirectFeeds(config);
       dirty = false;
       status('Saved. Restart required; live activation is not verified.');
+      panel.dispatchEvent(new Event('qnext-symbol-config-saved',{bubbles:true}));
     } catch (error) {
       status('Save failed: ' + (error as Error).message);
     } finally {busy = false; render();}

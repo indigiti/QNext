@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, type DirectoryRow } from '../src/universal-catalog';
+import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, type DirectoryRow } from '../src/universal-catalog';
 
 describe('universal catalog safety', () => {
   const candidate: DirectoryRow = {name:'OKX',family:'Crypto API',detail:'Not certified',state:'Candidate'};
@@ -29,4 +29,17 @@ describe('universal catalog safety', () => {
     expect(filterRows([candidate],' okx ','Crypto API')).toEqual([candidate]);
     expect(filterRows([candidate],'okx','Traditional')).toEqual([]);
   });
+});
+
+
+it('lists saved disabled symbols, and does not treat desired state as runtime registration', () => {
+  const rows = configuredSymbolRows([{name:'OKX:BTC-USDT-SWAP',family:'OKX',state:'Registered',detail:'stream'}],
+    {version:'v',max_feeds:8,activation:'restart_required',feeds:[
+      {adapter:'okx-linear-swap',instrument_id:'OKX:BTC-USDT-SWAP',provider_key:'BTC-USDT-SWAP',enabled:false,record_1s:false},
+      {adapter:'okx-linear-swap',instrument_id:'OKX:ETH-USDT-SWAP',provider_key:'ETH-USDT-SWAP',enabled:true,record_1s:true}]},
+    {version:'v',max_symbols:12,activation:'restart_required',enabled:false,symbols:[{symbol:'RELIANCE',name:'Reliance',provider_key:'BSE_EQ|123'}]});
+  expect(rows).toHaveLength(3);
+  expect(rows.find(x=>x.name==='OKX:BTC-USDT-SWAP')).toMatchObject({state:'Registered',detail:'stream · Saved OFF · 1s OFF',route:'direct-editor'});
+  expect(rows.find(x=>x.name==='OKX:ETH-USDT-SWAP')).toMatchObject({state:'Configured',route:'direct-editor'});
+  expect(rows.find(x=>x.name==='BSE:RELIANCE')).toMatchObject({state:'Configured',route:'minute-editor'});
 });

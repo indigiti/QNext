@@ -1,7 +1,7 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
 import { installInstrumentSearch } from './instrument-search';
-import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, type DirectoryRow } from './universal-catalog';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
@@ -11,6 +11,7 @@ let rows: Record<Tab, DirectoryRow[]> = {exchanges: [], providers: [], symbols: 
 let page = 0;
 let busy = false;
 let loadedAt = 0;
+let settingsAt = 0;
 let search = '';
 let family = 'All';
 let includeCandidates = false;
@@ -50,6 +51,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     <p class="universal-note">Registered ≠ live. Candidate entries require a certified adapter.</p>
     </div><aside class="directory-tools" aria-label="Symbol management tools"><h3>Discovery &amp; configuration</h3></aside></div>`;
   grid.prepend(section);
+  section.addEventListener('qnext-symbol-config-saved', () => { settingsAt = 0; void refreshMarketDirectory(true); });
   const tools = section.querySelector<HTMLElement>('.directory-tools')!;
   installDirectFeedEditor(tools, api);
   installInstrumentSearch(tools, api);
@@ -158,13 +160,15 @@ function evidenceFromFeed(feed: FeedStatusBody | undefined): void {
 }
 
 export async function refreshMarketDirectory(force = false): Promise<void> {
-  if (busy || (!force && loadedAt && Date.now() - loadedAt < 60000)) return;
+  const includeSettings = tab === 'symbols';
+  if (busy || (!force && loadedAt && Date.now() - loadedAt < 60000 && (!includeSettings || settingsAt && Date.now()-settingsAt<60000))) return;
   if (!document.getElementById('universal-market-directory')) return;
   busy = true;
   text('universal-directory-status', 'Reading configured markets and registered instruments…');
   try {
-    const [feed, symbols, active, gold, swap] = await Promise.allSettled([
+    const [feed, symbols, active, gold, swap, direct, minute] = await Promise.allSettled([
       api.feedStatus(), registeredSymbols(), api.activeMarkets(), api.okxGold(), api.okxSwap(),
+      includeSettings ? api.directFeeds() : Promise.resolve(undefined), includeSettings ? api.minuteWatchlist() : Promise.resolve(undefined),
     ]);
     candidateRows();
     rows.symbols = [];
@@ -191,13 +195,17 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
         symbol.instrument_id.startsWith('OKX:') && !['OKX:XAUUSD-XPERP','OKX:XAU-USDT-SWAP'].includes(symbol.instrument_id) ? 'direct-editor' : 'market',
       scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
     }));
+    if (includeSettings) {
+      rows.symbols = configuredSymbolRows(rows.symbols, direct.status === 'fulfilled' ? direct.value : undefined, minute.status === 'fulfilled' ? minute.value : undefined);
+      settingsAt = Date.now();
+    } else settingsAt = 0;
     const available = symbols.status === 'fulfilled';
     const feedOK = feed.status === 'fulfilled' && feed.value.ok;
     const configOK = active.status === 'fulfilled';
     loadedAt = Date.now();
     text('universal-directory-status', 'Updated ' + new Date(loadedAt).toLocaleTimeString() + ' · ' +
-      (available ? rows.symbols.length + ' registered instruments' : 'Symbol registry unavailable') + ' · ' +
+      (available ? symbols.value.length + ' registered' : 'Registry unavailable') + (includeSettings ? ' · '+rows.symbols.length+' listed'+(direct.status==='rejected'||minute.status==='rejected'?' · Settings incomplete':'') : '') + ' · ' +
       (feedOK ? 'Feed telemetry received' : 'Feed telemetry unavailable') + ' · ' +
       (configOK ? 'Market settings received' : 'Market settings unavailable') + '.');
-  } finally {busy = false; renderDirectory();}
+  } finally {busy = false; renderDirectory(); if (tab === 'symbols' && !includeSettings) void refreshMarketDirectory();}
 }
