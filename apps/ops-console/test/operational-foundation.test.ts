@@ -25,7 +25,7 @@ describe('Admin operational foundation', () => {
     const materialize = readFileSync(new URL('../scripts/materialize-routes.mjs', import.meta.url), 'utf8');
     const map = router.split('const routeByView:')[1]?.split('};')[0] ?? '';
     const routes = [...map.matchAll(/\w+: '([^']+)'/g)].map(m => m[1]);
-    expect(routes).toHaveLength(20);
+    expect(routes).toHaveLength(21);
     for (const route of routes) expect(materialize).toContain("'" + route + "'");
     for (const alias of ['runtime', 'market-directory', 'indicators-intelligence']) expect(materialize).toContain("'" + alias + "'");
   });
