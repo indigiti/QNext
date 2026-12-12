@@ -109,6 +109,10 @@ final class IntelligenceControl
                 'requested_at_ms' => $queued['requested_at_ms'] ?? null,
             ];
         }
+        if (($result['state'] ?? '') === 'RUNNING') {
+            $result['state'] = 'UNVERIFIED';
+            $result['error'] = 'Worker request is no longer present; terminal completion was not recorded.';
+        }
         if (is_array($result)) {
             return $result;
         }
