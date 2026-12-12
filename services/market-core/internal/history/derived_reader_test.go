@@ -213,3 +213,102 @@ func TestDerivedReaderCurrentPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestDerivedReaderExplicitUTCDirectMarket(t *testing.T) {
+	store := New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	// Use a closed UTC day inside the retained window, including weekends.
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	source := make([]domain.Bar, 1440)
+	for i := range source {
+		at := day.Add(time.Duration(i) * time.Minute)
+		source[i] = domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 103, Low: 99, Close: 102,
+			Volume: 2, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture", CreatedAt: at.Add(time.Minute)}
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	unknown := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if bars, err := unknown.LoadRange(id, "5m", day, day.Add(24*time.Hour)); err != nil || len(bars) != 0 {
+		t.Fatalf("unregistered direct instrument reconstructed: %d %v", len(bars), err)
+	}
+	ids := map[string]bool{id: true}
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, ids)
+	delete(ids, id)
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 288 {
+		t.Fatalf("UTC history: %d %v", len(bars), err)
+	}
+	for i, bar := range bars {
+		if !bar.OpenTime.Equal(day.Add(time.Duration(i)*5*time.Minute)) || bar.Volume != 10 || bar.Open != 100 || bar.High != 103 || bar.Low != 99 || bar.Close != 102 || !bar.Final {
+			t.Fatalf("incorrect UTC rollup: %+v", bar)
+		}
+	}
+	if !reader.targetAbsent(id, "5m", day) {
+		t.Fatal("read persisted derived bars")
+	}
+}
+
+func TestDerivedReaderUTCGapsDoNotInventCandles(t *testing.T) {
+	store := New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	start := day.Add(12 * time.Hour)
+	var source []domain.Bar
+	for i := 0; i < 15; i++ {
+		if i == 7 {
+			continue
+		}
+		at := start.Add(time.Duration(i) * time.Minute)
+		source = append(source, domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 1, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture"})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, map[string]bool{id: true})
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 2 || !bars[0].OpenTime.Equal(start) || !bars[1].OpenTime.Equal(start.Add(10*time.Minute)) {
+		t.Fatalf("gap must not be filled or suppress complete adjacent buckets: %+v %v", bars, err)
+	}
+}
+
+func TestDerivedReaderWaitsForDistinctConcurrentDay(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	started, release := make(chan struct{}), make(chan struct{})
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			if target == "5m" {
+				close(started)
+				<-release
+			}
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	first, second := make(chan int, 1), make(chan int, 1)
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+		first <- len(bars)
+	}()
+	<-started
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "3m", day, day.Add(24*time.Hour))
+		second <- len(bars)
+	}()
+	// The distinct request must not immediately return empty while the
+	// first builder owns the slot. Release it before the 500ms deadline.
+	select {
+	case count := <-second:
+		close(release)
+		<-first
+		t.Fatalf("distinct request returned early: %d", count)
+	case <-time.After(20 * time.Millisecond):
+		close(release)
+	}
+	if a, b := <-first, <-second; a != 75 || b != 125 {
+		t.Fatalf("distinct reconstruction: %d %d", a, b)
+	}
+}

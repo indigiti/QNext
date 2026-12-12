@@ -224,3 +224,17 @@ pending work only while visible. Advanced recovery controls remain available.
 If the host runs a stale helper, missing worker, or incompatible runtime,
 the dashboard shows the missing or failed dispatch instead of claiming cleanup.
 Live filesystem access and deployment verification are still required.
+
+
+### Direct-market derived history and shared admission
+
+Chart reconstruction uses the same explicit UTC instrument set as the existing
+active direct-feed pipeline. It accepts independently complete finalized
+buckets from bounded sparse UTC sources, refuses missing child buckets, and
+keeps persisted targets authoritative. The Indian session completeness and
+expiry checks remain unchanged. Unregistered provider IDs do not get inferred
+UTC session policy. Source fingerprints, cache limits, and one concurrent
+builder remain; distinct requests may wait up to 500ms for admission instead
+of immediately returning empty. This is a read-only prerequisite, not parity
+certification for disabling recording, retiring stored targets, calendar bars,
+or live volume repair. No existing recording configuration or disk data changed.

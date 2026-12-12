@@ -42,6 +42,7 @@ type DerivedReader struct {
 	store       *Store
 	resolve     HistoricalSourceResolver
 	reconstruct HistoricalReconstructor
+	utcIDs      map[string]bool // explicitly registered direct-market session policy
 	mu          sync.Mutex
 	buildKey    derivedDayKey
 	buildDone   chan struct{}
@@ -52,7 +53,19 @@ type DerivedReader struct {
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
-	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, cache: make(map[derivedDayKey]derivedDay)}
+	return NewDerivedReaderWithUTCInstruments(store, resolve, reconstruct, nil)
+}
+
+// Only direct instruments with a verified UTC session binding are admitted.
+// An unknown ticker or provider prefix is not evidence of a 24-hour calendar.
+func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor, ids map[string]bool) *DerivedReader {
+	utcIDs := make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if enabled {
+			utcIDs[id] = true
+		}
+	}
+	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay)}
 }
 
 type DerivedStats struct {
@@ -74,10 +87,10 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 		return stored, err
 	}
 	sourceTF, supported := r.resolve(target)
-	// Initial rollout is limited to the established Indian index/synthetic
-	// session family. Other providers need explicit calendar/volume parity.
+	// Indian instruments keep their existing session policy. Direct feeds
+	// use only explicitly registered UTC identities.
 	if err != nil || !supported || len(id) > 128 ||
-		!(strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
+		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
 		return stored, err
 	}
 	from, to = from.UTC(), to.UTC()
@@ -203,35 +216,54 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		return nil
 	}
-	// Keep the existing global one-build resource bound, but coalesce
-	// identical concurrent requests instead of returning empty history.
-	r.mu.Lock()
-	if r.buildDone != nil {
-		done := r.buildDone
+	// Retain the one-builder resource bound. A distinct concurrent chart
+	// request can wait for the slot instead of immediately losing its
+	// entire derived day. All waiters share one bounded deadline.
+	var done chan struct{}
+	var timer *time.Timer
+	for {
+		r.mu.Lock()
+		if r.buildDone == nil {
+			done = make(chan struct{})
+			r.buildKey, r.buildDone = key, done
+			r.mu.Unlock()
+			break
+		}
+		waiting := r.buildDone
 		same := r.buildKey == key
 		r.mu.Unlock()
-		if !same {
+		if same {
+			r.joined.Add(1)
+		}
+		if timer == nil {
+			timer = time.NewTimer(500 * time.Millisecond)
+			defer timer.Stop()
+		}
+		select {
+		case <-waiting:
+			after, stable := derivedSourceFiles(path)
+			if !stable || !r.targetAbsent(id, target, day) {
+				return nil
+			}
+			if bars, ok := r.cached(key, after, time.Now()); ok {
+				return bars
+			}
+			// A joined but unsuccessful reconstruction should not repeat
+			// the same expensive scan. A distinct request may claim the slot.
+			if same {
+				return nil
+			}
+			info = after
+		case <-timer.C:
 			return nil
 		}
-		r.joined.Add(1)
-		timer := time.NewTimer(500 * time.Millisecond)
-		defer timer.Stop()
+		// Even if a sequence of short builds completes, respect the deadline.
 		select {
-		case <-done:
-			// Re-read identity: a concurrent correction invalidates the result.
-			after, stable := derivedSourceFiles(path)
-			if stable && r.targetAbsent(id, target, day) {
-				if bars, ok := r.cached(key, after, time.Now()); ok {
-					return bars
-				}
-			}
 		case <-timer.C:
+			return nil
+		default:
 		}
-		return nil
 	}
-	done := make(chan struct{})
-	r.buildKey, r.buildDone = key, done
-	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
 		r.buildDone = nil
@@ -250,18 +282,27 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil
 	}
 	policy := candle.New("history-derived-read")
+	if r.utcIDs[id] {
+		policy = candle.NewWithUTCInstruments("history-derived-read", map[string]bool{id: true})
+	}
 	for _, bar := range source {
 		policy.ObserveSourceExpiry(domain.Tick{InstrumentID: id, EventTime: bar.OpenTime, SourceExpiry: bar.SourceExpiry})
 	}
 	start, end := policy.InstrumentSessionBounds(id, source[0].OpenTime)
 	step, err := candle.ParseTimeframe(sourceTF)
+	// Direct markets may have started mid-day or have bounded REST repairs.
+	// Permit independently complete UTC buckets, never fill a missing child.
+	// Indian sessions retain their existing complete-session/prefix gate.
+	utc := r.utcIDs[id]
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
-		len(source) > int(end.Sub(start)/step) || (!current && len(source) != int(end.Sub(start)/step)) ||
+		len(source) > int(end.Sub(start)/step) || (!utc && !current && len(source) != int(end.Sub(start)/step)) ||
 		!start.UTC().Truncate(24*time.Hour).Equal(day) {
 		return nil
 	}
 	for i, bar := range source {
-		if !bar.Final || !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
+		if !bar.Final || (!utc && !bar.OpenTime.Equal(start.Add(time.Duration(i)*step))) ||
+			(utc && (bar.OpenTime.Before(start) || !bar.OpenTime.Before(end) ||
+				(i > 0 && !bar.OpenTime.After(source[i-1].OpenTime)))) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
 			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") ||
@@ -289,7 +330,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	}
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
 	after, stable := derivedSourceFiles(path)
-	if err != nil || incomplete != 0 || len(bars) == 0 || !stable ||
+	if err != nil || (!utc && incomplete != 0) || len(bars) == 0 || !stable ||
 		!info.equal(after) || !r.targetAbsent(id, target, day) {
 		return nil
 	}
