@@ -574,12 +574,12 @@ let runtimeCommandPending = false;
 function renderStatus(status: OpsStatus) {
   const runtimeStatus = document.querySelector<HTMLDivElement>('#runtime-status')!;
   runtimeStatus.innerHTML = `
-    <div><span>Service</span><strong>${status.service.state}</strong></div>
+    <div><span>Service</span><strong>${storageEscape(status.service.state)}</strong></div>
     <div><span>/health</span>${badge(status.marketCore.health.ok, status.marketCore.health.ok ? 'PASS' : 'FAIL')}</div>
     <div><span>/ready</span>${badge(status.marketCore.ready.ok, status.marketCore.ready.ok ? 'PASS' : 'FAIL')}</div>
     <div><span>/version</span>${badge(status.marketCore.version.ok, status.marketCore.version.ok ? 'PASS' : 'FAIL')}</div>
-    <div><span>Storage</span><strong>${status.storageRoot}</strong></div>
-    <div><span>Config</span><strong>${status.configPath}</strong></div>
+    <div><span>Storage</span><strong>${storageEscape(status.storageRoot)}</strong></div>
+    <div><span>Config</span><strong>${storageEscape(status.configPath)}</strong></div>
     <div><span>Control</span>${badge(status.host.controlMode !== 'setup', status.host.controlMode.toUpperCase())}</div>
     <div><span>Cron supervisor</span>${badge(status.host.cronControl, status.host.cronControl ? 'PASS' : (status.host.processControl ? 'N/A' : 'SETUP'))}</div>
     <div><span>Helper</span>${badge(status.host.helperAvailable, status.host.helperAvailable ? 'PASS' : 'FAIL')}</div>
@@ -587,8 +587,8 @@ function renderStatus(status: OpsStatus) {
 
   const releaseStatus = document.querySelector<HTMLDivElement>('#release-status')!;
   releaseStatus.innerHTML = `
-    <div class="line"><span>Current</span><strong>${status.release.current ?? 'none'}</strong></div>
-    <div class="line"><span>Mode</span><strong>${status.release.mode ?? 'staged'}</strong></div>
+    <div class="line"><span>Current</span><strong>${storageEscape(status.release.current ?? 'none')}</strong></div>
+    <div class="line"><span>Mode</span><strong>${storageEscape(status.release.mode ?? 'staged')}</strong></div>
     <div class="line"><span>Available</span><strong>${status.release.available.length}</strong></div>
   `;
 
@@ -597,12 +597,16 @@ function renderStatus(status: OpsStatus) {
   const rollback = document.querySelector<HTMLButtonElement>('#rollback')!;
   const directMode = status.release.mode === 'direct';
 
-  select.innerHTML = status.release.available
-    .map((version) => `<option value="${version}" ${version === status.release.current ? 'selected' : ''}>${version}</option>`)
-    .join('');
-  select.disabled = directMode || status.release.available.length === 0;
-  activate.disabled = directMode || status.release.available.length === 0;
-  rollback.disabled = directMode;
+  const priorRelease = select.value;
+  select.replaceChildren(...status.release.available.map(version => new Option(version, version)));
+  select.value = status.release.available.includes(priorRelease) ? priorRelease : status.release.current ?? '';
+  const releaseBlocked = directMode || !status.host.processControl || !status.host.helperAvailable;
+  select.disabled = releaseBlocked || status.release.available.length === 0;
+  activate.disabled = select.disabled;
+  rollback.disabled = releaseBlocked || status.release.available.length < 2;
+  const releaseReason = directMode ? 'Use DigiOps for direct deployments' : releaseBlocked ? 'Direct helper control unavailable' : '';
+  activate.title = releaseReason;
+  rollback.title = releaseReason || (rollback.disabled ? 'No alternate release available' : '');
 
   const operation = status.service.operation;
   const pendingOperation = operation?.state === 'QUEUED' || operation?.state === 'RUNNING';
@@ -805,7 +809,7 @@ async function probeBrowserStream() {
   const status = document.querySelector<HTMLSpanElement>('#browser-transport-status')!;
   status.textContent = 'Browser transport: probing WSS...';
 
-  const url = new URL('../api/v1/stream', window.location.href);
+  const url = new URL('/qnext/api/v1/stream', window.location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
   await new Promise<void>((resolve) => {
@@ -1600,13 +1604,12 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
 
 async function refresh() {
   try {
-    const [status] = await Promise.all([
-      api.status(),
-      loadDiagnostics(),
-      loadFeedStatus(),
-      loadHistoricalRepairStatus(),
-    ]);
+    const view = document.body.dataset.opsView;
+    const status = await api.status();
     renderStatus(status);
+    if (view === 'diagnostics') await loadDiagnostics();
+    if (view === 'market' || view === 'synthetic') await loadFeedStatus();
+    if (view === 'candles') await loadHistoricalRepairStatus();
   } catch (error) {
     toast((error as Error).message, true);
   }
@@ -2668,16 +2671,21 @@ document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventL
   if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
 });
 
-async function bootstrapAuthenticatedAdmin() {
-  await refresh();
-  await loadConfig();
-  await loadSessionPolicy();
-  await loadActiveMarkets();
-  await loadCandleTimeframes();
-  await loadChartTimeframes();
-  await loadHistoricalRepairStatus();
-  await loadCustomIndicators();
-  await probeBrowserStream();
+// Load editor data only on its own route, once until an explicit refresh.
+// Never overwrite an unsaved editor merely because the operator navigates.
+const initializedViews = new Set<string>();
+function loadSelectedView(): void {
+  const view = document.body.dataset.opsView ?? '';
+  if (!view || initializedViews.has(view)) return;
+  initializedViews.add(view);
+  const jobs: Promise<unknown>[] = [];
+  if (view === 'routing') jobs.push(loadConfig());
+  if (view === 'sessions') jobs.push(loadSessionPolicy());
+  if (view === 'market') jobs.push(loadActiveMarkets(), probeBrowserStream());
+  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes(), loadChartTimeframes(), loadHistoricalRepairStatus());
+  if (view === 'indicators') jobs.push(loadCustomIndicators());
+  if (view === 'diagnostics' || view === 'releases') jobs.push(refresh());
+  void Promise.allSettled(jobs);
 }
 
 pollPage('runtime', 5000, async () => {
@@ -2687,7 +2695,7 @@ pollPage('runtime', 5000, async () => {
   }
 });
 let recyclePolling = false;
-window.setInterval(async () => {
+pollPage('storage', 15000, async () => {
   if (recyclePolling || storageMutationPending || !cleanupVisible() || !latestStorageInventory?.manual_pending) return;
   recyclePolling = true;
   const generation = storageReadGeneration;
@@ -2702,19 +2710,18 @@ window.setInterval(async () => {
   } finally {
     recyclePolling = false;
   }
-}, 15000);
+});
 let marketOverviewPending = false;
-window.setInterval(async () => {
+pollPage('market', 5000, async () => {
   if (marketOverviewPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'market' || document.body.dataset.marketScope !== 'india') return;
   marketOverviewPending = true;
   try { await loadFeedStatus(); } finally { marketOverviewPending = false; }
-}, 5_000);
+});
 document.addEventListener('qnext-market-scope', () => {
   if (document.body.dataset.marketScope === 'other') { void loadOKXGold(); void loadOKXSwap(); }
   else void loadFeedStatus();
 });
 
-void bootstrapAuthenticatedAdmin().catch((error) => {
-  toast((error as Error).message, true);
-});
+new MutationObserver(loadSelectedView).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
+loadSelectedView();
 
