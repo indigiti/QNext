@@ -133,3 +133,47 @@ calculations. Preserve existing auth and DigiOps deployment structure.
 
 All changes remain on PR #270 pending CI. No host actions are performed
 by the browser fixture; actual backend behavior is tested separately.
+
+
+## Follow-up on release #238 (AD01–AD09)
+
+This increment preserves the #238 navigation, Go engine, Vela, and provider adapters.
+
+- AD01: re-audit the command, config, indicator, directory, repair and cleanup paths.
+  The Admin routes retain their existing ownership. Full per-button authenticated
+  host execution matrix remains required.
+- AD02/AD03: direct and cron lifecycle commands use the same verified shell
+  function. Direct PHP calls publish a persistent receipt. Legacy direct helper
+  exits without a verification marker remain UNVERIFIED. Runtime and confirmed
+  history cleanup are dispatched before optional intelligence jobs. Long
+  intelligence tasks can still occupy the lifecycle lock; migrating them safely
+  requires separate worker ownership and retention coordination.
+- AD04: secret transactions and indicator catalog seeding/CRUD are locked.
+  Indicator edit, toggle and delete requests carry the revision the operator
+  saw; legacy programmatic callers remain compatible. Market/candle/chart
+  settings save separately from explicit activation in System Health.
+- AD05/AD06: common default browser transport joins simultaneous status,
+  feed-status, storage-operation and history-repair reads only. No response
+  caching or mutation deduplication. Mutation boundaries invalidate shared
+  in-flight references so verification is not served from a pre-mutation read.
+  Repair status refresh is scoped to the candle page; unavailable or running
+  repair status blocks duplicate submissions.
+- AD07: consolidate four historical workspace CSS sources into one with the
+  same cascade order; remove superseded files. This does not certify removal
+  of all redundant rules or DOM mounts.
+- AD08: additional OKX contract discovery supports capacity-checked batch
+  selection and displays desired activation separately from observed events.
+  The existing eight-feed limit and provider-specific validation remain.
+  Arbitrary NSE/BSE symbol subscriptions and other crypto adapters are not
+  implemented by this increment. Candidate catalog entries are not live feeds.
+- AD09: individual dataset removal uses receipt permissions and refreshes the
+  lightweight receipt after submission. Prioritize confirmed cleanup under the
+  existing supervisor lifecycle guard. Core preset stays additive; do not
+  disable formation of non-core intervals until cross-provider derived readers,
+  recovery and calendar bars are independently certified. No physical deletion
+  or exclusive 1s/5s/1m persistence is claimed.
+
+Regression tests cover revision conflicts, direct execution receipts and
+concurrent read coalescing. Exact-head CI and live authenticated verification
+remain mandatory. No runtime state or saved host configuration was changed by
+these repository edits.
