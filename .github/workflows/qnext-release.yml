@@ -295,11 +295,17 @@ jobs:
           test -s "$runtime_root/run/intelligence-request.json"
           touch "$runtime_root/run/worker-release"
           wait "$worker_pid"
+          for attempt in {1..100}; do
+            [[ ! -e "$runtime_root/run/intelligence-request.json" ]] && break
+            sleep 0.05
+          done
           test ! -e "$runtime_root/run/intelligence-request.json"
+          # Wait for the independent worker lock, not the lifecycle lock.
+          flock -w 5 "$runtime_root/run/intelligence-worker.lock" true
           # Interrupted worker with an uncertain side effect is not replayed.
           printf '%s\n' '{"action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-request.json"
           printf '%s\n' '{"state":"RUNNING","action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-result.json"
-          timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >/dev/null
+          timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" intelligence-reconcile >/dev/null
           test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
           test ! -e "$runtime_root/run/intelligence-request.json"
           python3 - "$runtime_root/run/intelligence-result.json" <<'PY'
