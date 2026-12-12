@@ -187,7 +187,7 @@ final class StorageDays
 
     private function manualPending(?array $previous): bool
     {
-        if (!in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING'], true)) return false;
+        if (!in_array($previous['state'] ?? '', ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP'], true)) return false;
         // A bulk request can wait for the next stopped maintenance window.
         $ttl = ($previous['scope'] ?? '') === 'recycle' ? 86400 : 1800;
         return time() - (int) strtotime((string) ($previous['requested_at'] ?? '')) <= $ttl;
