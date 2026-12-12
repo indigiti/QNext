@@ -706,6 +706,7 @@ PY
 
 process_intelligence_lab_shadow_inbox() {
   [[ -d "$INTELLIGENCE_LAB_SHADOW_INBOX" ]] || return 0
+  compgen -G "$INTELLIGENCE_LAB_SHADOW_INBOX/*.json" >/dev/null || return 0
 
   local intelligence_root="$PAYLOAD_PRIVATE/intelligence"
   local lab_python="python3"
@@ -1005,6 +1006,14 @@ case "$action" in
     acquire_lock
     reconcile
     release_lock
+    # Cron must return promptly even on hosts that serialize scheduled jobs.
+    # The detached worker owns its separate flock and a bounded execution.
+    if [[ -s "$INTELLIGENCE_REQUEST" || -s "$INTELLIGENCE_LAB_REQUEST" || -s "$PRIVATE_ROOT/config/qnext-calicells.json" ]] ||
+       compgen -G "$INTELLIGENCE_LAB_SHADOW_INBOX/*.json" >/dev/null; then
+      QNEXT_PRIVATE_ROOT="$PRIVATE_ROOT" nohup nice -n 10 timeout -k 10s 1800s /bin/bash "${BASH_SOURCE[0]}" intelligence-reconcile </dev/null >>"$INTELLIGENCE_LOG" 2>&1 &
+    fi
+    ;;
+  intelligence-reconcile)
     reconcile_intelligence
     ;;
   smoke)
