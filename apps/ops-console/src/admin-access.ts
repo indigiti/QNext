@@ -1,3 +1,4 @@
+import { OpsAPI } from './api';
 export {};
 
 type SetupStatus = {
@@ -23,45 +24,9 @@ type RuntimeConfig = {
 const runtime = ((window as unknown as { __QNEXT_OPS_CONFIG__?: RuntimeConfig }).__QNEXT_OPS_CONFIG__ ?? {});
 const apiBase = (runtime.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
 
-function routeURL(path: string): string {
-  const separator = apiBase.includes('?') ? '&' : '?';
-  return `${apiBase}${separator}route=${encodeURIComponent(path)}`;
-}
-
-async function apiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-  _includeAdminToken = false,
-): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  headers.set('X-QNext-Admin-Request', '1');
-  if (init.body) headers.set('Content-Type', 'application/json');
-
-  const response = await fetch(routeURL(path), {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-  });
-  const text = await response.text();
-  let payload: unknown = {};
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new Error(`Admin access API returned non-JSON HTTP ${response.status}`);
-    }
-  }
-  if (!response.ok) {
-    const message = typeof payload === 'object'
-      && payload !== null
-      && 'error' in payload
-      && typeof (payload as { error?: unknown }).error === 'string'
-      ? (payload as { error: string }).error
-      : `HTTP ${response.status}`;
-    throw new Error(message);
-  }
-  return payload as T;
+const accessAPI = new OpsAPI({ base: apiBase });
+function apiRequest<T>(path: string, init: RequestInit = {}, includeAdminToken = false): Promise<T> {
+  return accessAPI.request<T>(path, init, includeAdminToken);
 }
 
 function setMessage(element: HTMLElement, message: string, bad = false): void {
