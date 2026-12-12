@@ -144,6 +144,7 @@ export interface StoragePolicy {
   critical_percent: number;
 }
 export interface StoragePolicyResponse {
+  version?: string;
   policy: StoragePolicy;
   maintenance: Record<string, unknown>;
   actions_enabled: boolean;
@@ -617,7 +618,7 @@ export class OpsAPI {
     return this.request<StoragePolicyResponse>('/storage-policy');
   }
 
-  saveStoragePolicy(policy: StoragePolicy & { confirm?: string }): Promise<StoragePolicyResponse> {
+  saveStoragePolicy(policy: StoragePolicy & { confirm?: string; expected_version?: string }): Promise<StoragePolicyResponse> {
     return this.request<StoragePolicyResponse>('/storage-policy', { method: 'POST', body: JSON.stringify(policy) });
   }
 
