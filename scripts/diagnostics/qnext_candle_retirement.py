@@ -774,13 +774,18 @@ def manual_remove_pass(root, now, h, online=False):
         request = json.loads(read_small(path, h, 8192))
         if not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1":
             raise ValueError("invalid manual removal request")
+        if request.get("state") == "RUNNING":
+            # Acquiring the same exclusive request lock proves no previous
+            # worker owns this request. Never leave a timed-out pass stuck.
+            write_manual_report(path, {**request, "state": "FAILED",
+                "error": "Previous pass interrupted; counts may be partial. Refresh and submit again.",
+                "checked_at": now.isoformat()})
+            return True
         if request.get("state") not in ("QUEUED", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP"):
             return False
         symbol, day = request.get("symbol"), request.get("date")
         scope = request.get("scope", "candles")
-        if online and scope != "recycle":
-            return False
-        if online and request.get("state") == "WAITING_FOR_STOP" and request.get("include_expired_recovery") is not True:
+        if online and scope == "recycle" and request.get("state") == "WAITING_FOR_STOP" and request.get("include_expired_recovery") is not True:
             return False
         if scope == "recycle":
             try:
@@ -805,12 +810,33 @@ def manual_remove_pass(root, now, h, online=False):
                 raise ValueError("unknown removal scope")
             if (symbol, day) in kept_days(root, h):
                 raise ValueError("day is marked Keep")
-            h["check_offline"](root / "run")
-            # Mark running before unlink; an interrupted operation is never
-            # silently replayed. User must inspect and submit again.
-            write_manual_report(path, {**request, "state": "RUNNING"})
-            result = (expiry_sweep(root, now, h, (symbol, day)) if scope == "candles"
-                      else remove_optional_day(root, scope, day, now, h))
+            guard = None
+            if online:
+                if scope == "candles" and date >= now.date() - dt.timedelta(days=29):
+                    write_manual_report(path, {**request, "state": "WAITING_FOR_STOP",
+                        "error": "Retained candle date requires stopped maintenance.",
+                        "checked_at": now.isoformat()})
+                    return True
+                guard = ((lambda: online_history_guard(root, h)) if scope == "candles"
+                         else (lambda: online_optional_guard(root, scope, h)))
+                try:
+                    guard()
+                except (OSError, ValueError) as exc:
+                    write_manual_report(path, {**request, "state": "WAITING_FOR_WRITERS",
+                        "error": str(exc)[:500], "checked_at": now.isoformat()})
+                    return True
+            else:
+                h["check_offline"](root / "run")
+            # The same lock coordinates every online candle removal.
+            with history_cleanup_lock(root) if online and scope == "candles" else nullcontext():
+                write_manual_report(path, {**request, "state": "RUNNING"})
+                result = (expiry_sweep(root, now, h, (symbol, day), guard=guard) if scope == "candles"
+                          else remove_optional_day(root, scope, day, now, h, guard=guard))
+            if result.get("deleted_files", 0):
+                result["last_removal_at"] = now.isoformat()
+            result.setdefault("error", "")
+        except BlockingIOError:
+            result = {"state": "QUEUED", "error": "Historical partition busy; retrying next pass."}
         except (OSError, ValueError, TypeError, KeyError) as exc:
             result = {"state": "FAILED", "error": str(exc)[:500], "reclaimed_bytes": 0}
         write_manual_report(path, {**request, **result, "checked_at": now.isoformat()})
