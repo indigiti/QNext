@@ -190,13 +190,13 @@ describe('native indicator render and diagnostic allocation', () => {
     // An unnotified mutable provider change must not change the last published context.
     bars[1999]!.close += 2;
     const oldContext = await session.getContext!();
-    expect(oldContext?.plots.EMA.at(-1)?.value).toBe(original.ema.at(-1));
+    expect(oldContext?.plots?.EMA?.at(-1)?.value).toBe(original.ema.at(-1));
     expect((await session.getContext!())?.plots).toBe(oldContext?.plots);
     session.notifyBars();
     expect(handlers.onModel).toHaveBeenCalledTimes(2);
     const fresh = await session.getContext!();
-    expect(fresh?.plots.EMA.at(-1)?.value).toBe(calculateAdaptiveEma(bars, settings).ema.at(-1));
-    expect(oldContext?.plots.EMA.at(-1)?.value).toBe(original.ema.at(-1));
+    expect(fresh?.plots?.EMA?.at(-1)?.value).toBe(calculateAdaptiveEma(bars, settings).ema.at(-1));
+    expect(oldContext?.plots?.EMA?.at(-1)?.value).toBe(original.ema.at(-1));
     session.update({upColor: '#112233'});
     expect(handlers.onModel).toHaveBeenCalledTimes(3);
     bars[4]!.high += 4;
