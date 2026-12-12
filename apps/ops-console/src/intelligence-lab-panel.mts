@@ -1,3 +1,5 @@
+import { OpsAPI } from './api';
+import { pollPage } from './page-polling';
 type LabOperation = {
   state?: 'IDLE' | 'QUEUED' | 'SUCCESS' | 'FAILED';
   action?: string;
@@ -120,29 +122,10 @@ declare global {
   }
 }
 
-const base = (window.__QNEXT_OPS_CONFIG__?.apiBase ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
+const api = new OpsAPI({ base: window.__QNEXT_OPS_CONFIG__?.apiBase });
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  headers.set('X-QNext-Admin-Request', '1');
-  if (init.body) headers.set('Content-Type', 'application/json');
-  const separator = base.includes('?') ? '&' : '?';
-  const response = await fetch(base + separator + 'route=' + encodeURIComponent(path), {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-  });
-  const text = await response.text();
-  let payload: unknown = {};
-  try { payload = text ? JSON.parse(text) : {}; } catch { throw new Error(`HTTP ${response.status}: invalid JSON`); }
-  if (!response.ok) {
-    const message = typeof payload === 'object' && payload !== null && 'error' in payload
-      ? String((payload as { error?: unknown }).error ?? `HTTP ${response.status}`)
-      : `HTTP ${response.status}`;
-    throw new Error(message);
-  }
-  return payload as T;
+function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return api.request<T>(path, init);
 }
 
 const html = (value: unknown) => String(value ?? '')
@@ -529,8 +512,7 @@ function mount(): void {
   document.head.append(style);
 
   document.querySelector('#qil-refresh')!.addEventListener('click', () => void load());
-  void load();
-  window.setInterval(() => void load(), 5000);
+  pollPage('lab', 5000, load);
 }
 
 mount();
