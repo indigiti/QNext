@@ -162,3 +162,50 @@ describe('AP8 incremental native indicator parity', () => {
     expect(result.stddev).toEqual(reference);
   });
 });
+
+
+describe('native indicator render and diagnostic allocation', () => {
+  it('does not emit identical live models, preserves corrections and materializes stable contexts on request', async () => {
+    const engine = new QNextIndicatorEngine();
+    const prepared = await engine.prepare(JSON.stringify({
+      schema: 'QNEXT.INDICATOR/1', id: 'adaptive-ema-qalg', name: 'Adaptive EMA',
+      kind: 'adaptive-ema-qalg', defaults: settings,
+    }), 'allocation-test');
+    const bars = Array.from({length: 2000}, (_, i) => {
+      const close = 100 + Math.sin(i / 7) * 5;
+      return {time: i * 5000, open: close, high: close + 1, low: close - 1, close, volume: 1};
+    });
+    const handlers = {onModel: vi.fn(), onError: vi.fn()};
+    const session = engine.execute({
+      prepared, market: {symbol: 'NIFTY', timeframe: '5s'},
+      bars, getBars: () => bars, mode: 'live',
+    }, handlers);
+    for (let i = 0; i < 100; i++) session.notifyBars();
+    bars[1999]!.volume = 100;
+    session.notifyBars();
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    const metadata = await session.getContext!(['variables'] as never);
+    expect(metadata?.plots).toBeUndefined();
+    const original = calculateAdaptiveEma(bars, settings);
+    // An unnotified mutable provider change must not change the last published context.
+    bars[1999]!.close += 2;
+    const oldContext = await session.getContext!();
+    expect(oldContext?.plots?.EMA?.at(-1)?.value).toBe(original.ema.at(-1));
+    expect((await session.getContext!())?.plots).toBe(oldContext?.plots);
+    session.notifyBars();
+    expect(handlers.onModel).toHaveBeenCalledTimes(2);
+    const fresh = await session.getContext!();
+    expect(fresh?.plots?.EMA?.at(-1)?.value).toBe(calculateAdaptiveEma(bars, settings).ema.at(-1));
+    expect(oldContext?.plots?.EMA?.at(-1)?.value).toBe(original.ema.at(-1));
+    session.update({upColor: '#112233'});
+    expect(handlers.onModel).toHaveBeenCalledTimes(3);
+    bars[4]!.high += 4;
+    session.notifyBars('complete');
+    expect(handlers.onModel).toHaveBeenCalledTimes(4);
+    expect(handlers.onError).not.toHaveBeenCalled();
+    session.stop();
+    session.notifyBars();
+    expect(handlers.onModel).toHaveBeenCalledTimes(4);
+    expect(await session.getContext!()).toBeNull();
+  });
+});

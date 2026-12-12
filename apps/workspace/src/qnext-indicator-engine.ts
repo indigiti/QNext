@@ -105,15 +105,20 @@ export class QNextIndicatorEngine implements ScriptingEngine {
 
     let stopped = false;
     let snapshot: EngineContextSnapshot | null = null;
+    let materializePlots: (() => EngineContextSnapshot['plots']) | undefined;
+    let lastResult: AdaptiveEmaCalculation | undefined;
     const calculator = createAdaptiveEmaCalculator();
 
-    const run = (): void => {
+    const run = (force = true): void => {
       if (stopped) return;
 
       try {
         const bars = req.getBars?.() ?? req.bars;
         const settings = settingsFromInputs(values, defaults);
         const result = calculator.calculate(bars, settings);
+        // An identical primitive OHLC/time snapshot has identical native
+        // plots. Input changes still force emission, including style changes.
+        if (!force && result === lastResult) return;
         const emaId = stableSeriesId({
           instanceId: prepared.instanceId,
           kind: 'line',
@@ -166,6 +171,8 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           },
         };
 
+        const upFill = colorWithOpacity(settings.upColor, 0.5);
+        const downFill = colorWithOpacity(settings.downColor, 0.5);
         const fill: Fill = {
           id: stableSeriesId({
             instanceId: prepared.instanceId,
@@ -176,13 +183,16 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           paneId: '',
           fromSeriesId: emaId,
           toSeriesId: priceId,
-          colors: result.trend.map((trend) =>
-            trend > 0
-              ? colorWithOpacity(settings.upColor, 0.5)
-              : colorWithOpacity(settings.downColor, 0.5),
-          ),
+          colors: result.trend.map((trend) => trend > 0 ? upFill : downFill),
         };
 
+        const barColors: NonNullable<IndicatorModel['barColors']> = [];
+        if (settings.colorBars) {
+          for (let i = 0; i < bars.length; i++) {
+            const trend = result.trend[i] ?? 0;
+            if (trend !== 0) barColors.push({ time: bars[i]!.time, color: trend > 0 ? settings.upColor : settings.downColor });
+          }
+        }
         const model: IndicatorModel = {
           id: prepared.instanceId,
           title: definition.name,
@@ -193,18 +203,9 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           fills: [fill],
           backgrounds: [],
           priceLines: [],
-          barColors: settings.colorBars
-            ? bars.flatMap((bar, index) => {
-                const trend = result.trend[index] ?? 0;
-                if (trend === 0) return [];
-                return [{
-                  time: bar.time,
-                  color: trend > 0 ? settings.upColor : settings.downColor,
-                }];
-              })
-            : [],
+          barColors,
           inputs: schema,
-          inputValues: values,
+          inputValues: { ...values },
         };
 
         snapshot = {
@@ -216,72 +217,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
             shorttitle: definition.name,
             overlay: true,
           },
-          plots: {
-            EMA: emaSeries.points.map((point) => ({
-              time: point.time,
-              value: point.value,
-            })),
-            PRICE: bars.map((bar, index) => ({
-              time: bar.time,
-              value: result.source[index] ?? null,
-            })),
-            ATR: bars.map((bar, index) => ({
-              time: bar.time,
-              value: result.atr[index] ?? null,
-            })),
-            STDDEV: bars.map((bar, index) => ({
-              time: bar.time,
-              value: result.stddev[index] ?? null,
-            })),
-            TREND: bars.map((bar, index) => ({
-              time: bar.time,
-              value: result.trend[index] ?? 0,
-            })),
-            EMA_DISTANCE_PCT: bars.map((bar, index) => {
-              const price = result.source[index];
-              const ema = result.ema[index];
-              return {
-                time: bar.time,
-                value:
-                  price !== undefined && ema !== undefined && ema !== 0
-                    ? (price / ema) - 1
-                    : null,
-              };
-            }),
-            EMA_SLOPE_PCT: bars.map((bar, index) => {
-              const current = result.ema[index];
-              const previous = index > 0 ? result.ema[index - 1] : undefined;
-              return {
-                time: bar.time,
-                value:
-                  current !== undefined && previous !== undefined && previous !== 0
-                    ? (current / previous) - 1
-                    : null,
-              };
-            }),
-            ATR_PCT: bars.map((bar, index) => {
-              const price = result.source[index];
-              const atr = result.atr[index];
-              return {
-                time: bar.time,
-                value:
-                  price !== undefined && price !== 0 && atr !== null && atr !== undefined
-                    ? atr / price
-                    : null,
-              };
-            }),
-            STDDEV_PCT: bars.map((bar, index) => {
-              const ema = result.ema[index];
-              const stddev = result.stddev[index];
-              return {
-                time: bar.time,
-                value:
-                  ema !== undefined && ema !== 0 && stddev !== null && stddev !== undefined
-                    ? stddev / ema
-                    : null,
-              };
-            }),
-          },
+          plots: {},
           variables: {
             trend: result.trend.at(-1) ?? 0,
             intelligenceFeatureContract: 1,
@@ -290,6 +226,74 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           warnings: [],
         };
 
+        // Diagnostic contexts are rarely requested during live rendering.
+        // Capture immutable calculation results and copied timestamps, not
+        // the mutable provider bar array. Build the nine arrays at most once.
+        const times = bars.map(bar => bar.time);
+        materializePlots = () => ({
+            EMA: times.map((time, index) => ({ time, value: result.ema[index] ?? null })),
+            PRICE: times.map((time, index) => ({
+              time,
+              value: result.source[index] ?? null,
+            })),
+            ATR: times.map((time, index) => ({
+              time,
+              value: result.atr[index] ?? null,
+            })),
+            STDDEV: times.map((time, index) => ({
+              time,
+              value: result.stddev[index] ?? null,
+            })),
+            TREND: times.map((time, index) => ({
+              time,
+              value: result.trend[index] ?? 0,
+            })),
+            EMA_DISTANCE_PCT: times.map((time, index) => {
+              const price = result.source[index];
+              const ema = result.ema[index];
+              return {
+                time,
+                value:
+                  price !== undefined && ema !== undefined && ema !== 0
+                    ? (price / ema) - 1
+                    : null,
+              };
+            }),
+            EMA_SLOPE_PCT: times.map((time, index) => {
+              const current = result.ema[index];
+              const previous = index > 0 ? result.ema[index - 1] : undefined;
+              return {
+                time,
+                value:
+                  current !== undefined && previous !== undefined && previous !== 0
+                    ? (current / previous) - 1
+                    : null,
+              };
+            }),
+            ATR_PCT: times.map((time, index) => {
+              const price = result.source[index];
+              const atr = result.atr[index];
+              return {
+                time,
+                value:
+                  price !== undefined && price !== 0 && atr !== null && atr !== undefined
+                    ? atr / price
+                    : null,
+              };
+            }),
+            STDDEV_PCT: times.map((time, index) => {
+              const ema = result.ema[index];
+              const stddev = result.stddev[index];
+              return {
+                time,
+                value:
+                  ema !== undefined && ema !== 0 && stddev !== null && stddev !== undefined
+                    ? stddev / ema
+                    : null,
+              };
+            }),
+          });
+        lastResult = result;
         handlers.onModel(model);
         if (req.mode === 'static') handlers.onDone?.();
       } catch (error) {
@@ -301,13 +305,21 @@ export class QNextIndicatorEngine implements ScriptingEngine {
 
     return {
       getContext: (select?: ContextSelect) => {
-        if (!snapshot || !select) return Promise.resolve(snapshot);
+        if (!snapshot) return Promise.resolve(null);
+        if (materializePlots && (!select || select.includes('plots'))) {
+          snapshot = { ...snapshot, plots: materializePlots() };
+          materializePlots = undefined;
+        }
+        if (!select) return Promise.resolve(snapshot);
         const selected = Object.fromEntries(select.map((key) => [key, snapshot![key]]));
         return Promise.resolve(selected as unknown as EngineContextSnapshot);
       },
       stop: () => {
         stopped = true;
         calculator.clear();
+        snapshot = null;
+        materializePlots = undefined;
+        lastResult = undefined;
       },
       update: (next) => {
         Object.assign(values, next);
@@ -315,7 +327,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        if (reason !== 'backfill') run();
+        if (reason !== 'backfill') run(req.mode !== 'live');
       },
     };
   }
