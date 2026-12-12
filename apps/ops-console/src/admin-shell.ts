@@ -83,7 +83,7 @@ const views: Record<View, ViewMeta> = {
   },
   storage: {
     title: 'Storage & Cleanup',
-    description: 'Stop optional recording, reclaim backed-up research and inspect protected history.',
+    description: 'Manage retention, recycle expired history and verify actual reclaimed bytes.',
   },
   diagnostics: {
     title: 'Diagnostics',
@@ -101,28 +101,34 @@ const views: Record<View, ViewMeta> = {
 
 // One visible navigation list; keep stable routes and route-scoped polling.
 const navGroups: Array<{ label: string; items: Array<{ view: View; label: string; icon: string }> }> = [
-  { label: 'Control Centre', items: [
+  { label: 'Command Centre', items: [
     { view: 'dashboard', label: 'Overview', icon: '▦' },
-    { view: 'runtime', label: 'System health', icon: '⚡' },
   ] },
-  { label: 'Market & Data Manager', items: [
+  { label: 'Markets', items: [
+    { view: 'market', label: 'Market health & subscriptions', icon: '◉' },
     { view: 'directory', label: 'Exchanges', icon: '◎' },
     { view: 'providers', label: 'Data providers', icon: '◎' },
     { view: 'symbols', label: 'All symbols', icon: '◉' },
     { view: 'routing', label: 'Provider routing', icon: '◎' },
     { view: 'sessions', label: 'Market sessions', icon: '▦' },
-    { view: 'pipeline', label: 'Data pipeline', icon: '◉' },
-    { view: 'market', label: 'Market health & subscriptions', icon: '◉' },
-    { view: 'candles', label: 'Repair & History', icon: '▥' },
+  ] },
+  { label: 'Data & Storage', items: [
     { view: 'storage', label: 'Storage & Cleanup', icon: '▤' },
+    { view: 'candles', label: 'Repair & History', icon: '▥' },
+    { view: 'pipeline', label: 'Data pipeline', icon: '◉' },
+  ] },
+  { label: 'Synthetic Engine', items: [
     { view: 'synthetic', label: 'Synthetic Health', icon: '◇' },
   ] },
-  { label: 'Research', items: [
+  { label: 'Indicators', items: [
     { view: 'indicators', label: 'Indicators & Pine', icon: '⌁' },
-    { view: 'lab', label: 'Intelligence Lab', icon: '◈' },
+  ] },
+  { label: 'Intelligence', items: [
     { view: 'intelligence', label: 'Quant Intelligence', icon: '◫' },
+    { view: 'lab', label: 'Intelligence Lab', icon: '◈' },
   ] },
   { label: 'System Operations', items: [
+    { view: 'runtime', label: 'System health', icon: '⚡' },
     { view: 'jobs', label: 'Scheduled jobs', icon: '⚡' },
     { view: 'audit', label: 'Audit log', icon: '▤' },
     { view: 'diagnostics', label: 'Logs & diagnostics', icon: '▤' },
@@ -230,8 +236,8 @@ function navIcon(view: View): string {
 
 function navMarkup(): string {
   return navGroups.map((group) => `
-    <div class="ops-nav-group" data-ops-group="${group.items[0].view}">
-      <div class="ops-nav-label">${html(group.label)}</div>
+    <div class="ops-nav-group" data-ops-group="${group.items[0].view}" data-collapsed="true">
+      <button type="button" class="ops-nav-label ops-workspace-toggle" aria-expanded="true" data-workspace-toggle="${group.items[0].view}">${html(group.label)}</button>
       ${group.items.map((item) => `
         <button type="button" class="ops-nav-item" data-ops-nav="${item.view}" data-search="${html(`${group.label} ${item.label} ${views[item.view].description}`.toLowerCase())}" title="${html(item.label)}" aria-label="${html(item.label)}">
           <span class="ops-nav-icon" aria-hidden="true">${navIcon(item.view)}</span>
@@ -340,6 +346,15 @@ function installShell(): void {
   installMarketDirectory(grid);
   installEvidencePages(grid);
   installScreenPages(grid, (view) => applyView(view, true));
+  sidebar.querySelectorAll<HTMLButtonElement>('[data-workspace-toggle]').forEach(toggle => {
+    toggle.addEventListener('click', () => {
+      const group = toggle.closest<HTMLElement>('.ops-nav-group');
+      if (!group) return;
+      const next = group.dataset.collapsed !== 'true';
+      group.dataset.collapsed = String(next);
+      syncWorkspaceNavigation();
+    });
+  });
   installNavigation(sidebar, topbar, grid);
   syncScreenPageSections(grid);
   installMutationSync(grid);
@@ -479,9 +494,14 @@ function syncWorkspaceNavigation(): void {
   let visible = 0;
   sidebar.querySelectorAll<HTMLElement>('.ops-nav-group').forEach(group => {
     let matching = 0;
+    const activeGroup = Boolean(group.querySelector('[aria-current="page"]'));
+    const collapsed = !query && !activeGroup && group.dataset.collapsed === 'true'
+      && document.body.dataset.opsDock !== 'collapsed';
+    group.querySelector<HTMLButtonElement>('[data-workspace-toggle]')?.setAttribute('aria-expanded', String(!collapsed));
     group.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach(button => {
-      button.hidden = Boolean(query) && !(button.dataset.search ?? '').includes(query);
-      if (!button.hidden) matching++;
+      const match = !query || (button.dataset.search ?? '').includes(query);
+      button.hidden = !match || collapsed;
+      if (match) matching++;
     });
     group.hidden = matching === 0;
     if (!group.hidden) visible += matching;
