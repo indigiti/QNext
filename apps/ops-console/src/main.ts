@@ -101,6 +101,7 @@ root.innerHTML = `
           </div>
           <p id="recycle-storage-status" role="status" aria-live="polite">Checking cleanup state…</p>
           <p id="recycle-dispatch-status" class="muted"></p>
+          <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
         </div>
         <details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
         <div class="card-head storage-days-heading">
@@ -130,7 +131,7 @@ root.innerHTML = `
           <h3>1. Verify saved 1s / 5s / 1m candles</h3>
           <button id="policy-verify" type="button" disabled>Stop &amp; verify candles</button>
           <p id="policy-verification" role="status">Verify each historical option day before cleanup.</p>
-          <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
+          
           <p id="policy-recording-state" role="status">Loading saved recording policy…</p>
           <div class="actions">
             <button type="button" id="policy-stop-recording" disabled>Stop optional recording</button>
