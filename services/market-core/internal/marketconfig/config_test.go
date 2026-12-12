@@ -138,3 +138,19 @@ func TestEffectiveChartTimeframesUsesIndependentSubset(t *testing.T) {
 		t.Fatalf("effective chart timeframes=%+v", got)
 	}
 }
+
+func TestMinuteWatchlistActivationPrecedence(t *testing.T) {
+	cfg := validConfig()
+	if cfg.MinuteWatchlistEnabled("") || !cfg.MinuteWatchlistEnabled("1") {
+		t.Fatal("legacy host opt-in changed")
+	}
+	on, off := true, false
+	cfg.NSEMinuteEnabled = &on
+	if !cfg.MinuteWatchlistEnabled("") || cfg.MinuteWatchlistEnabled("0") {
+		t.Fatal("saved enable must respect explicit host disable")
+	}
+	cfg.NSEMinuteEnabled = &off
+	if cfg.MinuteWatchlistEnabled("1") {
+		t.Fatal("saved disable must override legacy opt-in")
+	}
+}
