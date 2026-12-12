@@ -157,7 +157,7 @@ func TestBSEMinutePollUsesOwnIdentityAndEquityVolume(t *testing.T) {
 	at := now.Add(-2 * time.Minute)
 	fetch := &nseMinuteTestFetcher{candles: map[string][]ProviderCandle{
 		"BSE_EQ|INE002A01018": {{OpenTime: at, Open: 100, High: 104, Low: 99, Close: 103, Volume: 800}},
-		"BSE_INDEX|BSE 100": {{OpenTime: at, Open: 100, High: 104, Low: 99, Close: 103, Volume: 900}},
+		"BSE_INDEX|BSE 100":   {{OpenTime: at, Open: 100, High: 104, Low: 99, Close: 103, Volume: 900}},
 	}}
 	h := &nseMinuteTestHistory{}
 	resync := &nseMinuteTestResync{}
