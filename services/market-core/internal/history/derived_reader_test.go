@@ -404,13 +404,13 @@ func TestDerivedCacheExpiresIdleRecords(t *testing.T) {
 	closed := derivedDayKey{id: "closed"}
 	live := derivedDayKey{id: "live", current: true}
 	r.storeCached(closed, derivedDay{bars: make([]domain.Bar, 3), at: now.Add(-time.Minute)})
-	r.storeCached(live, derivedDay{bars: make([]domain.Bar, 4), at: now.Add(-6*time.Second)})
+	r.storeCached(live, derivedDay{bars: make([]domain.Bar, 4), at: now.Add(-6 * time.Second)})
 	r.expireCached(now)
 	if r.cachedBars != 0 || len(r.cache) != 0 {
 		t.Fatal("expired records retained")
 	}
 	r.storeCached(closed, derivedDay{bars: make([]domain.Bar, 1), at: now})
-	r.expireCached(now.Add(10*time.Second))
+	r.expireCached(now.Add(10 * time.Second))
 	if r.cachedBars != 1 {
 		t.Fatal("valid closed-day cache was removed")
 	}
