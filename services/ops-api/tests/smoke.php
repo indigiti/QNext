@@ -693,4 +693,29 @@ $selected = OpsConfig::fromEnvironment();
 expect(realpath($selected->helperPath) === realpath($staged . '/private/deploy/qnext-ops-user'), 'active release helper takes precedence');
 unlink($flatRoot . '/current');
 
+// Verify stale indicator edits/deletes do not overwrite a newer revision.
+$indicatorBefore = $flatController->customIndicators();
+$indicatorChanged = $flatController->updateCustomIndicator('indie-example', ['description' => 'new description', 'expected_revision' => $indicatorBefore['revision']]);
+$rejected = false;
+try { $flatController->deleteCustomIndicator('indie-example', $indicatorBefore['revision']); }
+catch (RuntimeException $error) { $rejected = str_contains($error->getMessage(), 'reload'); }
+expect($rejected && $flatController->customIndicators()['revision'] === $indicatorChanged['revision'], 'stale indicator delete must preserve newer revision');
+
+// Direct-mode receipts distinguish a legacy command return from a verified result.
+$directRoot = $flatRoot . '/direct-receipt-fixture';
+mkdir($directRoot, 0750, true);
+$helper = $directRoot . '/fixture-helper';
+file_put_contents($helper, "#!/bin/bash\necho active\n");
+$direct = new ServiceControl($helper, [], $directRoot . '/request', $directRoot . '/desired', $directRoot . '/heartbeat');
+if ($direct->processControlAvailable()) {
+    $oldDirect = $direct->run('restart');
+    expect($oldDirect['ok'] && $oldDirect['operation']['state'] === 'UNVERIFIED', 'legacy direct helper must not imply verified execution');
+    file_put_contents($helper, "#!/bin/bash\necho QNEXT_CONTROL_VERIFIED\n");
+    $newDirect = $direct->run('start');
+    expect($newDirect['operation']['state'] === 'SUCCEEDED' && $direct->operation() === $newDirect['operation'], 'verified direct helper receipt persists');
+    file_put_contents($helper, "#!/bin/bash\nexit 4\n");
+    $failedDirect = $direct->run('stop');
+    expect(!$failedDirect['ok'] && $direct->operation()['state'] === 'FAILED', 'failed direct operation remains visible');
+}
+
 echo "QNext Ops API smoke: PASS\n";
