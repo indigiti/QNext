@@ -25,7 +25,7 @@ export function normalizeCatalog(items: readonly CatalogInstrument[]): CatalogEn
     const gold = item.prefix.toUpperCase() === 'OKX' && ['XAUUSD-XPERP','XAU-USDT-SWAP'].includes(item.ticker.toUpperCase());
     const category = item.synthetic ? 'Synthetics' : item.market_category || (gold ? 'Commodities' : classes[type] ?? 'Other');
     const product = item.product_type || (gold ? 'perpetual' : item.synthetic ? 'synthetic' : products[type] ?? 'unknown');
-    const mode = item.data_mode || (symbolSection(item) === 'nse_1m' ? 'historical_1m' : 'unknown');
+    const mode = item.data_mode === 'history_1m' ? 'historical_1m' : item.data_mode || (symbolSection(item) === 'nse_1m' ? 'historical_1m' : 'unknown');
     const exchange = item.prefix.trim().toUpperCase();
     return [{...item,exchange,category,product,mode,searchKey:[item.instrument_id,item.ticker,item.description,exchange,category,product,...(item.aliases ?? [])].join(' ').toLowerCase()}];
   });

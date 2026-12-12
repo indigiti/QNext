@@ -1,32 +1,36 @@
-// One scheduler for page-local background reads. Do not start a second request
-// when the previous one is still active. Route entry triggers an immediate read.
-type Poll = { view: string; interval: number; load: () => Promise<void>; due: number; pending: boolean; visible: boolean };
+// One deadline scheduler. Hidden pages have no periodic wakeups.
+type Poll = {view: string; interval: number; load: () => Promise<void>; due: number; pending: boolean; visible: boolean};
 const tasks = new Set<Poll>();
 let installed = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
 function tick(): void {
+  clearTimeout(timer);
+  timer = undefined;
   const now = Date.now();
+  let next = Infinity;
   for (const task of tasks) {
     const visible = document.visibilityState === 'visible' && document.body.dataset.opsView === task.view;
     if (!visible) { task.visible = false; continue; }
     if (!task.visible) { task.visible = true; task.due = 0; }
-    if (task.pending || now < task.due) continue;
+    if (task.pending) continue;
+    if (now < task.due) { next = Math.min(next, task.due); continue; }
     task.pending = true;
     void Promise.resolve().then(task.load).catch(() => {
-      // Each page owns its visible error state; polling never retries mutations.
-    }).finally(() => { task.pending = false; task.due = Date.now() + task.interval; });
+      // Each page owns its error state. Never retry mutations.
+    }).finally(() => { task.pending = false; task.due = Date.now() + task.interval; tick(); });
   }
+  if (Number.isFinite(next)) timer = setTimeout(tick, Math.max(1, next - Date.now()));
 }
 
 export function pollPage(view: string, interval: number, load: () => Promise<void>): () => void {
-  const task: Poll = { view, interval, load, due: 0, pending: false, visible: false };
+  const task: Poll = {view, interval, load, due: 0, pending: false, visible: false};
   tasks.add(task);
   if (!installed) {
     installed = true;
-    window.setInterval(tick, 1000);
     document.addEventListener('visibilitychange', tick);
-    new MutationObserver(tick).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
+    new MutationObserver(tick).observe(document.body, {attributes: true, attributeFilter: ['data-ops-view']});
   }
   tick();
-  return () => { tasks.delete(task); };
+  return () => { tasks.delete(task); tick(); };
 }

@@ -14,7 +14,7 @@ export const providerCandidates = [
 ];
 
 export type MarketScope = 'india' | 'other' | 'nse-minute';
-export type DirectoryRow = { name: string; family: string; detail: string; state: 'Observed' | 'Configured' | 'Candidate' | 'Registered'; route?: 'market' | 'settings' | 'candles'; scope?: MarketScope };
+export type DirectoryRow = { name: string; family: string; detail: string; state: 'Observed' | 'Configured' | 'Candidate' | 'Registered'; route?: 'market' | 'settings' | 'candles' | 'direct-editor' | 'minute-editor'; scope?: MarketScope };
 export function filterRows(rows: readonly DirectoryRow[], search: string, family: string, includeCandidates = true): DirectoryRow[] {
   const q = search.trim().toLowerCase();
   return rows.filter(row => (includeCandidates || row.state !== 'Candidate') && (family === 'All' || family === row.family) &&

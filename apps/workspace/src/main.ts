@@ -6,7 +6,7 @@ import { normalizeLightweightLayout, resolveChartEngine, type QNextChartEngine }
 import type { QNextLightweightWorkspace } from './charts/lightweight-workspace';
 import type { VelaWorkspace as VelaWorkspaceInstance } from '@luxalgo/vela/workspace';
 import type { VelaSignalTrace as VelaSignalTraceInstance } from './charts/vela-signal-trace';
-import { QNextProvider } from './qnext-provider';
+import { QNextProvider, createQNextReadScope } from './qnext-provider';
 import { BrowserTabQuotes, installBrowserTab } from './browser-tab';
 import { qnextBrowserLatencySnapshot, qnextFrameOpportunitySnapshot } from './live-latency';
 import './style.css';
@@ -145,10 +145,11 @@ async function fetchCustomIndicators() {
   }
 }
 
-function createProvider(trace?: VelaSignalTraceInstance, quotes?: BrowserTabQuotes): QNextProvider {
+function createProvider(trace?: VelaSignalTraceInstance, quotes?: BrowserTabQuotes, readScope?: ReturnType<typeof createQNextReadScope>): QNextProvider {
   const provider: QNextProvider = new QNextProvider({
     apiBase: runtime.apiBase ?? defaultApiBase,
     streamUrl: runtime.streamUrl,
+    readScope,
     onDeliveredBar: (ticker, timeframe, bar) => {
       trace?.providerBar(ticker, timeframe, bar);
       quotes?.observe(ticker, timeframe, bar, true, () => provider.tabFeed(ticker, timeframe));
@@ -204,7 +205,8 @@ async function bootstrapVela(timeframes: string[]) {
   const quotes = new BrowserTabQuotes();
   let workspace: VelaWorkspaceInstance;
   if (!indicatorLabMode) registerIndicatorTemplates(() => workspace);
-  const catalogProvider = createProvider();
+  const readScope = createQNextReadScope();
+  const catalogProvider = createProvider(undefined, undefined, readScope);
   const search = createSymbolSearch(() => catalogProvider.listCatalog(), async entry => {
     const chart = workspace.chart;
     await chart.setMarket({symbol:entry.instrument_id,timeframe:catalogTimeframe(entry,chart.market.timeframe ?? '1m')});
@@ -222,7 +224,7 @@ async function bootstrapVela(timeframes: string[]) {
     theme: currentTheme(),
     timezone: 'exchange',
     providers: {
-      qnext: () => createProvider(pineTrace, quotes),
+      qnext: () => createProvider(pineTrace, quotes, readScope),
     },
     engines: {
       qnext: () => {

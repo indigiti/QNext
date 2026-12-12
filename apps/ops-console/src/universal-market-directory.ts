@@ -35,7 +35,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
   section.dataset.opsView = 'directory';
   section.hidden = true;
   section.innerHTML = `
-    <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 id="directory-title" tabindex="-1">Exchanges</h2><p class="muted">Catalog discovery is separate from activation and live subscriptions.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
+    <header class="universal-head"><div><p class="eyebrow">Market data</p><h2 id="directory-title" tabindex="-1">Exchanges</h2><p class="muted">Discovery is not activation.</p></div><button type="button" id="universal-refresh" class="secondary">Refresh</button></header>
     <div class="directory-layout"><div class="directory-registry">
     <div class="universal-tabs" role="group" aria-label="Directory">
       <button type="button" data-directory-route="candles">Recording settings</button>
@@ -44,10 +44,10 @@ export function installMarketDirectory(grid: HTMLElement): void {
     </div>
     <label id="directory-candidate-label"><input id="directory-candidates" type="checkbox"> Show candidate catalog</label>
     <div class="universal-filters"><label>Search <input id="universal-search" type="search" autocomplete="off" placeholder="Name, market, state"></label><label>Category <select id="universal-family"><option>All</option></select></label></div>
-    <p id="universal-directory-status" role="status" class="muted">Select this page to read the current configuration and runtime registry.</p>
+    <p id="universal-directory-status" role="status" class="muted">Loading registry…</p>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Name</th><th>Category</th><th>Evidence</th><th>State</th><th>Manage</th></tr></thead><tbody id="universal-directory-rows"></tbody></table></div>
     <footer class="universal-pagination"><span id="universal-directory-count" class="muted"></span><div><button type="button" id="universal-prev" class="secondary">Previous</button> <button type="button" id="universal-next" class="secondary">Next</button></div></footer>
-    <p class="universal-note">Registered is not a live subscription. Candidate entries require a certified adapter.</p>
+    <p class="universal-note">Registered ≠ live. Candidates need adapters.</p>
     </div><aside class="directory-tools" aria-label="Symbol management tools"><h3>Discovery &amp; configuration</h3></aside></div>`;
   grid.prepend(section);
   const tools = section.querySelector<HTMLElement>('.directory-tools')!;
@@ -60,10 +60,10 @@ export function installMarketDirectory(grid: HTMLElement): void {
     if (button.id === 'universal-refresh') void refreshMarketDirectory(true);
     else if (button.id === 'universal-prev') {page = Math.max(0,page-1); renderDirectory();}
     else if (button.id === 'universal-next') {page++; renderDirectory();}
-    else if (button.id === 'directory-open-okx') {
+    else if (button.id === 'directory-open-okx' || button.dataset.directoryRoute === 'direct-editor') {
       const editor = section.querySelector<HTMLDetailsElement>('.direct-feed-editor');
       if (editor) {editor.open = true; editor.scrollIntoView({block: 'nearest'});}
-    } else if (button.id === 'directory-open-india') {
+    } else if (button.id === 'directory-open-india' || button.dataset.directoryRoute === 'minute-editor') {
       const editor = section.querySelector<HTMLDetailsElement>('#indian-instrument-search');
       if (editor) {editor.open = true; editor.scrollIntoView({block: 'nearest'});}
     } else if (button.dataset.directoryRoute === 'market' || button.dataset.directoryRoute === 'settings' || button.dataset.directoryRoute === 'candles') {
@@ -88,7 +88,7 @@ export function selectDirectoryPage(view: string): void {
   host.dataset.opsView = view;
   host.querySelector<HTMLElement>('.directory-tools')!.hidden = view !== 'symbols';
   const next: Tab = view === 'directory' ? 'exchanges' : view as Tab;
-  if (next !== tab) {tab = next; page = 0; family = 'All';}
+  if (next !== tab) {tab = next; page = 0; family = 'All'; search = ''; host.querySelector<HTMLInputElement>('#universal-search')!.value = '';}
   text('directory-title', {exchanges:'Exchanges',providers:'Data providers',symbols:'All symbols'}[tab]);
   host.querySelector<HTMLElement>('.direct-feed-editor')!.hidden = tab !== 'symbols';
   host.querySelector<HTMLElement>('#indian-instrument-search')!.hidden = tab !== 'symbols';
@@ -186,7 +186,10 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
     if (symbols.status === 'fulfilled') rows.symbols = symbols.value.map(symbol => ({
       name: symbol.instrument_id, family: symbol.exchange || symbol.instrument_id.split(':')[0] || 'Unknown',
       detail: [symbol.ticker ?? symbol.symbol, symbol.data_mode, symbol.asset_class ?? symbol.type].filter(Boolean).join(' · ') || 'Market Core registry',
-      state: 'Registered', route: 'market', scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
+      state: 'Registered',
+      route: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode) === 'nse-minute' ? 'minute-editor' :
+        symbol.instrument_id.startsWith('OKX:') && !['OKX:XAUUSD-XPERP','OKX:XAU-USDT-SWAP'].includes(symbol.instrument_id) ? 'direct-editor' : 'market',
+      scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
     }));
     const available = symbols.status === 'fulfilled';
     const feedOK = feed.status === 'fulfilled' && feed.value.ok;

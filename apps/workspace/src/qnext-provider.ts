@@ -3,12 +3,13 @@ import { liveWSSDispatchLatency, observeNextFrameOpportunity } from './live-late
 
 import {
   CORE_GROUP_ID, CORE_GROUP_LABEL, OKX_GOLD_GROUP_ID, OKX_GOLD_GROUP_LABEL, NSE_MINUTE_GROUP_ID,
-  NSE_MINUTE_GROUP_LABEL, orderVisibleSymbols, symbolSection,
+  NSE_MINUTE_GROUP_LABEL, DIRECT_GROUP_ID, DIRECT_GROUP_LABEL, orderVisibleSymbols, symbolSection,
 } from './symbol-sections';
 
 export interface QNextProviderOptions {
   apiBase?: string;
   streamUrl?: string;
+  readScope?: ReturnType<typeof createQNextReadScope>;
   fetchImpl?: typeof fetch;
   webSocketFactory?: (url: string) => WebSocketLike;
   reconnectDelayMs?: number;
@@ -70,6 +71,12 @@ interface BarsPayload {
 
 type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: number };
 
+// Explicitly shared only within one workspace and one auth/fetch context.
+// No completed candle data is retained and each consumer normalizes its own copy.
+export function createQNextReadScope() {
+  return {history: new Map<string, Promise<BarsResponse>>()};
+}
+
 interface CalendarPayload {
   calendar_id: string;
   version: string;
@@ -130,7 +137,7 @@ export class QNextProvider {
   private symbolsPromise?: Promise<QNextSymbol[]>;
   private catalogPromise?: Promise<ReturnType<typeof normalizeCatalog>>;
   // In-flight only, scoped to this provider (and its fetch/auth context).
-  private readonly historyRequests = new Map<string, Promise<BarsResponse>>();
+  private readonly historyRequests: Map<string, Promise<BarsResponse>>;
 
   private socket?: WebSocketLike;
   private socketConnected = false;
@@ -150,6 +157,7 @@ export class QNextProvider {
     this.pollIntervalMs = options.pollIntervalMs ?? 250;
     this.onDeliveredBar = options.onDeliveredBar;
     this.onHistoryBar = options.onHistoryBar;
+    this.historyRequests = (options.readScope ?? createQNextReadScope()).history;
   }
 
   async resolveInstrumentID(ticker: string): Promise<string> {
@@ -192,11 +200,16 @@ export class QNextProvider {
       group: string; default?: boolean;
     }> = [];
 
-    for (const section of ['core', 'nse_1m', 'okx_gold'] as const) {
+    const counts = new Map<string, number>();
+    for (const item of available) {
+      const key = item.ticker.toUpperCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const section of ['core', 'nse_1m', 'okx_gold', 'direct'] as const) {
       const matches = available.filter((item) => symbolSection(item) === section);
       if (matches.length === 0) continue;
-      const group = section === 'core' ? CORE_GROUP_ID : section === 'nse_1m' ? NSE_MINUTE_GROUP_ID : OKX_GOLD_GROUP_ID;
-      const label = section === 'core' ? CORE_GROUP_LABEL : section === 'nse_1m' ? NSE_MINUTE_GROUP_LABEL : OKX_GOLD_GROUP_LABEL;
+      const group = section === 'core' ? CORE_GROUP_ID : section === 'nse_1m' ? NSE_MINUTE_GROUP_ID : section === 'okx_gold' ? OKX_GOLD_GROUP_ID : DIRECT_GROUP_ID;
+      const label = section === 'core' ? CORE_GROUP_LABEL : section === 'nse_1m' ? NSE_MINUTE_GROUP_LABEL : section === 'okx_gold' ? OKX_GOLD_GROUP_LABEL : DIRECT_GROUP_LABEL;
       result.push({
         ticker: group,
         description: label,
@@ -206,7 +219,7 @@ export class QNextProvider {
       });
       for (const [index, item] of matches.entries()) {
         result.push({
-          ticker: item.ticker,
+          ticker: (counts.get(item.ticker.toUpperCase()) ?? 0) > 1 ? item.instrument_id : item.ticker,
           description: section === 'nse_1m'
             ? `${item.description} · 1m historical refresh` : item.description,
           type: item.type,
