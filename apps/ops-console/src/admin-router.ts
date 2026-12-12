@@ -110,6 +110,7 @@ function installFetchSafetyNet(): void {
 installFetchSafetyNet();
 
 let suppressNavigationCapture = false;
+let prettyNavigationInstalled = false;
 
 function activateView(view: OpsView): void {
   const selector = `[data-ops-nav="${view}"]`;
@@ -126,12 +127,14 @@ function activateView(view: OpsView): void {
 }
 
 function installPrettyNavigation(): void {
+  if (prettyNavigationInstalled) return;
   const sidebar = document.querySelector('#ops-sidebar');
   if (!sidebar) {
     window.setTimeout(installPrettyNavigation, 25);
     return;
   }
 
+  prettyNavigationInstalled = true;
   activateView(viewFromLocation());
 
   document.addEventListener('click', (event) => {
