@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import './five-second-health.css';
 
 export {};
@@ -172,7 +173,7 @@ async function fetchHealth(symbols: string[], signal?: AbortSignal): Promise<Hea
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
-    signal,
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json() as Promise<HealthResponse>;
@@ -183,6 +184,7 @@ async function loadCatalog(): Promise<void> {
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
+    signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error(`symbols HTTP ${response.status}`);
   const payload = await response.json() as CatalogResponse;
@@ -381,7 +383,7 @@ async function selectSymbol(symbol: string, countView = true): Promise<void> {
     const row = payload.symbols[0];
     if (!row) throw new Error('No health row returned for the selected symbol');
     renderDetail(row);
-    void refreshDashboardTop();
+    if (document.body.dataset.opsView === 'dashboard') void refreshDashboardTop();
   } catch (error) {
     if ((error as Error).name === 'AbortError') return;
     renderDetailError((error as Error).message);
@@ -443,19 +445,22 @@ function preferredInitialSymbol(): string {
   return catalog[0]?.ticker ?? '';
 }
 
-async function bootstrapHealth(): Promise<void> {
-  ensurePanel();
-  installDashboardObserver();
-  try {
-    await loadCatalog();
-    renderSymbolList();
-    const initial = preferredInitialSymbol();
-    if (initial && candleDetailsOpen()) await selectSymbol(initial, false);
-    await refreshDashboardTop();
-  } catch (error) {
-    renderDetailError((error as Error).message);
-  }
+let catalogPending: Promise<void> | undefined;
+async function ensureHealthCatalog(): Promise<void> {
+  if (catalog.length) return;
+  if (!catalogPending) catalogPending = loadCatalog().then(renderSymbolList).finally(() => { catalogPending = undefined; });
+  await catalogPending;
 }
+
+async function refreshMarketHealth(): Promise<void> {
+  if (!candleDetailsOpen()) return;
+  try {
+    await ensureHealthCatalog();
+    const initial = selectedSymbol || preferredInitialSymbol();
+    if (candleDetailsOpen() && initial) await selectSymbol(initial, false);
+  } catch (error) { renderDetailError((error as Error).message); }
+}
+
 
 document.addEventListener('click', (event) => {
   const target = event.target as Element | null;
@@ -472,13 +477,13 @@ document.addEventListener('click', (event) => {
 
 const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
 document.querySelector('#market-candle-health')?.addEventListener('toggle', () => {
-  if (candleDetailsOpen()) { const initial = selectedSymbol || preferredInitialSymbol(); if (initial) void selectSymbol(initial, false); }
+  if (candleDetailsOpen()) void refreshMarketHealth();
 });
-window.setInterval(() => {
-  if (document.visibilityState !== 'visible') return;
-  const view = document.body.dataset.opsView;
-  if (view === 'market' && candleDetailsOpen() && selectedSymbol) void selectSymbol(selectedSymbol, false);
-  if (view === 'dashboard') void refreshDashboardTop();
-}, HEALTH_REFRESH_MS);
+ensurePanel();
+installDashboardObserver();
+pollPage('market', HEALTH_REFRESH_MS, refreshMarketHealth);
+pollPage('dashboard', HEALTH_REFRESH_MS, async () => {
+  try { await ensureHealthCatalog(); await refreshDashboardTop(); }
+  catch (error) { renderDetailError((error as Error).message); }
+});
 
-void bootstrapHealth();
