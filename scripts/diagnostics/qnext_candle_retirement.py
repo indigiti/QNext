@@ -763,17 +763,64 @@ def recycle_pass(root, request, now, h, online=False):
     return report
 
 
-def manual_remove_pass(root, now, h, online=False):
+def daily_recycle_enabled(root):
+    path = root / "config/storage-policy.json"
+    if not os.path.lexists(path):
+        return False
+    helper = Path(__file__).with_name("qnext-storage-maintenance")
+    if not helper.exists():
+        helper = Path(__file__).with_name("qnext_storage_maintenance.py")
+    return runpy.run_path(str(helper))["policy"](root)["online_recycle_daily"]
+
+
+def schedule_daily_recycle(root, path, request, now, h):
+    """Called under storage-days lock; one explicitly authorized run per UTC day."""
+    if not daily_recycle_enabled(root):
+        if request and request.get("automatic_daily") is True and request.get("state") in (
+                "QUEUED", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP"):
+            request = {**request, "state": "CANCELLED", "error": "Daily retention disabled.",
+                       "checked_at": now.isoformat()}
+            write_manual_report(path, request)
+        return request
+    if request and request.get("state") in ("QUEUED", "RUNNING", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP"):
+        return request
+    today = now.date().isoformat()
+    marker = root / "run/storage-recycle-daily.json"
+    if os.path.lexists(marker):
+        prior = json.loads(read_small(marker, h, 512))
+        if not isinstance(prior, dict) or prior.get("schema") != "QNEXT.STORAGE.DAILY_RECYCLE/1":
+            raise ValueError("invalid daily recycle scheduler status")
+        if prior.get("date") == today:
+            return request
+    cutoff = (now.date() - dt.timedelta(days=29)).isoformat()
+    # A manually completed expanded recycle today satisfies today's policy.
+    if not (request and request.get("scope") == "recycle" and request.get("date") == cutoff
+            and request.get("include_expired_recovery") is True
+            and request.get("state") in ("COMPLETED", "COMPLETED_WITH_HELD")):
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "scope": "recycle",
+                   "state": "QUEUED", "symbol": "all", "date": cutoff,
+                   "requested_at": now.isoformat(), "include_expired_recovery": True,
+                   "automatic_daily": True, "deleted_files": 0, "reclaimed_bytes": 0}
+        write_manual_report(path, request)
+    write_manual_report(marker, {"schema": "QNEXT.STORAGE.DAILY_RECYCLE/1", "date": today})
+    return request
+
+
+def manual_remove_pass(root, now, h, online=False, schedule_daily=False):
     # Supervisor already holds lifecycle lock. Reuse storage-days lock and
     # the same bounded expiry engine, restricted to exactly one selected day.
     path = root / "run/storage-manual-remove.json"
-    if not os.path.lexists(path):
+    if not os.path.lexists(path) and not schedule_daily:
         return False
     with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        request = json.loads(read_small(path, h, 8192))
-        if not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1":
+        request = json.loads(read_small(path, h, 8192)) if os.path.lexists(path) else None
+        if request is not None and (not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1"):
             raise ValueError("invalid manual removal request")
+        if schedule_daily:
+            request = schedule_daily_recycle(root, path, request, now, h)
+        if request is None:
+            return False
         if request.get("state") == "RUNNING":
             # Acquiring the same exclusive request lock proves no previous
             # worker owns this request. Never leave a timed-out pass stuck.
@@ -971,9 +1018,9 @@ def main():
         raise ValueError("unsafe status file")
     now = dt.datetime.now(dt.timezone.utc)
     if len(sys.argv) == 3 and str(binary) == "--manual-online":
-        manual_remove_pass(root, now, h, online=True)
+        manual_remove_pass(root, now, h, online=True, schedule_daily=True)
         return
-    if manual_remove_pass(root, now, h):
+    if manual_remove_pass(root, now, h, schedule_daily=True):
         return
     previous = {}
     if status.exists():
