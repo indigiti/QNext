@@ -362,6 +362,9 @@ try {
         }
         respond(200, $policy->append(request_body()));
     }
+    if ($method === 'GET' && $path === '/config-snapshot') {
+        respond(200, $controller->configSnapshot());
+    }
     if ($method === 'GET' && $path === '/config') {
         respond(200, $controller->getConfig());
     }
