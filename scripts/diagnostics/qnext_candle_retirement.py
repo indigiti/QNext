@@ -820,7 +820,13 @@ def manual_remove_pass(root, now, h, online=False, schedule_daily=False):
         if request is not None and (not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1"):
             raise ValueError("invalid manual removal request")
         if schedule_daily:
-            request = schedule_daily_recycle(root, path, request, now, h)
+            try:
+                request = schedule_daily_recycle(root, path, request, now, h)
+            except (OSError, ValueError, KeyError, TypeError):
+                # Invalid automatic policy must not suppress an independently
+                # confirmed manual request; never authorize new automatic work.
+                if request is None or request.get("automatic_daily") is True:
+                    raise
         if request is None:
             return False
         if request.get("state") == "RUNNING":
