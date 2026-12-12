@@ -59,7 +59,7 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 	for _, bar := range source {
 		if bar.InstrumentID != instrumentID || bar.Timeframe != sourceTF || !bar.Final ||
 			bar.OpenTime.IsZero() || bar.OpenTime.UTC().Format("2006-01-02") != day ||
-			!ValidHistoricalPrices(bar) {
+			!validHistoricalPrices(bar) {
 			return nil, 0, errors.New("invalid canonical source bar")
 		}
 		policy.ObserveSourceExpiry(domain.Tick{InstrumentID: instrumentID, EventTime: bar.OpenTime, SourceExpiry: bar.SourceExpiry})
@@ -155,8 +155,7 @@ func ReconstructClosedIntraday(instrumentID, target string, source []domain.Bar,
 	return result, incomplete, nil
 }
 
-// ValidHistoricalPrices checks finite, positive OHLC and nonnegative volume.
-func ValidHistoricalPrices(bar domain.Bar) bool {
+func validHistoricalPrices(bar domain.Bar) bool {
 	for _, value := range []float64{bar.Open, bar.High, bar.Low, bar.Close, bar.Volume} {
 		if math.IsNaN(value) || math.IsInf(value, 0) {
 			return false
@@ -199,7 +198,7 @@ func AuditHistoricalIntraday(instrumentID, target string, source, existing []dom
 	}
 	for i, bar := range existing {
 		if bar.InstrumentID != instrumentID || bar.Timeframe != target || !bar.Final ||
-			!ValidHistoricalPrices(bar) || (i > 0 && !bar.OpenTime.After(existing[i-1].OpenTime)) {
+			!validHistoricalPrices(bar) || (i > 0 && !bar.OpenTime.After(existing[i-1].OpenTime)) {
 			return report, errors.New("invalid existing history")
 		}
 		key := bar.OpenTime.UnixMilli()
