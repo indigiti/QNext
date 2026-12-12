@@ -483,6 +483,9 @@ export type DirectFeed = {
 export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
 export type DirectCatalog = { adapter: 'okx-linear-swap'; discovered_at: string; instruments: { instrument_id: string; provider_key: string }[] };
 
+export type MinuteSymbol = {symbol: string; name: string; provider_key: string};
+export type MinuteWatchlist = {version: string; enabled: boolean | null; symbols: MinuteSymbol[]; max_symbols: number; activation: 'restart_required'};
+
 export type InstrumentSearchRow = {name:string; exchange:string; segment:string; trading_symbol:string; instrument_key:string; instrument_type:string};
 export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{page_number:number;total_pages:number;total_records:number}; observed_at:string};
 
@@ -544,6 +547,16 @@ export class OpsAPI {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  }
+
+  minuteWatchlist(): Promise<MinuteWatchlist> {
+    return this.request('/minute-watchlist');
+  }
+
+  saveMinuteWatchlist(config: MinuteWatchlist, enabled: boolean): Promise<MinuteWatchlist> {
+    return this.request('/minute-watchlist', {method: 'PUT', body: JSON.stringify({
+      expected_version: config.version, enabled, symbols: config.symbols,
+    })});
   }
 
   instrumentSearch(exchange: string, query: string, page: number): Promise<InstrumentSearchResult> {
