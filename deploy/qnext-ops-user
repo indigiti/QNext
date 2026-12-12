@@ -111,6 +111,7 @@ INTELLIGENCE_LAB_SHADOW_INBOX="$PRIVATE_ROOT/run/intelligence-lab-shadow-inbox"
 INTELLIGENCE_LAB_SHADOW_RESULT="$PRIVATE_ROOT/run/intelligence-lab-shadow-last.json"
 INTELLIGENCE_LAB_PYTHON_HELPER="$PAYLOAD_PRIVATE/deploy/qnext-intelligence-lab-python"
 LOCK_DIR="$PRIVATE_ROOT/run/supervisor.lock"
+INTELLIGENCE_LOCK="$PRIVATE_ROOT/run/intelligence-worker.lock"
 MARKET_URL="${QNEXT_MARKET_CORE_URL:-http://127.0.0.1:18080}"
 
 mkdir -p "$PRIVATE_ROOT/run" "$PRIVATE_ROOT/logs" "$PRIVATE_ROOT/storage" "$PRIVATE_ROOT/config" "$PRIVATE_ROOT/secrets"
@@ -252,6 +253,43 @@ acquire_lock() {
 
   printf '%s\n' "$$" > "$LOCK_DIR/pid"
   trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
+}
+
+release_lock() {
+  if [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" != "$" ]]; then
+    echo "QNext supervisor ownership lost" >&2
+    return 1
+  fi
+  rm -rf "$LOCK_DIR"
+  trap - EXIT INT TERM
+}
+
+# All model commands, shadow observations and quarantines share one lock.
+# Never wait for it while holding the runtime lifecycle lock.
+try_intelligence_lock() {
+  [[ ! -L "$INTELLIGENCE_LOCK" ]] || return 1
+  exec 8>>"$INTELLIGENCE_LOCK" || return 1
+  if ! flock -n 8; then
+    exec 8>&-
+    return 1
+  fi
+}
+
+release_intelligence_lock() {
+  exec 8>&-
+}
+
+request_action() {
+  [[ -s "$1" ]] || return 0
+  python3 - "$1" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle)
+    print(str(value.get("action", "")))
+except (OSError, ValueError, AttributeError):
+    print("invalid")
+PY
 }
 
 status() {
@@ -825,7 +863,6 @@ reconcile() {
           fi
         fi
       fi
-      process_calicells_research
       if [[ -f "$PRIVATE_ROOT/config/research-post-close-certified" && -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
         # Certified optional option files only, after session, with active OFF proof.
         # Never stop continuous OKX or Indian feeds for storage cleanup.
@@ -836,9 +873,6 @@ reconcile() {
       stop_service
       if ! is_running && ! collector_running && [[ -n "$BINARY" && -x "$BINARY" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
         nice -n 19 timeout -k 5s 30s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" "$BINARY" >/dev/null 2>&1 || true
-      fi
-      if ! is_running && ! collector_running && [[ -d "$PAYLOAD_PRIVATE/intelligence/qnext_intelligence" ]]; then
-        PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.automatic_cleanup "$PRIVATE_ROOT" >/dev/null 2>&1 || true
       fi
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
         # Chart cleanup is explicitly queued by Admin; never stops services itself.
@@ -856,10 +890,47 @@ reconcile() {
       stop_service
       ;;
   esac
-  # Confirmed storage work and runtime checks precede optional model workloads.
-  process_intelligence_request
-  process_intelligence_lab_request
+  # Destructive operations retain the original lifecycle safety contract.
+  # Lock acquisition is nonblocking: a long training job cannot block a
+  # runtime control or allow concurrent model-storage mutation.
+  if try_intelligence_lock; then
+    if [[ "$(request_action "$INTELLIGENCE_REQUEST")" == cleanup ]]; then
+      process_intelligence_request
+    fi
+    case "$(request_action "$INTELLIGENCE_LAB_REQUEST")" in
+      cleanup|remove-experiment) process_intelligence_lab_request ;;
+    esac
+    if [[ "$desired" == stopped || -z "$desired" ]] &&
+       ! is_running && ! collector_running &&
+       [[ -d "$PAYLOAD_PRIVATE/intelligence/qnext_intelligence" ]]; then
+      PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.automatic_cleanup "$PRIVATE_ROOT" >/dev/null 2>&1 || true
+    fi
+    release_intelligence_lock
+  fi
+}
+
+# Ordinary training/inference/backtests execute without the lifecycle lock.
+# Separate cron invocations can still reconcile/start/stop while this runs.
+# The existing request remains present until its worker returns, preventing
+# another Admin submission from overwriting it.
+reconcile_intelligence() {
+  try_intelligence_lock || return 0
+  local action desired
+  action="$(request_action "$INTELLIGENCE_REQUEST")"
+  if [[ -n "$action" && "$action" != cleanup ]]; then
+    process_intelligence_request
+  fi
+  action="$(request_action "$INTELLIGENCE_LAB_REQUEST")"
+  case "$action" in
+    ""|cleanup|remove-experiment) ;;
+    *) process_intelligence_lab_request ;;
+  esac
+  desired="$(tr -d '\r\n' < "$DESIRED_STATE" 2>/dev/null || true)"
+  if [[ "$desired" == running ]]; then
+    process_calicells_research
+  fi
   process_intelligence_lab_shadow_inbox
+  release_intelligence_lock
 }
 
 action="${1:-}"
@@ -889,6 +960,8 @@ case "$action" in
     fi
     acquire_lock
     reconcile
+    release_lock
+    reconcile_intelligence
     ;;
   smoke)
     smoke
