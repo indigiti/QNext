@@ -122,3 +122,21 @@ describe('Vela chart alert On/Off control', () => {
     expect(fake.engine.execute).toBe(fake.execute);
   });
 });
+
+
+it('keeps historical lab alerts muted independently of production preferences', async () => {
+  const fake = fakeEngine();
+  const storage = memoryStorage();
+  const control = new ChartAlertSwitch(storage);
+  const guarded = withChartAlertSwitch(fake.engine, control, true);
+  const prepared = await guarded.prepare('//@version=6','lab');
+  const onAlert = vi.fn();
+  guarded.execute({prepared, market:{symbol:'NIFTY',timeframe:'5s'},bars:[],mode:'static'},{onModel:vi.fn(),onAlert});
+  fake.emitAlert();
+  control.setEnabled(false, false);
+  control.setEnabled(true, false);
+  fake.emitAlert();
+  expect(onAlert).not.toHaveBeenCalled();
+  expect(control.enabled).toBe(true);
+  expect(storage.setItem).not.toHaveBeenCalled();
+});
