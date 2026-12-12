@@ -256,7 +256,7 @@ def expiry_enabled(root, h):
 
 # Conservative UTC upper bounds for calendar buckets. Do not delete a
 # calendar bar if any part of its possible coverage overlaps retained days.
-CALENDAR_SPAN = {"1D": 2, "1W": 8, "1M": 32}
+CALENDAR_SPAN = {"1D": 2, "1W": 8, "1M": 32, "3M": 93, "6M": 185, "12M": 367}
 
 def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar=False, guard=None):
     """Called under lifecycle/storage locks and online closed-history lock when applicable."""
@@ -298,7 +298,7 @@ def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar
     for symbol in dirs(market, r"[A-Za-z0-9_.+-]{1,80}"):
         if selected and symbol.name != selected[0]:
             continue
-        for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h|1D|1W|1M)"):
+        for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h|1D|1W|1M|3M|6M|12M)"):
             calendar_span = CALENDAR_SPAN.get(lane.name, 0)
             if lane.name not in EXPIRY_FRAMES and not (include_calendar and calendar_span):
                 continue
