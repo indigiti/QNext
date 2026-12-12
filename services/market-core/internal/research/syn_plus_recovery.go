@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 // ReadSynPlusDay reads a bounded, immutable prefix of the current UTC day's
@@ -22,6 +24,11 @@ func ReadSynPlusDay(root, instrumentID string, through time.Time) ([]SynPlusSnap
 		return nil, errors.New("SYN+ recovery requires storage, instrument and cutoff")
 	}
 	day := through.UTC().Truncate(24 * time.Hour)
+	unlock, err := retention.LockClosed(root, day, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	path := filepath.Join(root, "research", "synthetic", "1s", day.Format("2006"), day.Format("01"), day.Format("2006-01-02")+".jsonl")
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
