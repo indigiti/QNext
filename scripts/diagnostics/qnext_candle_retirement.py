@@ -253,7 +253,11 @@ def expiry_enabled(root, h):
     return marker.exists() and read_small(marker, h, 128).decode().strip() == EXPIRY_CONFIRM
 
 
-def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None):
+# Conservative UTC upper bounds for calendar buckets. Do not delete a
+# calendar bar if any part of its possible coverage overlaps retained days.
+CALENDAR_SPAN = {"1D": 2, "1W": 8, "1M": 32}
+
+def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar=False):
     """Called under existing lifecycle + storage-days locks, never online."""
     if selected is None and bulk_cutoff is None and not expiry_enabled(root, h):
         return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
@@ -292,8 +296,9 @@ def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None):
     for symbol in dirs(market, r"[A-Za-z0-9_.+-]{1,80}"):
         if selected and symbol.name != selected[0]:
             continue
-        for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h)"):
-            if lane.name not in EXPIRY_FRAMES:
+        for lane in dirs(symbol, r"(?:1s|5s|10s|15s|30s|45s|1m|2m|3m|5m|10m|15m|30m|45m|1h|2h|3h|4h|1D|1W|1M)"):
+            calendar_span = CALENDAR_SPAN.get(lane.name, 0)
+            if lane.name not in EXPIRY_FRAMES and not (include_calendar and calendar_span):
                 continue
             for year in dirs(lane, r"\d{4}"):
                 if selected and year.name != selected[1][:4]:
@@ -316,6 +321,11 @@ def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None):
                             continue
                         if key in pins:
                             continue
+                        if calendar_span:
+                            end = day + dt.timedelta(days=calendar_span)
+                            if end > cutoff or any(sym == symbol.name and day.isoformat() <= pin < end.isoformat()
+                                                   for sym, pin in pins):
+                                continue
                         try:
                             info = h["eligible"](source, day, now)
                             if info.st_dev != device or source.resolve(strict=True) != source:
@@ -446,13 +456,15 @@ def online_optional_guard(root, scope, h):
 
 def remove_optional_day(root, scope, day, now, h, guard=None):
     """Explicitly discard one day's optional raw or option-snapshot files."""
-    if scope not in ("raw", "options"):
-        raise ValueError("unknown optional dataset")
+    if scope not in ("raw", "options", "journal"):
+        raise ValueError("unknown dataset")
+    if scope == "journal" and guard is not None:
+        raise ValueError("journal cleanup requires stopped maintenance")
     guard = guard or (lambda: h["check_offline"](root / "run"))
     guard()
     if any(date == day for _, date in kept_days(root, h)):
         raise ValueError("a symbol on this date is marked Keep")
-    parts = ("storage", "raw") if scope == "raw" else ("storage", "research", "options")
+    parts = ("storage", "raw") if scope == "raw" else ("storage", "research", "synthetic" if scope == "journal" else "options")
     base = root
     device = root.stat().st_dev
     for part in parts:
@@ -471,7 +483,7 @@ def remove_optional_day(root, scope, day, now, h, guard=None):
             if scope == "raw":
                 if not re.fullmatch(r"[a-z0-9_-]{1,80}", lane.name):
                     continue
-            elif lane.name not in ("1s", "15s"):
+            elif lane.name not in (("1s",) if scope == "journal" else ("1s", "15s")):
                 continue
             parent = lane
             for part in ("", day[:4], day[5:7]):
@@ -514,7 +526,7 @@ def remove_optional_day(root, scope, day, now, h, guard=None):
         return report
 
 
-def expired_optional_days(root, cutoff, h):
+def expired_optional_days(root, cutoff, h, include_journal=False):
     """Bounded metadata walk of known active dataset layouts only."""
     device = root.stat().st_dev
     pins = {day for _, day in kept_days(root, h)}
@@ -537,7 +549,10 @@ def expired_optional_days(root, cutoff, h):
             raise ValueError("unsafe optional dataset directory")
         return True
 
-    for scope, parts in (("raw", ("storage", "raw")), ("options", ("storage", "research", "options"))):
+    datasets = [("raw", ("storage", "raw")), ("options", ("storage", "research", "options"))]
+    if include_journal:
+        datasets.append(("journal", ("storage", "research", "synthetic")))
+    for scope, parts in datasets:
         base = root
         for part in parts:
             base = base / part
@@ -546,7 +561,8 @@ def expired_optional_days(root, cutoff, h):
         else:
             for lane in children(base):
                 if (scope == "raw" and not re.fullmatch(r"[a-z0-9_-]{1,80}", lane.name)
-                        or scope == "options" and lane.name not in ("1s", "15s")):
+                        or scope == "options" and lane.name not in ("1s", "15s")
+                        or scope == "journal" and lane.name != "1s"):
                     continue
                 if not directory(lane):
                     continue
@@ -591,7 +607,8 @@ def recycle_pass(root, request, now, h, online=False):
     # A held date is skipped for this request; never starve other dates.
     held = set(request.get("held_optional", []))
     try:
-        optional = [row for row in expired_optional_days(root, cutoff, h)
+        full_scope = request.get("include_expired_recovery") is True
+        optional = [row for row in expired_optional_days(root, cutoff, h, include_journal=full_scope and not online)
                     if ":".join(row) not in held]
         blocked = {}
         if online:
@@ -628,9 +645,9 @@ def recycle_pass(root, request, now, h, online=False):
             elif online:
                 report["state"] = "WAITING_FOR_WRITERS" if blocked else "WAITING_FOR_STOP"
                 report["error"] = ("; ".join(blocked.values()) if blocked else
-                                   "Optional cleanup pass finished; candle cleanup still needs a stopped maintenance window.")
+                                   "Optional cleanup pass finished; candles and any confirmed expired journals need stopped maintenance.")
             else:
-                result = expiry_sweep(root, now, h, bulk_cutoff=cutoff)
+                result = expiry_sweep(root, now, h, bulk_cutoff=cutoff, include_calendar=full_scope)
                 accumulate(result)
                 report["held_candle_days"] = result.get("held_days", 0)
                 if result["state"] == "EXPIRY_FAILED":

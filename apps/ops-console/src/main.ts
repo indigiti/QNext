@@ -91,7 +91,7 @@ root.innerHTML = `
           <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
         </div>
         <div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
-        <p id="recycle-storage-status" role="status" aria-live="polite">Recycle permanently removes expired intraday candles, raw captures and optional option snapshots. Keep pins, recovery journals and backups are excluded.</p>
+        <p id="recycle-storage-status" role="status" aria-live="polite">Recycle removes expired intraday candles, fully expired calendar candles, raw captures, option snapshots and expired SYN+ journals after confirmation. Keep pins, current recovery data and backups are retained.</p>
         <details class="storage-advanced" id="storage-candle-details" open><summary>Date-wise chart history</summary>
         <div class="card-head storage-days-heading">
           <div>
@@ -1418,9 +1418,10 @@ function renderStorageDays(data: StorageDayInventory): void {
     `${visibleDays.length} of ${data.days.length} returned dates · ${formatStorageBytes(visibleDays.reduce((sum, day) => sum + day.bytes, 0))} apparent file size (not reclaimable bytes).${data.complete ? '' : ' Partial inventory.'}`;
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
-  recycle.disabled = !manual || storageMutationPending || (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING'));
+  const upgradeRecycle = report?.scope === 'recycle' && report.state === 'WAITING_FOR_STOP' && report.include_expired_recovery !== true;
+  recycle.disabled = !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
-  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing optional datasets when active recording is OFF; candle cleanup requires stopped maintenance.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Optional data can be removed while recording is OFF; candle cleanup needs stopped maintenance.';
+  recycleStatus.textContent = report?.scope === 'recycle' ? `Recycle: ${report.state} · dates before ${report.date} UTC · ${report.deleted_files ?? 0} files removed · ${formatStorageBytes(report.reclaimed_bytes ?? 0)} allocated bytes removed.${data.manual_pending === false && ['QUEUED', 'WAITING_FOR_WRITERS', 'WAITING_FOR_STOP', 'RUNNING'].includes(report.state) ? ' Request expired; submit again.' : report.state === 'QUEUED' ? ' Processing optional datasets when active recording is OFF; candle cleanup requires stopped maintenance.' : ''}${report.error ? ' ' + report.error : ''}` : 'Recycle keeps the latest 30 UTC calendar days and all Keep pins. Optional data can be removed while recording is OFF; candles and expired journals need stopped maintenance.';
   if (report) notes.textContent += ` Last manual removal: ${report.symbol} / ${report.date} — ${report.state}; removed allocated bytes: ${formatStorageBytes(report.reclaimed_bytes ?? 0)}.${report.error ? ' ' + report.error : ''}`;
   const body = visibleDays.map((day) => {
     const state = day.state === 'quarantined' ? 'Quarantined'
@@ -1475,7 +1476,7 @@ document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventLis
 document.querySelector('#recycle-storage')!.addEventListener('click', async () => {
   if (storageMutationPending || !latestStorageInventory) return;
   const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
-  if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, raw captures and optional option snapshots dated before ${cutoff} UTC? Keeps latest 30 calendar days, Keep pins, calendar candles, recovery journals and backups. History/replay may be lost. Processes optional datasets while live recording is OFF; candle cleanup requires stopped maintenance. Does not stop live feeds.`)) return;
+  if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, fully expired calendar candles, raw captures, option snapshots and SYN+ journals dated before ${cutoff} UTC? Keeps latest 30 calendar days, overlapping calendar periods, Keep pins, current recovery data, volume ledgers and backups. Expired history and journal replay will be lost. Raw/options cleanup can run when recording is OFF; candle/journal cleanup requires stopped maintenance. Does not stop live feeds.`)) return;
   storageMutationPending = true;
   const button = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
   button.disabled = true;

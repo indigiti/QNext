@@ -318,6 +318,48 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual(report["reclaimed_bytes"], expected)
 
 
+    def test_extended_recycle_preserves_overlap_pins_and_current_recovery(self):
+        cutoff = self.now.date() - dt.timedelta(days=29)
+        old = cutoff - dt.timedelta(days=60)
+        def put(base, day):
+            path = self.root / "storage" / base / day.strftime("%Y/%m") / (day.isoformat() + ".jsonl")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture" * 1000)
+            os.utime(path, (self.now.timestamp()-172800,)*2)
+            return path
+        expired = [put("research/synthetic/1s", old),
+                   put("market/NSE_NIFTY50/1D", old),
+                   put("market/NSE_NIFTY50/1W", old),
+                   put("market/NSE_NIFTY50/1M", old)]
+        pinned = old + dt.timedelta(days=10)
+        overlap = cutoff - dt.timedelta(days=1)
+        retained = [put("research/synthetic/1s", cutoff),
+                    put("research/synthetic/1s", pinned),
+                    put("market/BSE_SENSEX/1W", pinned - dt.timedelta(days=2)),
+                    put("market/NSE_NIFTY50/1M", overlap),
+                    put("research-archive/synthetic/1s", old)]
+        (self.root / "config/storage-kept-days.json").write_text(json.dumps({
+            "schema": "QNEXT.STORAGE.KEEP/1", "kept": [{"symbol": "BSE_SENSEX", "date": pinned.isoformat()}]
+        }))
+        request = {"schema": "QNEXT.STORAGE.MANUAL_REMOVE/1", "state": "QUEUED",
+                   "scope": "recycle", "symbol": "all", "date": cutoff.isoformat(),
+                   "requested_at": self.now.isoformat()}
+        path = self.root / "run/storage-manual-remove.json"
+        path.write_text(json.dumps(request))
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        self.assertTrue(all(p.exists() for p in expired))
+        request["include_expired_recovery"] = True
+        path.write_text(json.dumps(request))
+        expected = sum(p.stat().st_blocks * 512 for p in expired)
+        self.assertTrue(retirement.manual_remove_pass(self.root, self.now, self.h))
+        report = json.loads(path.read_text())
+        self.assertEqual(report["state"], "COMPLETED")
+        self.assertEqual(report["deleted_files"], len(expired))
+        self.assertEqual(report["reclaimed_bytes"], expected)
+        self.assertTrue(all(not p.exists() for p in expired))
+        self.assertTrue(all(p.exists() for p in retained))
+
+
 
 if __name__ == "__main__":
     unittest.main()
