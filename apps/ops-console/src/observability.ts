@@ -1,3 +1,4 @@
+import { pollPage } from './page-polling';
 import { OpsAPI, type BackendPerformanceReport } from './api';
 import { readLiveFeed } from './live-feed-snapshot';
 
@@ -491,7 +492,6 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
 async function refreshObservability(): Promise<void> {
   const panel = ensurePanel();
   if (!panel) {
-    window.setTimeout(() => void refreshObservability(), 250);
     return;
   }
 
@@ -507,12 +507,12 @@ async function refreshObservability(): Promise<void> {
       health.className = 'badge bad';
       health.textContent = 'UNAVAILABLE';
     }
-    panel.innerHTML = `<div class="feed-provider-card"><strong>Telemetry unavailable</strong><div class="muted">${(error as Error).message}</div></div>`;
+    panel.textContent = `Telemetry unavailable: ${(error as Error).message}`;
   }
 }
 
 const technicalOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-technical')?.open);
 document.querySelector('#market-technical')?.addEventListener('toggle', () => { if (technicalOpen()) { void refreshObservability(); void captureBackendReport(); } });
-window.setInterval(() => { if (technicalOpen()) void refreshObservability(); }, 5_000);
+pollPage('market', 5000, async () => { if (technicalOpen()) await refreshObservability(); });
 // Private Ops API computes and stores the rolling baseline server-side.
-window.setInterval(() => { if (technicalOpen()) void captureBackendReport(); }, 10_000);
+pollPage('market', 10000, async () => { if (technicalOpen()) await captureBackendReport(); });
