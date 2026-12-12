@@ -204,7 +204,9 @@ final class StorageDays
         $this->validate($symbol, $date);
         if (!in_array($scope, ['candles', 'raw', 'options'], true)) throw new RuntimeException('Invalid removal dataset.');
         if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal disabled by host storage safety gate.');
-        if (!$coreStopped) throw new RuntimeException('Stop QNext before requesting permanent removal.');
+        if (!$coreStopped && $scope === 'candles' && $date >= gmdate('Y-m-d', time() - 29 * 86400)) {
+            throw new RuntimeException('Candles inside the retained 30-day window require stopped maintenance. Expired dates can be removed online.');
+        }
         if (!$this->manualOldEnough($date)) throw new RuntimeException('Manual removal requires history older than 10 UTC days.');
         return $this->locked(function () use ($symbol, $date, $scope): array {
             $previous = $this->manualReport();
