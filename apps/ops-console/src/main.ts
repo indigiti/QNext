@@ -145,6 +145,7 @@ root.innerHTML = `
         <details class="storage-advanced" id="storage-policy-details"><summary>Advanced retention settings</summary>
         <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
         <div class="status-grid">
+          <label><input id="policy-daily-recycle" type="checkbox"/> Automatically recycle expired history daily (30 days, online)</label>
           <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
           <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
@@ -1125,6 +1126,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyCapture.value = p.raw_capture ?? 'inherit';
   policySampling.value = p.option_sampling;
   policyArchive.checked = p.archive_enabled;
+  document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked = p.online_recycle_daily === true;
   policyArchiveDays.value = String(p.archive_after_days);
   policyRetire.checked = p.research_auto_retire;
   policyLogs.checked = p.log_rotation_enabled;
@@ -1140,7 +1142,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
   document.getElementById('candle-expiry-state')!.textContent =
-    maintenance.candle_expiry_configured === true
+    p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
       : '30-day intraday expiry not enabled. Date filtering is a preview.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
@@ -1253,9 +1255,10 @@ policySave.addEventListener('click', () => {
     policyMessage.textContent = 'Research retirement blocked: separate mounted backup not detected.';
     return;
   }
-  if (window.prompt('Review retention and recording settings. Verify required backups, archive-compatible readers and offline maintenance. Runtime changes apply after restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
+  const daily = document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked;
+  if (window.prompt('Review storage settings. Daily Recycle, if enabled, permanently deletes expired candles, journals and optional captures every UTC day, retaining Keep pins and overlapping calendar periods. Other runtime settings may require restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   void savePolicy({
-    schema: 'QNEXT.STORAGE.POLICY/1', raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
+    schema: 'QNEXT.STORAGE.POLICY/1', online_recycle_daily: daily, raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
     option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
     archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
     research_auto_retire: policyRetire.checked, chart_cleanup: savedPolicy.policy.chart_cleanup, chart_cleanup_run: savedPolicy.policy.chart_cleanup_run, log_rotation_enabled: policyLogs.checked,
