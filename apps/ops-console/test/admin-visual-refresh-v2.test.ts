@@ -19,7 +19,7 @@ describe('QNeXT single operations overview', () => {
     expect(flow).toContain('universalOverviewMarkup()');
   });
   it('uses runtime evidence and distinguishes unknown values from zero', () => {
-    expect(flow).toContain('renderUniversalOverview(liveFeed, opsStatus, identityAt, now)');
+    expect(flow).toContain('renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog)');
     expect(overview).toContain('feed?.markets');
     expect(overview).toContain('freshStatus?.service.state');
     expect(overview).toContain('Unknown values are not zero');
@@ -34,7 +34,7 @@ describe('QNeXT single operations overview', () => {
     expect(overview).toContain('el.textContent = value');
     expect(directory).toContain('credentials: \'same-origin\'');
     expect(directory).toContain('PAGE_SIZE = 20');
-    expect(directory).toContain('Candidate entries cannot be activated here');
+    expect(directory).toContain('Candidate entries require a certified adapter');
   });
   it('retains responsive layouts, accessible navigation and both themes', () => {
     expect(shell).toContain('navIconPaths: Record<View, string>');
