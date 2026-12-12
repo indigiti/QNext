@@ -1,4 +1,4 @@
-# QNext: selected NSE 1-minute historical symbols (staging opt-in)
+# QNext: selected NSE/BSE 1-minute historical symbols (staging opt-in)
 
 This phase adds **explicitly selected NSE equity and index 1-minute
 historical candles** without changing index/SYN+ calculations or requesting
@@ -9,7 +9,7 @@ any new live Upstox WebSocket subscriptions.
 Open Admin → Markets → All symbols → India discovery & 1m watchlist.
 Search NSE, add the desired equity/index results, enable 1m polling, save,
 then apply explicitly through System Health. Saving does not restart Market
-Core. The limit remains 12. BSE search is read-only. A saved setting is not
+Core. The limit remains 12. BSE equities and indices use the same bounded poller, with separate exchange-qualified IDs and BSE_EQ calendar. The 12-symbol limit is shared. A saved setting is not
 proof of runtime activation or successful provider history. The revision
 check prevents stale edits overwriting the current market config.
 
@@ -45,8 +45,8 @@ already configured as an underlying market**.
 Then set `QNEXT_NSE_1M_SYNC=1` on the **Go Market Core staging service**
 and restart using QNext's existing deployment controls. With the switch
 off, this feature does not register or fetch watchlist instruments. Limit:
-**12** distinct symbols per instance. Duplicated canonical instrument IDs,
-provider keys, BSE keys, unknown segments and malformed tickers are rejected
+**12** distinct NSE/BSE symbols combined per instance. Duplicated canonical instrument IDs,
+provider keys, unknown segments and malformed tickers are rejected
 at configuration validation. Existing index symbols remain configured
 through `active_markets` and should not be duplicated here.
 
@@ -105,3 +105,5 @@ through `active_markets` and should not be duplicated here.
 Do not automatically enable all NSE-listed stocks. Their number, Upstox
 API quotas, exchange corporate actions and storage footprint demand a
 separate scoped symbol-catalog and retention design.
+
+BSE historical watchlist acceptance uses the same 1m provider readback and exchange-specific calendar; BSE live tick subscriptions are not enabled. The existing nse_1m configuration and telemetry keys are retained for compatibility.
