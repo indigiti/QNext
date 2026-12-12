@@ -150,6 +150,7 @@ function createProvider(trace?: VelaSignalTraceInstance, quotes?: BrowserTabQuot
     apiBase: runtime.apiBase ?? defaultApiBase,
     streamUrl: runtime.streamUrl,
     readScope,
+    historicalOnly: indicatorLabMode,
     onDeliveredBar: (ticker, timeframe, bar) => {
       trace?.providerBar(ticker, timeframe, bar);
       quotes?.observe(ticker, timeframe, bar, true, () => provider.tabFeed(ticker, timeframe));
@@ -224,7 +225,7 @@ async function bootstrapVela(timeframes: string[]) {
     theme: currentTheme(),
     timezone: 'exchange',
     providers: {
-      qnext: () => createProvider(pineTrace, quotes, readScope),
+      qnext: () => createProvider(pineTrace, indicatorLabMode ? undefined : quotes, readScope),
     },
     engines: {
       qnext: () => {

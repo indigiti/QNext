@@ -159,3 +159,38 @@ it('coalesces simultaneous registry requests across panes, then retries a failed
   expect(await a.resolveInstrumentID('NIFTY')).toBe('NSE:NIFTY50');
   expect(calls).toBe(2);
 });
+
+
+it('shares calendar requests without retaining completed responses or sharing mutable windows', async () => {
+  const response = deferred<Response>();
+  let calls = 0;
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/symbols/')) return json(symbols);
+    calls++;
+    return calls === 1 ? response.promise : json({windows:[[0,1000]]});
+  });
+  const readScope = createQNextReadScope();
+  const a = new QNextProvider({fetchImpl,readScope});
+  const b = new QNextProvider({fetchImpl,readScope});
+  const x = a.getCalendar('NIFTY',range), y = b.getCalendar('NIFTY',range);
+  await vi.waitFor(()=>expect(calls).toBe(1));
+  response.resolve(json({windows:[[0,1000]]}));
+  const [left,right] = await Promise.all([x,y]);
+  left[0]![0] = 999;
+  expect(right).toEqual([[0,1000]]);
+  expect(await b.getCalendar('NIFTY',range)).toEqual([[0,1000]]);
+  expect(calls).toBe(2);
+});
+
+it('historical-only provider cannot open transport even when subscribe is explicitly called', async () => {
+  const fetchImpl = vi.fn(async () => json(symbols));
+  const webSocketFactory = vi.fn(() => new Socket());
+  const provider = new QNextProvider({fetchImpl,webSocketFactory,historicalOnly:true});
+  const onBar = vi.fn();
+  const unsubscribe = provider.subscribe('NIFTY','5s',onBar);
+  await Promise.resolve();
+  unsubscribe();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(webSocketFactory).not.toHaveBeenCalled();
+  expect(onBar).not.toHaveBeenCalled();
+});
