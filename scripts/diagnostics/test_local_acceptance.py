@@ -2,7 +2,7 @@ import unittest
 from urllib.error import URLError
 
 from qnext_local_acceptance import (
-    inspect, identity, candle_sample, calendar_allows, parity, client, validate_window,
+    inspect, identity, candle_sample, calendar_allows, parity, client, validate_window, rollup_parity,
 )
 
 CORE, RELEASE = "a"*40, "b"*40
@@ -34,8 +34,8 @@ def fixture(path, query=None):
     if path == "/api/v1/calendar":
         return {"version": "fixture", "session": "regular", "windows": [[START, END]]}
     if path == "/api/v1/bars":
-        step = 5000 if query["timeframe"] == "5s" else 60000
-        return {"bars": [bar(t) for t in range(START, END, step)]}
+        step = {"1s": 1000, "5s": 5000, "1m": 60000}[query["timeframe"]]
+        return {"bars": [dict(bar(t), volume=step/1000*2) for t in range(START, END, step)]}
     raise AssertionError(path)
 
 
@@ -101,6 +101,20 @@ class LocalAcceptanceTests(unittest.TestCase):
                         {"high": 98}, {"time": START+1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 candle_sample({"bars": [dict(bar(START), **changes)]}, START, END, 5000)
+
+    def test_canonical_rollup_and_optional_seconds(self):
+        result = inspect(fixture, MANIFEST, RELEASE, [SOURCE], START, END, NOW, one_second=[SOURCE])
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(len([x for x in result["checks"] if x["check"] == "rollup_parity"]), 2)
+        def mismatch(path, query=None):
+            payload = fixture(path, query)
+            if path == "/api/v1/bars" and query["timeframe"] == "1m":
+                payload["bars"][0]["volume"] += 1
+            return payload
+        self.assertEqual(self.run_report(mismatch)["status"], "FAIL")
+        self.assertEqual(rollup_parity({}, {START:bar(START)}, 5000, 60000)["status"], "INCONCLUSIVE")
+        with self.assertRaises(ValueError):
+            inspect(fixture, MANIFEST, RELEASE, [SOURCE], START, END, NOW, one_second=[SYN])
 
     def test_missing_catalog_id_is_failure(self):
         self.assertEqual(self.run_report(instruments=["UNKNOWN"])["status"], "FAIL")

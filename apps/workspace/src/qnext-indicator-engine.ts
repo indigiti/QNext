@@ -307,7 +307,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        if (reason !== 'backfill') run(req.mode === 'live' && reason !== 'complete');
+        run(req.mode === 'live' && reason !== 'complete');
       },
     };
   }
