@@ -14,6 +14,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 )
 
 var canonicalAuditID = regexp.MustCompile(`^(NSE|BSE|QNEXT|OKX):[A-Za-z0-9_.+\-]{1,100}$`)
@@ -49,14 +50,7 @@ type canonicalDayAudit struct {
 }
 
 func canonicalAuditValid(bar domain.Bar) bool {
-	for _, v := range []float64{bar.Open, bar.High, bar.Low, bar.Close, bar.Volume} {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
-		}
-	}
-	return bar.Final && bar.Open > 0 && bar.Close > 0 && bar.Low > 0 &&
-		bar.High >= bar.Open && bar.High >= bar.Close &&
-		bar.Low <= bar.Open && bar.Low <= bar.Close && bar.Volume >= 0
+	return bar.Final && pipeline.ValidHistoricalPrices(bar)
 }
 
 // This counts regular-window buckets, not exchange holiday obligations.

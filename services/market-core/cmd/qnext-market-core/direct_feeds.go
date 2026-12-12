@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"strings"
 	"time"
 
@@ -181,18 +180,12 @@ func repairDirectLane(ctx context.Context, binding directfeed.Binding, store *hi
 		if bar.InstrumentID != binding.Instrument.ID || bar.Timeframe != tf ||
 			bar.AuthorityProvider != binding.Provider || !bar.Final ||
 			bar.OpenTime.Before(start) || !bar.OpenTime.Before(to) || bar.CloseTime.After(to) ||
-			!bar.OpenTime.Equal(bar.OpenTime.UTC().Truncate(step)) ||
+			!bar.OpenTime.Equal(bar.OpenTime.Truncate(step)) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) {
 			return errors.New("direct history returned mismatched or unconfirmed bar")
 		}
-		for _, value := range []float64{bar.Open, bar.High, bar.Low, bar.Close, bar.Volume} {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return errors.New("direct history returned non-finite OHLCV")
-			}
-		}
-		if bar.Low <= 0 || bar.Open < bar.Low || bar.Close < bar.Low ||
-			bar.Open > bar.High || bar.Close > bar.High || bar.Volume < 0 {
+		if !pipeline.ValidHistoricalPrices(bar) {
 			return errors.New("direct history returned invalid OHLCV")
 		}
 	}
