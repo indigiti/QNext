@@ -249,3 +249,28 @@ func TestDerivedReaderExplicitUTCDirectMarket(t *testing.T) {
 		t.Fatal("read persisted derived bars")
 	}
 }
+
+func TestDerivedReaderUTCGapsDoNotInventCandles(t *testing.T) {
+	store := New(t.TempDir())
+	id := "OKX:BTC-USDT-SWAP"
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	start := day.Add(12 * time.Hour)
+	var source []domain.Bar
+	for i := 0; i < 15; i++ {
+		if i == 7 {
+			continue
+		}
+		at := start.Add(time.Duration(i) * time.Minute)
+		source = append(source, domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 1, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture"})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, map[string]bool{id: true})
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 2 || !bars[0].OpenTime.Equal(start) || !bars[1].OpenTime.Equal(start.Add(10*time.Minute)) {
+		t.Fatalf("gap must not be filled or suppress complete adjacent buckets: %+v %v", bars, err)
+	}
+}
