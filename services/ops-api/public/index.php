@@ -302,10 +302,11 @@ try {
         respond(200, $storageDays->keep($symbol, $date, $keep));
     }
     if ($method === 'POST' && $path === '/storage-days/recycle') {
-        if ((request_body()['confirm'] ?? null) !== 'PERMANENTLY REMOVE EXPIRED HISTORY') {
+        $confirm = request_body()['confirm'] ?? null;
+        if (!in_array($confirm, ['PERMANENTLY REMOVE EXPIRED HISTORY', 'PERMANENTLY REMOVE EXPIRED HISTORY AND JOURNALS'], true)) {
             respond(400, ['error' => 'Explicit permanent cleanup confirmation required']);
         }
-        respond(202, $storageDays->queueRecycle());
+        respond(202, $storageDays->queueRecycle($confirm === 'PERMANENTLY REMOVE EXPIRED HISTORY AND JOURNALS'));
     }
     if ($method === 'POST' && $path === '/storage-days/remove') {
         $body = request_body();
