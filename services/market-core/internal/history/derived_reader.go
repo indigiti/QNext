@@ -271,13 +271,19 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	}
 	start, end := policy.InstrumentSessionBounds(id, source[0].OpenTime)
 	step, err := candle.ParseTimeframe(sourceTF)
+	// Direct markets may have started mid-day or have bounded REST repairs.
+	// Permit independently complete UTC buckets, never fill a missing child.
+	// Indian sessions retain their existing complete-session/prefix gate.
+	utc := r.utcIDs[id]
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
-		len(source) > int(end.Sub(start)/step) || (!current && len(source) != int(end.Sub(start)/step)) ||
+		len(source) > int(end.Sub(start)/step) || (!utc && !current && len(source) != int(end.Sub(start)/step)) ||
 		!start.UTC().Truncate(24*time.Hour).Equal(day) {
 		return nil
 	}
 	for i, bar := range source {
-		if !bar.Final || !bar.OpenTime.Equal(start.Add(time.Duration(i)*step)) ||
+		if !bar.Final || (!utc && !bar.OpenTime.Equal(start.Add(time.Duration(i)*step))) ||
+			(utc && (bar.OpenTime.Before(start) || !bar.OpenTime.Before(end) ||
+				(i > 0 && !bar.OpenTime.After(source[i-1].OpenTime)))) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
 			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") ||
@@ -305,7 +311,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	}
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
 	after, stable := derivedSourceFiles(path)
-	if err != nil || incomplete != 0 || len(bars) == 0 || !stable ||
+	if err != nil || (!utc && incomplete != 0) || len(bars) == 0 || !stable ||
 		!info.equal(after) || !r.targetAbsent(id, target, day) {
 		return nil
 	}
