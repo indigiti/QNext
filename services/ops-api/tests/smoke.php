@@ -720,4 +720,21 @@ if ($direct->processControlAvailable()) {
     expect(!$failedDirect['ok'] && $direct->operation()['state'] === 'FAILED', 'failed direct operation remains visible');
 }
 
+// The watchlist changes only the existing bounded historical polling lane.
+$minute = $flatController->minuteWatchlist();
+$stock = ['symbol' => 'RELIANCE', 'name' => 'Reliance Industries', 'provider_key' => 'NSE_EQ|INE002A01018'];
+$savedMinute = $flatController->saveMinuteWatchlist(['expected_version' => $minute['version'], 'enabled' => true, 'symbols' => [$stock]]);
+expect($savedMinute['enabled'] === true && $savedMinute['symbols'] === [$stock], 'NSE minute watchlist persists');
+foreach ([
+    ['expected_version' => $minute['version'], 'enabled' => false, 'symbols' => []],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [$stock, $stock]],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [['symbol' => 'SENSEX', 'name' => 'Sensex', 'provider_key' => 'BSE_INDEX|SENSEX']]],
+    ['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [['symbol' => 'BANKNIFTY', 'name' => 'Bank Nifty', 'provider_key' => 'NSE_INDEX|Nifty Bank']]],
+] as $badMinute) {
+    $rejected = false;
+    try { $flatController->saveMinuteWatchlist($badMinute); } catch (RuntimeException $error) { $rejected = true; }
+    expect($rejected && $flatController->minuteWatchlist() === $savedMinute, 'invalid minute watchlist must preserve saved config');
+}
+$offMinute = $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => false, 'symbols' => [$stock]]);
+expect($offMinute['enabled'] === false && $offMinute['symbols'] === [$stock], 'disable preserves watchlist');
 echo "QNext Ops API smoke: PASS\n";
