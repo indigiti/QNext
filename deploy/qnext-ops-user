@@ -593,13 +593,57 @@ set_desired() {
   printf '%s\n' "$state" > "$DESIRED_STATE"
 }
 
+# Claim/reconcile only under INTELLIGENCE_LOCK. A previous worker may have
+# completed the side effect but died before its terminal receipt was saved.
+# Never replay a command with a matching RUNNING receipt automatically.
+settle_intelligence_request() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, os, sys, tempfile, time
+request_path, result_path, mode = sys.argv[1:]
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = json.load(handle)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+request, result = read(request_path), read(result_path)
+matched = bool(request.get("request_id")) and request.get("request_id") == result.get("request_id")
+terminal = matched and result.get("state") in ("SUCCESS", "FAILED", "UNVERIFIED")
+if mode == "prepare" and not terminal and not (matched and result.get("state") == "RUNNING"):
+    sys.exit(0)
+if not terminal:
+    receipt = {
+        "state": "FAILED" if mode == "missing-runtime" else "UNVERIFIED",
+        "request_id": request.get("request_id"),
+        "action": request.get("action"),
+        "completed_at_ms": int(time.time() * 1000),
+        "error": ("Intelligence runtime is not deployed" if mode == "missing-runtime" else
+                  "Worker exited without verified completion; inspect before resubmitting"),
+    }
+    fd, tmp = tempfile.mkstemp(prefix=".intelligence-receipt-", dir=os.path.dirname(result_path))
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(receipt, handle)
+            handle.flush()
+            os.fchmod(handle.fileno(), 0o640)
+            os.fsync(handle.fileno())
+        os.replace(tmp, result_path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+os.unlink(request_path)
+sys.exit(1 if mode == "prepare" else 0)
+PY
+}
+
 process_intelligence_request() {
   [[ -s "$INTELLIGENCE_REQUEST" ]] || return 0
+  settle_intelligence_request "$INTELLIGENCE_REQUEST" "$INTELLIGENCE_RESULT" prepare || return 0
 
   local intelligence_root="$PAYLOAD_PRIVATE/intelligence"
   if [[ ! -d "$intelligence_root/qnext_intelligence" ]]; then
-    printf '%s\n' '{"state":"FAILED","action":"unknown","request_id":"","completed_at_ms":0,"error":"Quant Intelligence runtime is not deployed"}' > "$INTELLIGENCE_RESULT"
-    rm -f "$INTELLIGENCE_REQUEST"
+    settle_intelligence_request "$INTELLIGENCE_REQUEST" "$INTELLIGENCE_RESULT" missing-runtime
     return 0
   fi
 
@@ -609,11 +653,12 @@ process_intelligence_request() {
       --storage-root "$PRIVATE_ROOT/storage/intelligence" >>"$INTELLIGENCE_LOG" 2>&1; then
     echo "Quant Intelligence queued action failed; see $INTELLIGENCE_LOG" >>"$INTELLIGENCE_LOG"
   fi
-  rm -f "$INTELLIGENCE_REQUEST"
+  settle_intelligence_request "$INTELLIGENCE_REQUEST" "$INTELLIGENCE_RESULT" finish
 }
 
 process_intelligence_lab_request() {
   [[ -s "$INTELLIGENCE_LAB_REQUEST" ]] || return 0
+  settle_intelligence_request "$INTELLIGENCE_LAB_REQUEST" "$INTELLIGENCE_LAB_RESULT" prepare || return 0
 
   local intelligence_root="$PAYLOAD_PRIVATE/intelligence"
   local lab_python="python3"
@@ -621,8 +666,7 @@ process_intelligence_lab_request() {
   local lab_action=""
 
   if [[ ! -d "$intelligence_root/qnext_intelligence" ]]; then
-    printf '%s\n' '{"state":"FAILED","action":"unknown","request_id":"","completed_at_ms":0,"error":"Intelligence Lab runtime is not deployed"}' > "$INTELLIGENCE_LAB_RESULT"
-    rm -f "$INTELLIGENCE_LAB_REQUEST"
+    settle_intelligence_request "$INTELLIGENCE_LAB_REQUEST" "$INTELLIGENCE_LAB_RESULT" missing-runtime
     return 0
   fi
 
@@ -657,7 +701,7 @@ PY
       --market-core-url "$MARKET_URL" >>"$INTELLIGENCE_LAB_LOG" 2>&1; then
     echo "Intelligence Lab queued action failed; see $INTELLIGENCE_LAB_LOG" >>"$INTELLIGENCE_LAB_LOG"
   fi
-  rm -f "$INTELLIGENCE_LAB_REQUEST"
+  settle_intelligence_request "$INTELLIGENCE_LAB_REQUEST" "$INTELLIGENCE_LAB_RESULT" finish
 }
 
 process_intelligence_lab_shadow_inbox() {
