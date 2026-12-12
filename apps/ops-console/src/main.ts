@@ -2716,10 +2716,14 @@ pollPage('storage', 15000, async () => {
   const generation = storageReadGeneration;
   const previous = latestStorageInventory.manual_remove;
   try {
-    const data = await api.storageDays(latestStorageInventory.symbol ?? undefined);
-    if (generation !== storageReadGeneration || storageMutationPending || !cleanupVisible()) return;
-    renderStorageDays(data);
-    if (previous?.deleted_files !== data.manual_remove?.deleted_files || previous?.state !== data.manual_remove?.state) void loadStorageHealth();
+    const receipt = await api.storageOperation();
+    if (generation !== storageReadGeneration || storageMutationPending || !cleanupVisible() || !latestStorageInventory) return;
+    const changed = previous?.deleted_files !== receipt.manual_remove?.deleted_files || previous?.state !== receipt.manual_remove?.state;
+    if (changed) {
+      await Promise.all([loadStorageDays(latestStorageInventory.symbol ?? undefined), loadStorageHealth()]);
+    } else {
+      renderStorageDays({ ...latestStorageInventory, ...receipt });
+    }
   } catch {
     // Explicit refresh remains available; avoid overlapping polling requests.
   } finally {
