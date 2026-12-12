@@ -4,6 +4,7 @@
 Local history references retain transparent access to the original records.
 The supervisor owns the lifecycle lock and must already be stopped.
 """
+from contextlib import contextmanager, nullcontext
 import datetime as dt
 import fcntl
 import gzip
@@ -257,11 +258,12 @@ def expiry_enabled(root, h):
 # calendar bar if any part of its possible coverage overlaps retained days.
 CALENDAR_SPAN = {"1D": 2, "1W": 8, "1M": 32}
 
-def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar=False):
-    """Called under existing lifecycle + storage-days locks, never online."""
+def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar=False, guard=None):
+    """Called under lifecycle/storage locks and online closed-history lock when applicable."""
     if selected is None and bulk_cutoff is None and not expiry_enabled(root, h):
         return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
-    h["check_offline"](root / "run")
+    guard = guard or (lambda: h["check_offline"](root / "run"))
+    guard()
     cutoff = bulk_cutoff or (now.date() - dt.timedelta(days=10 if selected else 29))
     market = root / "storage/market"
     device = root.stat().st_dev
@@ -344,7 +346,7 @@ def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar
     # any are removed. Interrupted passes resume on the next sweep.
     try:
         for key in eligible[:32]:
-            h["check_offline"](root / "run")
+            guard()
             if (selected is None and bulk_cutoff is None and not expiry_enabled(root, h)) or key in kept_days(root, h):
                 break
             members = rows[key]
@@ -454,12 +456,78 @@ def online_optional_guard(root, scope, h):
         conn.close()
 
 
-def remove_optional_day(root, scope, day, now, h, guard=None):
+def online_history_guard(root, h):
+    """Only managed runtimes launched with the new writer protocol qualify."""
+    if read_small(root / "run/desired-state", h, 32).strip() != b"running":
+        raise ValueError("runtime transitioning")
+    pids = []
+    for name, required in (("market-core", True), ("data-collector", False)):
+        pidfile = root / "run" / (name + ".pid")
+        if not os.path.lexists(pidfile):
+            if required:
+                raise ValueError("Market Core PID unavailable")
+            continue
+        pid = read_small(pidfile, h, 32).strip()
+        if not pid.isdigit() or int(pid) <= 1:
+            raise ValueError("invalid runtime PID")
+        proc = Path("/proc") / pid.decode()
+        try:
+            exe = Path(os.readlink(proc / "exe"))
+            if not re.fullmatch(r"qnext-" + name + r"(?:-[A-Za-z0-9._-]+)?", exe.name):
+                raise ValueError("runtime executable identity mismatch")
+            with (proc / "environ").open("rb") as handle:
+                raw = handle.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise ValueError("runtime environment exceeds bound")
+            values = raw.split(b"\0")
+            if (values.count(b"QNEXT_ONLINE_RETENTION_V1=1") != 1
+                    or values.count(b"QNEXT_STORAGE_ROOT=" + os.fsencode(root / "storage")) != 1
+                    or sum(v.startswith(b"QNEXT_ONLINE_RETENTION_V1=") for v in values) != 1
+                    or sum(v.startswith(b"QNEXT_STORAGE_ROOT=") for v in values) != 1):
+                raise ValueError("active runtime does not implement retention protocol V1")
+        except OSError as exc:
+            raise ValueError("cannot verify active retention writer") from exc
+        pids.append(proc)
+    return pids
+
+
+@contextmanager
+def history_cleanup_lock(root):
+    storage = root / "storage"
+    info = storage.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_dev != root.stat().st_dev:
+        raise ValueError("unsafe retention storage root")
+    with os.fdopen(os.open(storage / ".history-retention.lock",
+                          os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("unsafe retention lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def ensure_journal_closed(root, rows, h):
+    # A long-idle process can still retain a daily journal descriptor.
+    # Do not unlink it until that descriptor is closed.
+    identities = {(p.stat().st_dev, p.stat().st_ino) for p, _, _ in rows}
+    for proc in online_history_guard(root, h):
+        for i, fd in enumerate((proc / "fd").iterdir()):
+            if i >= 4096:
+                raise ValueError("runtime descriptor scan exceeds bound")
+            try:
+                info = fd.stat()
+            except FileNotFoundError:
+                continue
+            if (info.st_dev, info.st_ino) in identities:
+                raise ValueError("expired journal still open by runtime")
+
+
+def remove_optional_day(root, scope, day, now, h, guard=None, online_journal=False):
     """Explicitly discard one day's optional raw or option-snapshot files."""
     if scope not in ("raw", "options", "journal"):
         raise ValueError("unknown dataset")
-    if scope == "journal" and guard is not None:
-        raise ValueError("journal cleanup requires stopped maintenance")
+    if scope == "journal" and guard is not None and not online_journal:
+        raise ValueError("journal cleanup requires retention lock")
     guard = guard or (lambda: h["check_offline"](root / "run"))
     guard()
     if any(date == day for _, date in kept_days(root, h)):
@@ -503,6 +571,8 @@ def remove_optional_day(root, scope, day, now, h, guard=None):
                     if info.st_dev != device or path.resolve(strict=True) != path:
                         raise ValueError("unsafe dataset file")
                     rows.append((path, h["identity"](info), info.st_blocks * 512))
+        if online_journal:
+            ensure_journal_closed(root, rows, h)
         fs = os.statvfs(root)
         report = {"state": "NO_EXPIRED_DATA", "deleted_files": 0, "reclaimed_bytes": 0,
                   "before_free_bytes": fs.f_bavail * fs.f_frsize}
@@ -608,29 +678,47 @@ def recycle_pass(root, request, now, h, online=False):
     held = set(request.get("held_optional", []))
     try:
         full_scope = request.get("include_expired_recovery") is True
-        optional = [row for row in expired_optional_days(root, cutoff, h, include_journal=full_scope and not online)
+        history_online = False
+        history_blocked = ""
+        if online and full_scope:
+            try:
+                online_history_guard(root, h)
+                history_online = True
+            except (OSError, ValueError) as exc:
+                history_blocked = str(exc)[:180]
+        optional = [row for row in expired_optional_days(root, cutoff, h, include_journal=full_scope and (not online or history_online))
                     if ":".join(row) not in held]
         blocked = {}
         if online:
             for scope in sorted({scope for scope, _ in optional}):
                 try:
-                    online_optional_guard(root, scope, h)
+                    if scope != "journal":
+                        online_optional_guard(root, scope, h)
                 except (OSError, ValueError) as exc:
                     blocked[scope] = str(exc)[:180]
         available = [row for row in optional if row[0] not in blocked]
         limit = 4 if online else 12
         for scope, day in available[:limit]:
             try:
-                guard = (lambda scope=scope: online_optional_guard(root, scope, h)) if online else None
-                result = remove_optional_day(root, scope, day, now, h, guard=guard)
+                journal_online = online and scope == "journal"
+                guard = ((lambda: online_history_guard(root, h)) if journal_online
+                         else (lambda scope=scope: online_optional_guard(root, scope, h)) if online else None)
+                with history_cleanup_lock(root) if journal_online else nullcontext():
+                    result = remove_optional_day(root, scope, day, now, h, guard=guard, online_journal=journal_online)
                 accumulate(result)
                 if result["state"] == "EXPIRY_FAILED":
                     report.update(state="FAILED", error=result.get("error", "optional deletion failed"))
                     break
+            except BlockingIOError:
+                report.update(state="QUEUED", error="Historical partition busy; retrying next pass.")
+                break
             except (OSError, ValueError) as exc:
                 if online:
                     try:
-                        online_optional_guard(root, scope, h)
+                        if scope == "journal":
+                            online_history_guard(root, h)
+                        else:
+                            online_optional_guard(root, scope, h)
                     except (OSError, ValueError) as guard_error:
                         blocked[scope] = str(guard_error)[:180]
                         break
@@ -639,18 +727,25 @@ def recycle_pass(root, request, now, h, online=False):
                 if len(held) >= 100:
                     report.update(state="FAILED", error="Too many held optional dates; inspect storage.")
                     break
-        if report["state"] != "FAILED":
+        if report["state"] not in ("FAILED", "QUEUED"):
             if len(available) > limit:
                 report["state"] = "QUEUED"
-            elif online:
-                report["state"] = "WAITING_FOR_WRITERS" if blocked else "WAITING_FOR_STOP"
-                report["error"] = ("; ".join(blocked.values()) if blocked else
-                                   "Optional cleanup pass finished; candles and any confirmed expired journals need stopped maintenance.")
+            elif online and (blocked or not history_online):
+                report["state"] = "WAITING_FOR_WRITERS" if blocked or history_blocked else "WAITING_FOR_STOP"
+                report["error"] = ("; ".join(blocked.values()) or history_blocked or
+                                   "Legacy request excludes online candle cleanup; submit expanded Recycle.")
             else:
-                result = expiry_sweep(root, now, h, bulk_cutoff=cutoff, include_calendar=full_scope)
+                try:
+                    with history_cleanup_lock(root) if online else nullcontext():
+                        guard = (lambda: online_history_guard(root, h)) if online else None
+                        result = expiry_sweep(root, now, h, bulk_cutoff=cutoff, include_calendar=full_scope, guard=guard)
+                except BlockingIOError:
+                    result = {"state": "BUSY"}
                 accumulate(result)
                 report["held_candle_days"] = result.get("held_days", 0)
-                if result["state"] == "EXPIRY_FAILED":
+                if result["state"] == "BUSY":
+                    report.update(state="QUEUED", error="Historical readers busy; retrying next pass.")
+                elif result["state"] == "EXPIRY_FAILED":
                     report.update(state="FAILED", error=result.get("error", "candle deletion failed"))
                 elif result.get("eligible_days", 0) > result.get("deleted_days", 0) and result.get("deleted_days", 0) > 0:
                     report["state"] = "QUEUED"
@@ -685,7 +780,7 @@ def manual_remove_pass(root, now, h, online=False):
         scope = request.get("scope", "candles")
         if online and scope != "recycle":
             return False
-        if online and request.get("state") == "WAITING_FOR_STOP":
+        if online and request.get("state") == "WAITING_FOR_STOP" and request.get("include_expired_recovery") is not True:
             return False
         if scope == "recycle":
             try:
