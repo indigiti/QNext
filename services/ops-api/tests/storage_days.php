@@ -65,12 +65,12 @@ $manual = $days->inventory($symbol);
 $matches = array_values(array_filter($manual['days'], static fn ($row) => $row['date'] === $date));
 checkStorage($matches[0]['protected'] && $matches[0]['manual_remove_eligible'], 'Protected core day must allow manual removal.');
 try { $disabled->queueManualRemove($symbol, $date, true); checkStorage(false, 'Host gate required'); } catch (RuntimeException) {}
-try { $days->queueManualRemove($symbol, $date, false); checkStorage(false, 'Stopped runtime required'); } catch (RuntimeException) {}
+try { $days->queueManualRemove($symbol, gmdate('Y-m-d', time()-15*86400), false); checkStorage(false, 'Retained candle dates require stopped maintenance'); } catch (RuntimeException) {}
 $days->keep($symbol, $date, true);
 try { $days->queueManualRemove($symbol, $date, true); checkStorage(false, 'Keep must block manual removal'); } catch (RuntimeException) {}
 $days->keep($symbol, $date, false);
 try { $days->queueManualRemove($symbol, gmdate('Y-m-d', time()-10*86400), true); checkStorage(false, 'Ten-day boundary must be protected'); } catch (RuntimeException) {}
-$request = $days->queueManualRemove($symbol, $date, true);
+$request = $days->queueManualRemove($symbol, $date, false);
 checkStorage($request['state'] === 'QUEUED', 'Manual removal must queue for supervisor, not delete in PHP.');
 checkStorage(file_exists($dayRoot . '/1m/2025/01/' . $date . '.jsonl'), 'Queue must not delete core files.');
 checkStorage($days->inventory($symbol)['manual_remove']['state'] === 'QUEUED', 'Queued state visible.');
