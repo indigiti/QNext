@@ -705,7 +705,7 @@ reconcile() {
         collector_running || true
         # Never authorize a stale executable to use the new maintenance protocol.
         if runtime_binary_current && { ! collector_running || collector_binary_current; }; then
-        nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1 || true
+          nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1 || true
         fi
       fi
       process_calicells_research
