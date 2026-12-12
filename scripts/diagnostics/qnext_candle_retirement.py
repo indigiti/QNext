@@ -8,6 +8,7 @@ import datetime as dt
 import fcntl
 import gzip
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -373,11 +374,82 @@ def write_manual_report(path, report):
         Path(name).unlink(missing_ok=True)
 
 
-def remove_optional_day(root, scope, day, now, h):
+def online_optional_guard(root, scope, h):
+    """Prove the managed running producers have optional persistence OFF.
+
+    Supervisor holds its lifecycle lock, including across this call. Never
+    infer the active configuration from saved settings or print process env.
+    """
+    if scope not in ("raw", "options"):
+        raise ValueError("online cleanup is limited to optional datasets")
+    if read_small(root / "run/desired-state", h, 32).strip() != b"running":
+        raise ValueError("runtime is transitioning; retry on next pass")
+    for name, required in (("market-core", True), ("data-collector", False)):
+        pidfile = root / "run" / (name + ".pid")
+        if not os.path.lexists(pidfile):
+            if required:
+                raise ValueError("Market Core PID unavailable")
+            continue
+        pid = read_small(pidfile, h, 32).strip()
+        if not pid.isdigit() or int(pid) <= 1:
+            raise ValueError("invalid runtime PID")
+        proc = Path("/proc") / pid.decode()
+        try:
+            exe = Path(os.readlink(proc / "exe"))
+            if not re.fullmatch(r"qnext-" + name + r"(?:-[A-Za-z0-9._-]+)?", exe.name):
+                raise ValueError("runtime PID identity mismatch")
+            with (proc / "environ").open("rb") as handle:
+                raw = handle.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise ValueError("runtime environment exceeds bound")
+            keys = (b"QNEXT_STORAGE_ROOT", b"QNEXT_SHARED_UPSTOX",
+                    b"QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS",
+                    b"QNEXT_RAW_CAPTURE", b"QNEXT_DATA_COLLECTOR_RAW_CAPTURE")
+            values = {}
+            for item in raw.split(b"\0"):
+                key, sep, value = item.partition(b"=")
+                if sep and key in keys:
+                    if key in values:
+                        raise ValueError("ambiguous runtime setting")
+                    values[key] = value
+            if os.fsdecode(values.get(b"QNEXT_STORAGE_ROOT", b"")) != str(root / "storage"):
+                raise ValueError("runtime storage root mismatch")
+            if name == "data-collector" and values.get(b"QNEXT_SHARED_UPSTOX") == b"1":
+                continue  # shared collector returns before constructing capture writers
+            if scope == "options":
+                disabled = values.get(b"QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS") == b"off"
+            else:
+                key = b"QNEXT_RAW_CAPTURE" if name == "market-core" else b"QNEXT_DATA_COLLECTOR_RAW_CAPTURE"
+                disabled = values.get(key) == b"0"
+            if not disabled:
+                raise ValueError("active " + name + " " + scope + " recording is not OFF")
+        except OSError as exc:
+            raise ValueError("cannot verify active " + name + " recording") from exc
+    conn = http.client.HTTPConnection("127.0.0.1", 18080, timeout=2)
+    try:
+        conn.request("GET", "/api/v1/feed-status", headers={"Accept": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("live recording telemetry unavailable")
+        raw = response.read(4 * 1024 * 1024 + 1)
+        if len(raw) > 4 * 1024 * 1024:
+            raise ValueError("live recording telemetry exceeds bound")
+        feed = json.loads(raw)
+        if not isinstance(feed, dict) or (scope == "options" and feed.get("option_recording") != "off") or (
+                scope == "raw" and feed.get("raw_capture_configured") is not False):
+            raise ValueError("live telemetry does not confirm recording OFF")
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError("live recording telemetry unavailable") from exc
+    finally:
+        conn.close()
+
+
+def remove_optional_day(root, scope, day, now, h, guard=None):
     """Explicitly discard one day's optional raw or option-snapshot files."""
     if scope not in ("raw", "options"):
         raise ValueError("unknown optional dataset")
-    h["check_offline"](root / "run")
+    guard = guard or (lambda: h["check_offline"](root / "run"))
+    guard()
     if any(date == day for _, date in kept_days(root, h)):
         raise ValueError("a symbol on this date is marked Keep")
     parts = ("storage", "raw") if scope == "raw" else ("storage", "research", "options")
@@ -423,7 +495,7 @@ def remove_optional_day(root, scope, day, now, h):
         report = {"state": "NO_EXPIRED_DATA", "deleted_files": 0, "reclaimed_bytes": 0,
                   "before_free_bytes": fs.f_bavail * fs.f_frsize}
         try:
-            h["check_offline"](root / "run")
+            guard()
             if any(h["identity"](p.lstat()) != identity or p.resolve(strict=True) != p for p, identity, _ in rows):
                 raise ValueError("dataset changed during preflight")
             for path, identity, blocks in rows:
@@ -497,7 +569,7 @@ def expired_optional_days(root, cutoff, h):
     return sorted(result)
 
 
-def recycle_pass(root, request, now, h):
+def recycle_pass(root, request, now, h, online=False):
     """One bounded pass; retain cumulative counters for the same request."""
     cutoff = dt.date.fromisoformat(request["date"])
     stamp = dt.datetime.fromisoformat(request["requested_at"])
@@ -505,8 +577,9 @@ def recycle_pass(root, request, now, h):
         raise ValueError("invalid recycle cutoff")
     if not 0 <= (now - stamp).total_seconds() <= 86400:
         raise ValueError("recycle request expired; submit again")
-    h["check_offline"](root / "run")
-    report = {"state": "RUNNING", "reclaimed_bytes": int(request.get("reclaimed_bytes", 0)),
+    if not online:
+        h["check_offline"](root / "run")
+    report = {"state": "RUNNING", "error": "", "reclaimed_bytes": int(request.get("reclaimed_bytes", 0)),
               "deleted_files": int(request.get("deleted_files", 0))}
     fs = os.statvfs(root)
     report["before_free_bytes"] = request.get("before_free_bytes", fs.f_bavail * fs.f_frsize)
@@ -520,22 +593,41 @@ def recycle_pass(root, request, now, h):
     try:
         optional = [row for row in expired_optional_days(root, cutoff, h)
                     if ":".join(row) not in held]
-        for scope, day in optional[:12]:
+        blocked = {}
+        if online:
+            for scope in sorted({scope for scope, _ in optional}):
+                try:
+                    online_optional_guard(root, scope, h)
+                except (OSError, ValueError) as exc:
+                    blocked[scope] = str(exc)[:180]
+        available = [row for row in optional if row[0] not in blocked]
+        for scope, day in available[:12]:
             try:
-                result = remove_optional_day(root, scope, day, now, h)
+                guard = (lambda scope=scope: online_optional_guard(root, scope, h)) if online else None
+                result = remove_optional_day(root, scope, day, now, h, guard=guard)
                 accumulate(result)
                 if result["state"] == "EXPIRY_FAILED":
                     report.update(state="FAILED", error=result.get("error", "optional deletion failed"))
                     break
             except (OSError, ValueError) as exc:
+                if online:
+                    try:
+                        online_optional_guard(root, scope, h)
+                    except (OSError, ValueError) as guard_error:
+                        blocked[scope] = str(guard_error)[:180]
+                        break
                 held.add(scope + ":" + day)
                 report["error"] = str(exc)[:300]
                 if len(held) >= 100:
                     report.update(state="FAILED", error="Too many held optional dates; inspect storage.")
                     break
         if report["state"] != "FAILED":
-            if len(optional) > 12:
+            if len(available) > 12:
                 report["state"] = "QUEUED"
+            elif online:
+                report["state"] = "WAITING_FOR_WRITERS" if blocked else "WAITING_FOR_STOP"
+                report["error"] = ("; ".join(blocked.values()) if blocked else
+                                   "Optional cleanup pass finished; candle cleanup still needs a stopped maintenance window.")
             else:
                 result = expiry_sweep(root, now, h, bulk_cutoff=cutoff)
                 accumulate(result)
@@ -556,7 +648,7 @@ def recycle_pass(root, request, now, h):
     return report
 
 
-def manual_remove_pass(root, now, h):
+def manual_remove_pass(root, now, h, online=False):
     # Supervisor already holds lifecycle lock. Reuse storage-days lock and
     # the same bounded expiry engine, restricted to exactly one selected day.
     path = root / "run/storage-manual-remove.json"
@@ -567,15 +659,20 @@ def manual_remove_pass(root, now, h):
         request = json.loads(read_small(path, h, 8192))
         if not isinstance(request, dict) or request.get("schema") != "QNEXT.STORAGE.MANUAL_REMOVE/1":
             raise ValueError("invalid manual removal request")
-        if request.get("state") != "QUEUED":
+        if request.get("state") not in ("QUEUED", "WAITING_FOR_WRITERS", "WAITING_FOR_STOP"):
             return False
         symbol, day = request.get("symbol"), request.get("date")
         scope = request.get("scope", "candles")
+        if online and scope != "recycle":
+            return False
+        if online and request.get("state") == "WAITING_FOR_STOP":
+            return False
         if scope == "recycle":
             try:
-                h["check_offline"](root / "run")
+                if not online:
+                    h["check_offline"](root / "run")
                 write_manual_report(path, {**request, "state": "RUNNING"})
-                result = recycle_pass(root, request, now, h)
+                result = recycle_pass(root, request, now, h, online=online)
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 result = {"state": "FAILED", "error": str(exc)[:500]}
             write_manual_report(path, {**request, **result, "checked_at": now.isoformat()})
@@ -732,6 +829,9 @@ def main():
     if status.is_symlink():
         raise ValueError("unsafe status file")
     now = dt.datetime.now(dt.timezone.utc)
+    if len(sys.argv) == 3 and str(binary) == "--manual-online":
+        manual_remove_pass(root, now, h, online=True)
+        return
     if manual_remove_pass(root, now, h):
         return
     previous = {}
