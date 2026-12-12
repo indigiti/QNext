@@ -136,7 +136,9 @@ jobs:
           orphan_pid=$!
           /bin/bash "$adopt_root/deploy/qnext-ops-user" status | grep -qx active
           test "$(cat "$adopt_root/run/market-core.pid")" = "$orphan_pid"
-          /bin/bash "$adopt_root/deploy/qnext-ops-user" stop | grep -qx stopped
+          control_output="$(/bin/bash "$adopt_root/deploy/qnext-ops-user" stop)"
+          grep -qx stopped <<< "$control_output"
+          grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
           if kill -0 "$orphan_pid" 2>/dev/null; then
             echo "adopted Market Core process was not stopped" >&2
             exit 1
@@ -191,7 +193,9 @@ jobs:
           export QNEXT_SHARED_UPSTOX=0
           # Simulate the currently deployed legacy fixed-name binary.
           install -m 0750 build/qnext-market-core "$runtime_root/bin/qnext-market-core"
-          /bin/bash "$runtime_root/deploy/qnext-ops-user" start | grep -qx active
+          control_output="$(/bin/bash "$runtime_root/deploy/qnext-ops-user" start)"
+          grep -qx active <<< "$control_output"
+          grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
           first_pid="$(cat "$runtime_root/run/market-core.pid")"
           curl --fail --silent --show-error --max-time 3 http://127.0.0.1:18080/health >/dev/null
 
@@ -260,7 +264,9 @@ jobs:
           test "$(cat "$runtime_root/run/market-core.pid")" != "$pool_pid"
           test "$(cat "$runtime_root/run/data-collector.pid")" = "$paper_pid"
 
-          /bin/bash "$runtime_root/deploy/qnext-ops-user" stop | grep -qx stopped
+          control_output="$(/bin/bash "$runtime_root/deploy/qnext-ops-user" stop)"
+          grep -qx stopped <<< "$control_output"
+          grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
           rm -rf "$runtime_root"
 
       - name: Assemble public/private release bundle
