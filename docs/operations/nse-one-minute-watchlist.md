@@ -66,7 +66,7 @@ through `active_markets` and should not be duplicated here.
   indices use provider OHLC as a **price-only** source; index historical
   volume is **not** treated as SYN+ futures volume.
 - Current and future candles are never synthesized. 5-second, 15-second,
-  30-second, and other timeframes are **not** fabricated for these symbols.
+  30-second and 1-second candles are **not** fabricated. Registered historical-only symbols can reconstruct complete intraday minute rollups through the shared chart-history reader from 1m data, preserving equity volume and leaving incomplete buckets absent. This adds no higher-timeframe files or new subscriptions; workspace timeframe availability is separately governed by its catalog controls.
 - `/api/v1/feed-status` includes `nse_1m` with mode,
   refresh interval, configured symbols, last attempt/success, source,
   missing/corrected/unchanged counts, and fetch error diagnostics.
