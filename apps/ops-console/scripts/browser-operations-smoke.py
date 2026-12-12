@@ -67,6 +67,21 @@ def main():
                         "actions_enabled": False, "manual_pending": True, "manual_remove": receipt,
                         "notice": "Fixture", "recycle_dispatch": {"state": "DISPATCHED",
                         "heartbeat_age_seconds": 10, "checked_at": stamp}}
+            elif name == "/storage-policy":
+                if request.method == "POST":
+                    assert request.post_data_json["expected_version"] == "policy-fixture"
+                    route.fulfill(status=409, json={"error": "Storage policy changed; reload before saving"})
+                    return
+                data = {"version": "policy-fixture", "actions_enabled": True, "maintenance": {},
+                        "policy": {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None,
+                                   "online_recycle_daily": False, "raw_capture": "off",
+                                   "option_sampling": "off", "archive_enabled": False,
+                                   "archive_after_days": 7, "research_auto_retire": False,
+                                   "chart_cleanup": "off", "chart_cleanup_run": "",
+                                   "log_rotation_enabled": True, "log_expiry_enabled": False,
+                                   "log_keep_days": 30, "quant_quarantine_days": None,
+                                   "lab_quarantine_days": None, "warning_percent": 80,
+                                   "critical_percent": 90}}
             elif name == "/config-snapshot":
                 data = {"config": {"timeframes": ["1m"], "nifty": {}, "synthetic": {}}, "version": "fixture"}
             elif name == "/active-markets":
@@ -113,6 +128,16 @@ def main():
                 expect(page.locator("#recycle-state")).to_have_text("Queued")
                 expect(page.locator("#recycle-storage")).to_be_disabled()
                 assert ("/storage-days/recycle", "POST") in calls
+                assert ("/service/stop", "POST") not in calls
+
+                verify = page.locator("#policy-verify")
+                # Reveal the existing advanced verification controls.
+                verify.evaluate("(el) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true; }")
+                expect(verify).to_be_enabled()
+                page.once("dialog", lambda dialog: dialog.accept())
+                verify.click()
+                expect(page.locator("#policy-message")).to_contain_text("Policy not confirmed saved")
+                assert ("/storage-policy", "POST") in calls
                 assert ("/service/stop", "POST") not in calls
 
                 for view in ["market", "directory", "providers", "symbols", "routing", "sessions",
