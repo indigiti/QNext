@@ -640,6 +640,14 @@ expect(!str_contains($diagnosticText, 'secret-value'), 'diagnostics should redac
 
 // Regression: an operator editing an older snapshot must not overwrite newer
 // scoped config changes, and successful revision-checked saves preserve them.
+$marketForm = $flatController->marketActivation();
+$flatController->saveActiveMarkets(['active' => ['NIFTY'], 'expected_version' => $marketForm['version']]);
+$rejected = false;
+try {
+    $flatController->saveActiveMarkets(['active' => ['SENSEX'], 'expected_version' => $marketForm['version']]);
+} catch (RuntimeException $error) { $rejected = str_contains($error->getMessage(), 'reload'); }
+expect($rejected && $flatController->marketActivation()['active'] === ['NIFTY'], 'stale market form must not overwrite a newer selection');
+$flatController->saveActiveMarkets(['active' => ['NIFTY', 'SENSEX']]);
 $before = $flatController->configSnapshot();
 $flatController->saveActiveMarkets(['active' => ['NIFTY']]);
 $after = $flatController->configSnapshot();
