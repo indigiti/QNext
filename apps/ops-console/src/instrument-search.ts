@@ -75,7 +75,7 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
   get('save').onclick = async () => {
     if (!config || busy || !dirty) return;
     busy = true; render();
-    try { config = await api.saveMinuteWatchlist(config, enabled.checked); dirty = false; status('Watchlist saved. Apply via System Health.'); }
+    try { config = await api.saveMinuteWatchlist(config, enabled.checked); dirty = false; status('Watchlist saved. Apply via System Health.'); panel.dispatchEvent(new Event('qnext-symbol-config-saved',{bubbles:true})); }
     catch (error) { status('Save unconfirmed: ' + (error as Error).message + '. Reload first.'); }
     finally { busy = false; render(); }
   };
