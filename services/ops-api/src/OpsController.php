@@ -426,6 +426,67 @@ final class OpsController
         return $this->managedDirectFeeds()->save($payload);
     }
 
+    private function minuteWatchlistSnapshot(array $config): array
+    {
+        return ['version' => $this->configVersion($config), 'enabled' => $config['nse_1m_enabled'] ?? null,
+            'symbols' => $config['nse_1m_symbols'] ?? [], 'max_symbols' => 12, 'activation' => 'restart_required'];
+    }
+
+    public function minuteWatchlist(): array
+    {
+        return $this->minuteWatchlistSnapshot($this->getConfig());
+    }
+
+    public function saveMinuteWatchlist(array $payload): array
+    {
+        return AtomicFile::withLock($this->config->configPath(), function () use ($payload): array {
+            $config = $this->readConfigUnlocked();
+            if (!is_string($payload['expected_version'] ?? null)
+                || !hash_equals($this->configVersion($config), $payload['expected_version'])) {
+                throw new RuntimeException('Market configuration changed; reload before saving');
+            }
+            $symbols = $payload['symbols'] ?? null;
+            if (!is_bool($payload['enabled'] ?? null) || !is_array($symbols) || !array_is_list($symbols) || count($symbols) > 12) {
+                throw new RuntimeException('Minute watchlist requires an enable setting and at most 12 symbols');
+            }
+            // Mirror Market Core validation, including the legacy core defaults.
+            $ids = []; $keys = [];
+            if (!empty($config['markets']) && is_array($config['markets'])) {
+                foreach ($config['markets'] as $market) {
+                    $ids[strtoupper((string) ($market['underlying']['instrument_id'] ?? ''))] = true;
+                    $keys[(string) ($market['underlying']['provider_key'] ?? '')] = true;
+                }
+            } else {
+                foreach (['BANKNIFTY' => 'Nifty Bank', 'MIDCPNIFTY' => 'NIFTY MID SELECT', 'FINNIFTY' => 'Nifty Fin Service'] as $ticker => $name) {
+                    $ids['NSE:' . $ticker] = true; $keys['NSE_INDEX|' . $name] = true;
+                }
+                $ids[strtoupper((string) ($config['nifty']['instrument_id'] ?? 'NSE:NIFTY50'))] = true;
+                $keys[(string) ($config['nifty']['provider_key'] ?? 'NSE_INDEX|Nifty 50')] = true;
+                $ids['BSE:SENSEX'] = $ids['BSE:BANKEX'] = true;
+                $keys['BSE_INDEX|SENSEX'] = $keys['BSE_INDEX|BANKEX'] = true;
+            }
+            $validated = [];
+            foreach ($symbols as $row) {
+                if (!is_array($row) || !is_string($row['symbol'] ?? null) || !is_string($row['name'] ?? null)
+                    || !is_string($row['provider_key'] ?? null)) throw new RuntimeException('Invalid minute symbol');
+                $symbol = strtoupper(trim($row['symbol']));
+                $name = trim($row['name']);
+                $key = trim($row['provider_key']);
+                if (!preg_match('/^[A-Z0-9_.&-]{1,32}$/D', $symbol) || $name === '' || strlen($name) > 120
+                    || !preg_match('/^NSE_(?:EQ|INDEX)\\|[^\\r\\n\\x00]{1,128}$/D', $key)
+                    || trim(explode('|', $key, 2)[1]) === '' || isset($ids['NSE:' . $symbol]) || isset($keys[$key])) {
+                    throw new RuntimeException('Invalid, duplicate or core minute-watchlist instrument');
+                }
+                $ids['NSE:' . $symbol] = $keys[$key] = true;
+                $validated[] = ['symbol' => $symbol, 'name' => $name, 'provider_key' => $key];
+            }
+            $config['nse_1m_symbols'] = $validated;
+            $config['nse_1m_enabled'] = $payload['enabled'];
+            AtomicFile::writeJson($this->config->configPath(), $config);
+            return $this->minuteWatchlistSnapshot($config);
+        });
+    }
+
     public function marketActivation(): array
     {
         $available = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX'];
