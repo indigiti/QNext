@@ -43,3 +43,11 @@ it('lists saved disabled symbols, and does not treat desired state as runtime re
   expect(rows.find(x=>x.name==='OKX:ETH-USDT-SWAP')).toMatchObject({state:'Configured',route:'direct-editor'});
   expect(rows.find(x=>x.name==='BSE:RELIANCE')).toMatchObject({state:'Configured',route:'minute-editor'});
 });
+
+it('keeps individually disabled Indian symbols visible independently of the global switch', () => {
+  const rows = configuredSymbolRows([],undefined,{version:'v',max_symbols:12,activation:'restart_required',enabled:true,symbols:[
+    {symbol:'RELIANCE',name:'NSE',provider_key:'NSE_EQ|123'},
+    {symbol:'RELIANCE',name:'BSE',provider_key:'BSE_EQ|123',disabled:true}]});
+  expect(rows.find(x=>x.name==='NSE:RELIANCE')?.detail).toBe('1m · Saved ON');
+  expect(rows.find(x=>x.name==='BSE:RELIANCE')?.detail).toBe('1m · Saved OFF');
+});

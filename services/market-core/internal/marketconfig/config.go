@@ -52,6 +52,7 @@ type NSEMinuteSymbol struct {
 	Symbol      string `json:"symbol"`
 	Name        string `json:"name"`
 	ProviderKey string `json:"provider_key"`
+	Disabled    bool   `json:"disabled,omitempty"`
 }
 
 // An explicit host disable is a safety override. Otherwise the operator's
@@ -65,6 +66,21 @@ func (c Config) MinuteWatchlistEnabled(host string) bool {
 		return *c.NSEMinuteEnabled
 	}
 	return host == "1"
+}
+
+// ActiveMinuteSymbols is the shared startup selection for registration and
+// polling. Legacy rows without disabled retain their existing behavior.
+func (c Config) ActiveMinuteSymbols(host string) []NSEMinuteSymbol {
+	if !c.MinuteWatchlistEnabled(host) {
+		return nil
+	}
+	var active []NSEMinuteSymbol
+	for _, item := range c.NSEOneMinute {
+		if !item.Disabled {
+			active = append(active, item)
+		}
+	}
+	return active
 }
 
 // Exchange comes from the validated provider key, never from the ticker.

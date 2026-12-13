@@ -468,7 +468,8 @@ final class OpsController
             $validated = [];
             foreach ($symbols as $row) {
                 if (!is_array($row) || !is_string($row['symbol'] ?? null) || !is_string($row['name'] ?? null)
-                    || !is_string($row['provider_key'] ?? null)) throw new RuntimeException('Invalid minute symbol');
+                    || !is_string($row['provider_key'] ?? null)
+                    || (array_key_exists('disabled', $row) && !is_bool($row['disabled']))) throw new RuntimeException('Invalid minute symbol');
                 $symbol = strtoupper(trim($row['symbol']));
                 $name = trim($row['name']);
                 $key = trim($row['provider_key']);
@@ -479,7 +480,8 @@ final class OpsController
                     throw new RuntimeException('Invalid, duplicate or core minute-watchlist instrument');
                 }
                 $ids[$id] = $keys[$key] = true;
-                $validated[] = ['symbol' => $symbol, 'name' => $name, 'provider_key' => $key];
+                $validated[] = ['symbol' => $symbol, 'name' => $name, 'provider_key' => $key]
+                    + (!empty($row['disabled']) ? ['disabled' => true] : []);
             }
             $config['nse_1m_symbols'] = $validated;
             $config['nse_1m_enabled'] = $payload['enabled'];

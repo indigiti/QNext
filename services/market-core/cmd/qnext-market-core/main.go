@@ -229,15 +229,19 @@ func main() {
 	// Explicit NSE one-minute symbols use historical polling rather than
 	// joining index options/futures subscriptions. Disabled by default.
 	var nseMinuteSync *upstox.NSEMinuteSync
-	if config != nil && len(config.NSEOneMinute) > 0 && config.MinuteWatchlistEnabled(os.Getenv("QNEXT_NSE_1M_SYNC")) {
+	var minuteSymbols []marketconfig.NSEMinuteSymbol
+	if config != nil {
+		minuteSymbols = config.ActiveMinuteSymbols(os.Getenv("QNEXT_NSE_1M_SYNC"))
+	}
+	if len(minuteSymbols) > 0 {
 		nseMinuteSync = &upstox.NSEMinuteSync{
 			Client:  upstox.HistoricalRangeClient{Intraday: upstox.IntradayClient{}, MarketTimezone: "Asia/Kolkata"},
 			History: store, Resync: broker,
 			AccessToken: accessToken,
-			Symbols:     append([]marketconfig.NSEMinuteSymbol(nil), config.NSEOneMinute...),
+			Symbols:     minuteSymbols,
 			Interval:    5 * time.Minute,
 		}
-		log.Printf("NSE/BSE 1m historical watchlist enabled: %d instruments, 5m refresh, no live equity WS subscriptions", len(config.NSEOneMinute))
+		log.Printf("NSE/BSE 1m historical watchlist enabled: %d instruments, 5m refresh, no live equity WS subscriptions", len(minuteSymbols))
 	}
 
 	var historicalRepairer *upstox.HistoricalRepairer
@@ -662,8 +666,8 @@ func buildRegistry(config *marketconfig.Config) (*symbol.Registry, error) {
 	// Historical NSE 1m symbols appear in QNext's normal symbol search, but
 	// do not enter the synthetic assembler, futures proxy, or Upstox live
 	// WebSocket subscription demand. Their minute bars are restored separately.
-	if config != nil && config.MinuteWatchlistEnabled(os.Getenv("QNEXT_NSE_1M_SYNC")) {
-		for _, entry := range config.NSEOneMinute {
+	if config != nil {
+		for _, entry := range config.ActiveMinuteSymbols(os.Getenv("QNEXT_NSE_1M_SYNC")) {
 			assetClass := "EQUITY"
 			if entry.IsIndex() {
 				assetClass = "INDEX"
