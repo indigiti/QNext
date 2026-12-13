@@ -52,7 +52,7 @@ type DerivedReader struct {
 	indianPartialIDs  map[string]bool
 	mu                sync.Mutex
 	buildKey          derivedDayKey
-	buildDone      chan struct{}
+	buildDone         chan struct{}
 	cache             map[derivedDayKey]derivedDay
 	cachedBars        int
 	hits              atomic.Uint64
