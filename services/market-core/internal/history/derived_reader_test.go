@@ -725,3 +725,34 @@ func TestLiveDurableSourceSharedAcrossTargetsAndCorrections(t *testing.T) {
 		t.Fatalf("live source not invalidated: %+v", stats)
 	}
 }
+
+func TestRecentDerivedRangePagesOlderCanonicalHistory(t *testing.T) {
+	store := New(t.TempDir())
+	// More than 30 partitions apart; only the two populated days should
+	// contribute. Wide requests must not silently lose older derived bars.
+	older := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	newer := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, older, -1)
+	derivedFixture(t, store, newer, -1)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	bars, err := reader.LoadRecentRange(derivedFixtureID, "5m", older, newer.Add(24*time.Hour), 80)
+	if err != nil || len(bars) != 80 {
+		t.Fatalf("paged history: %d %v", len(bars), err)
+	}
+	if !bars[0].OpenTime.Before(newer) || bars[4].OpenTime.After(newer) || bars[5].OpenTime.Before(newer) {
+		t.Fatalf("older canonical partition not preserved: %s %s %s", bars[0].OpenTime, bars[4].OpenTime, bars[5].OpenTime)
+	}
+	for i := 1; i < len(bars); i++ {
+		if !bars[i].OpenTime.After(bars[i-1].OpenTime) {
+			t.Fatal("paged history is not strictly chronological")
+		}
+	}
+	// A narrow limit needs only the newest page, not the corrupt older day.
+	if err := os.WriteFile(store.dayPath(derivedFixtureID, "1m", older), []byte("bad\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	bars, err = reader.LoadRecentRange(derivedFixtureID, "5m", older, newer.Add(24*time.Hour), 5)
+	if err != nil || len(bars) != 5 || bars[0].OpenTime.Before(newer) {
+		t.Fatalf("newest limited range scanned unnecessary older files: %d %v", len(bars), err)
+	}
+}

@@ -362,12 +362,16 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	bars, err := s.chartHistory().LoadRange(
-		instrumentID,
-		timeframe,
-		time.UnixMilli(fromMS).UTC(),
-		time.UnixMilli(toMS).UTC(),
-	)
+	history := s.chartHistory()
+	var bars []domain.Bar
+	var err error
+	if recent, ok := history.(interface {
+		LoadRecentRange(string, string, time.Time, time.Time, int) ([]domain.Bar, error)
+	}); ok && limit > 0 {
+		bars, err = recent.LoadRecentRange(instrumentID, timeframe, fromTime, toTime, limit)
+	} else {
+		bars, err = history.LoadRange(instrumentID, timeframe, fromTime, toTime)
+	}
 	if err != nil {
 		if errors.Is(err, domain.ErrDerivedHistoryUnavailable) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "derived_history_unavailable"})

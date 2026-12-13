@@ -176,6 +176,38 @@ func (r *DerivedReader) Stats() DerivedStats {
 		SourceHits: r.sourceHits.Load(), SourceLoads: r.sourceLoads.Load(), SourceBars: len(r.source.bars)}
 }
 
+// LoadRecentRange serves limited chart history from newest to oldest, with
+// bounded per-page reconstruction. Never silently omit older canonical-only
+// partitions merely because the requested window exceeds 30 UTC days.
+// The caller enforces the public timeframe-specific range limit.
+func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, limit int) ([]domain.Bar, error) {
+	if limit <= 0 || limit > 5000 || from.IsZero() || to.IsZero() || !from.Before(to) {
+		return r.LoadRange(id, target, from, to)
+	}
+	// Newest pages first: avoid reconstructing years of unused history.
+	var result []domain.Bar
+	for end := to.UTC(); end.After(from); {
+		start := end.Add(-time.Nanosecond).Truncate(24 * time.Hour).AddDate(0, 0, -6)
+		if start.Before(from) {
+			start = from
+		}
+		page, err := r.LoadRange(id, target, start, end)
+		if err != nil {
+			return nil, err
+		}
+		need := limit - len(result)
+		if len(page) > need {
+			page = page[len(page)-need:]
+		}
+		result = append(page, result...)
+		if len(result) >= limit {
+			break
+		}
+		end = start
+	}
+	return result, nil
+}
+
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
 	if from.IsZero() || to.IsZero() || !from.Before(to) || r.resolve == nil || r.reconstruct == nil {
 		return r.store.LoadRange(id, target, from, to)
