@@ -488,6 +488,50 @@ ensure_permanent_recording() {
   [[ -f "$marker" && ! -L "$marker" ]]
 }
 
+# Managed deployment is the activation boundary. A verified permanent marker
+# and shared ownership authorize only individually proven new derived finals;
+# no historical deletion, provider change or journal device is implied.
+configure_managed_storage_profile() {
+  local marker="$PRIVATE_ROOT/config/canonical-candles-permanent"
+  local default_omission=0
+  if [[ -f "$marker" && ! -L "$marker" && ! -L "$PRIVATE_ROOT/config" ]] &&
+     [[ "$(cat "$marker")" == "PERMANENT CANONICAL HISTORY/1" ]] &&
+     [[ "$QNEXT_SHARED_UPSTOX" == "1" && "${QNEXT_DIRECT_CANONICAL_ONLY:-0}" != "1" ]]; then
+    default_omission=1
+  fi
+  export QNEXT_PERMANENT_DEPENDENCY_OMISSION="${QNEXT_PERMANENT_DEPENDENCY_OMISSION:-$default_omission}"
+  case "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" in
+    0) ;;
+    1)
+      if [[ "$default_omission" != "1" ]]; then
+        echo "Canonical persistence held: verified marker and shared ownership required" >&2
+        return 2
+      fi
+      # Stable on every reconcile. Store writes only current-day proof lanes,
+      # so an older marker date cannot authorize retrospective deletion.
+      export QNEXT_PERMANENT_DEPENDENCY_FROM_UTC="${QNEXT_PERMANENT_DEPENDENCY_FROM_UTC:-$(date -u -r "$marker" +%F)}"
+      if [[ ! "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+         [[ "$(date -u -d "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" +%F 2>/dev/null)" != "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" ]]; then
+        echo "Invalid canonical persistence UTC cutover" >&2
+        return 2
+      fi
+      ;;
+    *) echo "QNEXT_PERMANENT_DEPENDENCY_OMISSION must be 0 or 1" >&2; return 2 ;;
+  esac
+  export QNEXT_BOUNDED_CURRENT_DAY_CACHE="${QNEXT_BOUNDED_CURRENT_DAY_CACHE:-1}"
+  case "$QNEXT_BOUNDED_CURRENT_DAY_CACHE" in
+    0|1) ;;
+    *) echo "QNEXT_BOUNDED_CURRENT_DAY_CACHE must be 0 or 1" >&2; return 2 ;;
+  esac
+}
+
+managed_storage_profile_identity() {
+  # Non-secret policy values only. Do not place credentials or paths in receipts.
+  printf '%s\n' "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" "${QNEXT_PERMANENT_DEPENDENCY_FROM_UTC:-}" \
+    "$QNEXT_BOUNDED_CURRENT_DAY_CACHE" "${QNEXT_CALENDAR_DERIVED_READS:-1}" |
+    sha256sum | cut -d ' ' -f1
+}
+
 start_service() {
   BINARY="$(resolve_binary || true)"
   load_runtime_environment || return 2
@@ -499,6 +543,25 @@ start_service() {
     return 4
   fi
   ensure_permanent_recording || return 4
+  configure_managed_storage_profile || return 4
+
+  # An already running core must actually load the selected profile. Do
+  # not force-kill for this transition: preserve queued finals and journal.
+  local storage_profile previous_storage_profile=""
+  storage_profile="$(managed_storage_profile_identity)" || return 4
+  [[ "$storage_profile" =~ ^[a-f0-9]{64}$ ]] || return 4
+  if [[ -f "$PRIVATE_ROOT/run/storage-profile.loaded" && ! -L "$PRIVATE_ROOT/run/storage-profile.loaded" ]]; then
+    previous_storage_profile="$(cat "$PRIVATE_ROOT/run/storage-profile.loaded")"
+  fi
+  if [[ "$storage_profile" != "$previous_storage_profile" ]] && is_running; then
+    collector_running || true
+    stop_for_permanent_recording "$(read_collector_pid || true)" qnext-data-collector || return 4
+    stop_for_permanent_recording "$(read_pid || true)" qnext-market-core || return 4
+    if is_running || collector_running || market_healthy; then
+      echo "Storage profile held: previous writer still active" >&2
+      return 4
+    fi
+  fi
 
   # Switching transport ownership must restart both processes before either
   # new owner can write research history. Absent marker means legacy mode.
@@ -568,6 +631,11 @@ start_service() {
 
   printf '%s\n' "$shared_mode" > "$PRIVATE_ROOT/run/shared-upstox.mode"
   printf '%s\n' "$pool_policy" > "$PRIVATE_ROOT/run/upstox-pool.policy"
+  local profile_receipt
+  profile_receipt="$(mktemp "$PRIVATE_ROOT/run/.storage-profile-XXXXXX")" || return 4
+  printf '%s\n' "$storage_profile" > "$profile_receipt"
+  chmod 0640 "$profile_receipt"
+  mv -f "$profile_receipt" "$PRIVATE_ROOT/run/storage-profile.loaded"
   printf '%s Upstox transport mode=%s\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" "$shared_mode" >>"$LOG_FILE"
   if ! start_collector; then
     echo "QNext Data Collector is unavailable; Market Core remains active" >>"$COLLECTOR_LOG_FILE"
