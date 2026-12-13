@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -51,6 +53,50 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual(marker.read_bytes(), b"PERMANENT CANONICAL HISTORY/1\n")
         self.assertEqual(retirement.activate_permanent_history(self.root, self.h, True)["state"], "ALREADY_PROTECTED")
         self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_supervisor_activation_preserves_running_intent_and_checks_owner(self):
+        run = self.root / "run"
+        desired = run / "desired-state"
+        desired.write_text("running\n")
+        lock = run / "supervisor.lock"
+        lock.mkdir()
+        owner = lock / "pid"
+        owner.write_text("1\n")
+        marker = self.root / "config/canonical-candles-permanent"
+        with self.assertRaises(ValueError):
+            retirement.activate_permanent_history(self.root, self.h, False, supervisor_owned=True)
+        owner.write_text(str(os.getppid()) + "\n")
+        pid = run / "data-collector.pid"
+        pid.write_text(str(os.getpid()))
+        with self.assertRaises(ValueError):
+            retirement.activate_permanent_history(self.root, self.h, False, supervisor_owned=True)
+        self.assertFalse(marker.exists())
+        pid.unlink()
+        result = retirement.activate_permanent_history(self.root, self.h, False, supervisor_owned=True)
+        self.assertEqual(result["state"], "PROTECTED")
+        self.assertEqual(desired.read_text(), "running\n")
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_deployed_supervisor_activates_before_stopped_maintenance(self):
+        deploy = self.root / "deploy"
+        deploy.mkdir()
+        repo = Path(__file__).resolve().parents[2]
+        for source, target in (
+            (repo / "deploy/qnext-ops-user", "qnext-ops-user"),
+            (repo / "scripts/diagnostics/qnext_candle_retirement.py", "qnext-candle-retirement"),
+            (repo / "scripts/diagnostics/qnext_research_archive.py", "qnext-research-archive"),
+        ):
+            shutil.copyfile(source, deploy / target)
+        env = {**os.environ, "QNEXT_PRIVATE_ROOT": str(self.root),
+               "QNEXT_MARKET_CORE_URL": "http://127.0.0.1:1"}
+        for _ in range(2):
+            result = subprocess.run(["/bin/bash", str(deploy / "qnext-ops-user"), "reconcile"],
+                                    env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(retirement.permanent_market_history(self.root))
+            self.assertEqual(self.source.read_bytes(), self.raw)
+            self.assertEqual((self.root / "run/desired-state").read_text(), "stopped")
+        self.assertFalse((self.root / "run/supervisor.lock").exists())
 
     def test_permanent_history_permission_failure_holds_cleanup(self):
         with patch.object(Path, "lstat", side_effect=PermissionError("fixture")):

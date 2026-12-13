@@ -103,14 +103,21 @@ jobs:
           cron_root="$(mktemp -d)"
           mkdir -p "$cron_root/private/deploy"
           install -m 0640 deploy/qnext-ops-user "$cron_root/private/deploy/qnext-ops-user"
+          mkdir -p "$cron_root/deploy"
+          install -m 0750 scripts/diagnostics/qnext_candle_retirement.py "$cron_root/deploy"/qnext-candle-retirement
+          install -m 0750 scripts/diagnostics/qnext_research_archive.py "$cron_root/deploy"/qnext-research-archive
           /bin/bash "$cron_root/private/deploy/qnext-ops-user" reconcile
           test -s "$cron_root/run/cron-heartbeat"
+          test -f "$cron_root/config/canonical-candles-permanent"
           test "$(tr -d '\r\n' < "$cron_root/run/desired-state")" = "stopped"
           rm -rf "$cron_root"
 
           flat_root="$(mktemp -d)"
           mkdir -p "$flat_root/deploy" "$flat_root/bin"
           install -m 0640 deploy/qnext-ops-user "$flat_root/deploy/qnext-ops-user"
+          mkdir -p "$flat_root/deploy"
+          install -m 0750 scripts/diagnostics/qnext_candle_retirement.py "$flat_root/deploy"/qnext-candle-retirement
+          install -m 0750 scripts/diagnostics/qnext_research_archive.py "$flat_root/deploy"/qnext-research-archive
           touch "$flat_root/bin/qnext-market-core"
           /bin/bash "$flat_root/deploy/qnext-ops-user" reconcile
           test -s "$flat_root/run/cron-heartbeat"
@@ -187,6 +194,9 @@ jobs:
           runtime_root="$(mktemp -d)"
           mkdir -p "$runtime_root/deploy" "$runtime_root/bin"
           install -m 0750 deploy/qnext-ops-user "$runtime_root/deploy/qnext-ops-user"
+          mkdir -p "$runtime_root/deploy"
+          install -m 0750 scripts/diagnostics/qnext_candle_retirement.py "$runtime_root/deploy"/qnext-candle-retirement
+          install -m 0750 scripts/diagnostics/qnext_research_archive.py "$runtime_root/deploy"/qnext-research-archive
 
           # This section certifies the independent legacy collector contract.
           # Shared ownership is tested separately below.
@@ -196,6 +206,7 @@ jobs:
           control_output="$(/bin/bash "$runtime_root/deploy/qnext-ops-user" start)"
           grep -qx active <<< "$control_output"
           grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
+          test -f "$runtime_root/config/canonical-candles-permanent"
           first_pid="$(cat "$runtime_root/run/market-core.pid")"
           curl --fail --silent --show-error --max-time 3 http://127.0.0.1:18080/health >/dev/null
 
