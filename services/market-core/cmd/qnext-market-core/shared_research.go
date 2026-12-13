@@ -46,6 +46,14 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return errors.New("shared research strike wings are invalid")
 	}
 
+	var compactJournalFrom time.Time
+	if value := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_COMPACT_JOURNAL_FROM_UTC")); value != "" {
+		parsed, err := time.Parse("2006-01-02", value)
+		if err != nil {
+			return errors.New("invalid compact SYN+ journal UTC date")
+		}
+		compactJournalFrom = parsed
+	}
 	root := env("QNEXT_STORAGE_ROOT", "./storage")
 	canonicalMode, parallelWrites, err := sharedResearchModes(os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE"), os.Getenv("QNEXT_RESEARCH_PARALLEL_WRITES"))
 	if err != nil {
@@ -93,6 +101,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
 		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
 		ChartTimeframes:        chartTimeframes,
+		CompactJournalFrom:     compactJournalFrom,
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {
@@ -134,6 +143,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["parallel_boundary_writes"] = parallelWrites
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
+		status["compact_journal_from_utc"] = compactJournalFrom
 		return status
 	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {

@@ -479,3 +479,37 @@ func TestDerivedDecodedBudgetIncludesGzipAndPlainOverlay(t *testing.T) {
 		t.Fatal("bounded read followed retired source")
 	}
 }
+
+func TestIndianReadPreviewPreservesMixedHistoryAndGaps(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	end := day.AddDate(0, 0, 1)
+	derivedFixture(t, store, day, 1)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if err := reader.EnableIndianPartialTargetsFrom(day, map[string]bool{derivedFixtureID: true}); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(bars) != 74 {
+		t.Fatalf("complete independent buckets not recovered: %d %v", len(bars), err)
+	}
+	persisted := bars[0]
+	persisted.Volume = 99
+	persisted.Revision = 2
+	persisted.Corrected = true
+	if err := store.AppendBar(persisted); err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(mixed) != 74 || mixed[0].Volume != 99 || mixed[0].Revision != 2 {
+		t.Fatal("mixed history lost persisted authority or complete buckets")
+	}
+	legacy := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	old, err := legacy.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(old) != 1 || old[0].Volume != 99 {
+		t.Fatal("legacy reader contract changed")
+	}
+	if err := reader.EnableIndianPartialTargetsFrom(day.Add(time.Minute), map[string]bool{derivedFixtureID: true}); err == nil {
+		t.Fatal("intraday cutover accepted")
+	}
+}

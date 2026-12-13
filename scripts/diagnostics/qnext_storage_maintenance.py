@@ -654,14 +654,19 @@ def chart_cleanup(root, p, now, binary, helpers):
         report = dict(run=run_id, mode=mode, state="RUNNING", cursor="", scanned=0,
                       verified=0, held=0, verified_bytes=0, reclaimed_bytes=0,
                       before_free_bytes=os.statvfs(root).f_bavail * os.statvfs(root).f_frsize)
-    if report.get("state") == "COMPLETE":
+    if report.get("state") in ("COMPLETE", "COMPLETE_WITH_HELD", "NO_ELIGIBLE_DATA"):
+        # Normalize legacy terminal reports that incorrectly hid held files.
+        state = "COMPLETE_WITH_HELD" if report.get("held", 0) else ("COMPLETE" if report.get("scanned", 0) else "NO_ELIGIBLE_DATA")
+        if state != report["state"]:
+            report["state"] = state
+            atomic_report_named(root, report, status.name)
         return
     rows = candidates(root, p, now, helpers)
     remaining = [r for r in rows if r[0] + r[1] > report["cursor"]]
     report["remaining"] = len(remaining)
     report["checked_at"] = now.isoformat()
     if not remaining:
-        report["state"] = "COMPLETE"
+        report["state"] = "COMPLETE_WITH_HELD" if report["held"] else ("COMPLETE" if report["scanned"] else "NO_ELIGIBLE_DATA")
     atomic_report_named(root, report, status.name)
     if not remaining:
         return
@@ -710,7 +715,7 @@ def chart_cleanup(root, p, now, binary, helpers):
         report["remaining"] -= 1
         report["after_free_bytes"] = os.statvfs(root).f_bavail * os.statvfs(root).f_frsize
         if not report["remaining"]:
-            report["state"] = "COMPLETE"
+            report["state"] = "COMPLETE_WITH_HELD" if report["held"] else "COMPLETE"
         atomic_report_named(root, report, status.name)
 
 
@@ -739,7 +744,7 @@ def main():
                 chart_cleanup(root, p, now, args.market_core, helpers)
                 with helpers["regular_open"](root / "run/chart-cleanup.json") as handle:
                     progress = json.loads(handle.read(65536))
-                if progress.get("state") == "COMPLETE" or time.monotonic() - started > 25 or policy(root) != p:
+                if progress.get("state") in ("COMPLETE", "COMPLETE_WITH_HELD", "NO_ELIGIBLE_DATA") or time.monotonic() - started > 25 or policy(root) != p:
                     break
             return 0
         if args.action == "audit-research-day":
