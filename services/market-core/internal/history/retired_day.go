@@ -84,15 +84,18 @@ func readSmallHistoryFile(path string, max int64) ([]byte, error) {
 // read the immutable backup instead. A missing or corrupt backup is an error,
 // never a silently missing day. The caller merges later local corrections.
 func (s *Store) readRetiredDay(id, target string, day time.Time, path string) (map[string]domain.Bar, error) {
-	raw, err := readSmallHistoryFile(path+".ref", maxRetiredReferenceBytes)
+	raw, err := readHistoryReference(path + ".ref")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if isLiveDependencyReference(raw) {
+		return s.readLiveDependencyDay(id, target, day, raw)
+	}
 	var ref retiredDayReference
-	if err := json.Unmarshal(raw, &ref); err != nil || ref.Schema != retiredDaySchema ||
+	if len(raw) > maxRetiredReferenceBytes || json.Unmarshal(raw, &ref) != nil || ref.Schema != retiredDaySchema ||
 		ref.Bytes <= 0 || ref.Bytes > 32*1024*1024 || !validHistoryDigest(ref.SHA256) ||
 		!validHistoryDigest(ref.BarsSHA256) {
 		return nil, errors.New("invalid retired history reference")

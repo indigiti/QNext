@@ -163,8 +163,12 @@ func (s *Store) ResolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, resolve HistoricalSourceResolver,
 	reconstruct HistoricalReconstructor, acquireRetention bool) ([]domain.Bar, error) {
 	day, err := time.Parse("2006-01-02", proof.Day)
-	if s == nil || err != nil || resolve == nil || reconstruct == nil || proof.Schema != dependencySchema ||
-		proof.Instrument == "" || proof.Calendar != marketcalendar.PolicyFingerprint() ||
+	live := proof.Schema == liveDependencySchema
+	if live {
+		resolve, reconstruct = liveDependencySource, reconstructLiveDependency
+	}
+	if s == nil || err != nil || resolve == nil || reconstruct == nil || (!live && proof.Schema != dependencySchema) ||
+		proof.Instrument == "" || (!live && proof.Calendar != marketcalendar.PolicyFingerprint()) ||
 		len(proof.Buckets) == 0 || len(proof.Buckets) > 17280 {
 		return nil, errors.New("invalid canonical dependency manifest")
 	}
@@ -206,7 +210,7 @@ func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 	if !ok {
 		return nil, errors.New("canonical dependency source unavailable")
 	}
-	found, err := s.readDependencyRevisions(path, proof.Instrument, tf, wanted)
+	found, err := s.readDependencyRevisions(path, proof.Instrument, tf, wanted, live)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +228,9 @@ func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 			return nil, err
 		}
 		digest, err := HistoryBarsDigest(children)
+		if live {
+			digest, err = liveSourceDigest(children)
+		}
 		if err != nil || digest != b.SourceHash {
 			return nil, errors.New("canonical dependency source checksum mismatch")
 		}
@@ -239,13 +246,13 @@ func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 		result = append(result, bars[0])
 	}
 	after, ok := derivedSourceFiles(path)
-	if !ok || !before.equal(after) || proof.Calendar != marketcalendar.PolicyFingerprint() {
+	if !ok || !before.equal(after) || (!live && proof.Calendar != marketcalendar.PolicyFingerprint()) {
 		return nil, errors.New("canonical dependency changed during recovery")
 	}
 	return result, nil
 }
 
-func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]uint32) (map[int64]domain.Bar, error) {
+func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]uint32, live bool) (map[int64]domain.Bar, error) {
 	lock := s.diskLock(path)
 	lock.Lock()
 	defer lock.Unlock()
@@ -297,7 +304,11 @@ func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]ui
 				}
 				bar := record.toBar()
 				if prior, exists := found[record.OpenTimeMS]; exists && prior != bar {
-					return fmt.Errorf("ambiguous canonical revision at %d", record.OpenTimeMS)
+					// Idempotent retries may differ only in persistence timestamps.
+					// Live proofs bind the semantic payload, not those timestamps.
+					if !live || liveSourceBar(prior) != liveSourceBar(bar) {
+						return fmt.Errorf("ambiguous canonical revision at %d", record.OpenTimeMS)
+					}
 				}
 				found[record.OpenTimeMS] = bar
 			}
