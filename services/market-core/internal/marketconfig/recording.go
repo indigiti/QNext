@@ -63,3 +63,28 @@ func (c Config) RecordingTimeframes(id string, frames []string) []string {
 	}
 	return append([]string(nil), frames...)
 }
+
+// WithCanonicalRecordingProfile explicitly adds all canonical recording
+// lanes without changing the chart selection or per-instrument 1s exclusions.
+// Historical-only watchlist instruments still use their separate minute path.
+func (c Config) WithCanonicalRecordingProfile() (Config, error) {
+	frames := make([]string, 0, len(c.Timeframes)+3)
+	frames = append(frames, c.Timeframes...)
+	for _, required := range []string{"1s", "5s", "1m"} {
+		found := false
+		for _, tf := range frames {
+			if tf == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			frames = append(frames, required)
+		}
+	}
+	c.Timeframes = frames
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}

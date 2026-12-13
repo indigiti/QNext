@@ -49,6 +49,14 @@ type HistoricalRepairStore interface {
 	AppendBar(domain.Bar) error
 }
 
+// Batch-capable history implementations acknowledge bounded same-partition
+// writes durably. Legacy readers/writers keep the single-record path.
+type historicalRepairBatchWriter interface {
+	AppendRecoveryBatch([]domain.Bar) error
+}
+
+const historicalRepairBatchLimit = 128
+
 type HistoricalRepairResync interface {
 	PublishResync(instrumentID, timeframe, reason string)
 }
@@ -511,6 +519,53 @@ func (r *HistoricalRepairer) repairBarsWithVolumePolicy(
 	}
 
 	changed := false
+	batchWriter, canBatch := r.History.(historicalRepairBatchWriter)
+	var pending []domain.Bar
+	var missing, corrected uint64
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if err := batchWriter.AppendRecoveryBatch(pending); err != nil {
+			return err
+		}
+		counts.Missing += missing
+		counts.Corrected += corrected
+		changed = true
+		pending = pending[:0]
+		missing, corrected = 0, 0
+		return nil
+	}
+	write := func(bar domain.Bar, correction bool) error {
+		if !canBatch {
+			if err := r.History.AppendBar(bar); err != nil {
+				return err
+			}
+			if correction {
+				counts.Corrected++
+			} else {
+				counts.Missing++
+			}
+			changed = true
+			return nil
+		}
+		if len(pending) > 0 {
+			first := pending[0]
+			if len(pending) == historicalRepairBatchLimit || first.InstrumentID != bar.InstrumentID ||
+				first.Timeframe != bar.Timeframe || !first.OpenTime.UTC().Truncate(24*time.Hour).Equal(bar.OpenTime.UTC().Truncate(24*time.Hour)) {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		pending = append(pending, bar)
+		if correction {
+			corrected++
+		} else {
+			missing++
+		}
+		return nil
+	}
 	for _, candidate := range filtered {
 		previous, ok := byOpen[candidate.OpenTime.UnixMilli()]
 		if cashIndexPriceOnly {
@@ -518,6 +573,7 @@ func (r *HistoricalRepairer) repairBarsWithVolumePolicy(
 			// index candle volume. Missing proxy data stays zero/unknown;
 			// an index history response must not invent volume.
 			candidate.Volume = 0
+			candidate.VolumeSource, candidate.VolumeStatus = "", "UNKNOWN"
 			if ok {
 				candidate.Volume = previous.Volume
 				candidate.VolumeSource = previous.VolumeSource
@@ -528,12 +584,10 @@ func (r *HistoricalRepairer) repairBarsWithVolumePolicy(
 			candidate.Revision = 0
 			candidate.Recovered = true
 			candidate.Quality = domain.QualityRecovered
-			if err := r.History.AppendBar(candidate); err != nil {
+			if err := write(candidate, false); err != nil {
 				return counts, changed, err
 			}
 			byOpen[candidate.OpenTime.UnixMilli()] = candidate
-			counts.Missing++
-			changed = true
 			continue
 		}
 
@@ -550,12 +604,13 @@ func (r *HistoricalRepairer) repairBarsWithVolumePolicy(
 		if r.Now != nil {
 			candidate.CorrectedAt = r.Now().UTC()
 		}
-		if err := r.History.AppendBar(candidate); err != nil {
+		if err := write(candidate, true); err != nil {
 			return counts, changed, err
 		}
 		byOpen[candidate.OpenTime.UnixMilli()] = candidate
-		counts.Corrected++
-		changed = true
+	}
+	if err := flush(); err != nil {
+		return counts, changed, err
 	}
 	return counts, changed, nil
 }
@@ -702,6 +757,7 @@ func aggregateMinuteBars(
 			volume += bar.Volume
 		}
 
+		volumeSource, volumeStatus := historicalVolumeProvenance(group.bars)
 		result = append(result, domain.Bar{
 			InstrumentID:        first.InstrumentID,
 			Timeframe:           timeframe,
@@ -712,6 +768,8 @@ func aggregateMinuteBars(
 			Low:                 low,
 			Close:               last.Close,
 			Volume:              volume,
+			VolumeSource:        volumeSource,
+			VolumeStatus:        volumeStatus,
 			Final:               true,
 			AuthorityProvider:   ProviderName,
 			Quality:             domain.QualityRecovered,
@@ -956,12 +1014,36 @@ func aggregateBarGroup(
 	}
 }
 
+// Preserve explicit provenance only when the contributing volume units agree.
+// Zero-volume children without a source do not establish a competing unit.
+func historicalVolumeProvenance(bars []domain.Bar) (string, string) {
+	var source, status string
+	for _, bar := range bars {
+		if bar.VolumeSource == "" {
+			if bar.Volume != 0 {
+				return "", "UNKNOWN"
+			}
+			continue
+		}
+		if source == "" {
+			source, status = bar.VolumeSource, bar.VolumeStatus
+		} else if source != bar.VolumeSource || status != bar.VolumeStatus {
+			return "", "UNKNOWN"
+		}
+	}
+	if source == "" {
+		return "", "UNKNOWN"
+	}
+	return source, status
+}
+
 func sameHistoricalBar(a, b domain.Bar) bool {
 	return closeFloat(a.Open, b.Open) &&
 		closeFloat(a.High, b.High) &&
 		closeFloat(a.Low, b.Low) &&
 		closeFloat(a.Close, b.Close) &&
 		closeFloat(a.Volume, b.Volume) &&
+		(b.VolumeSource == "" || (a.VolumeSource == b.VolumeSource && a.VolumeStatus == b.VolumeStatus)) &&
 		a.Final == b.Final
 }
 

@@ -52,3 +52,11 @@ The opt-in `QNEXT_CANONICAL_SECOND_ROLLUP_PREVIEW=1` routes 10s and 45s formatio
 The derived reader now obtains its persisted target snapshot after bounded source reconstruction and rechecks target authorization once per UTC day during the merge. A target repair committed during reconstruction therefore wins, including on a mixed cutover day; legacy target authority is retained. This is not a transactional snapshot across source and target partitions.
 
 Neither change authorizes physical retirement, journal removal or production activation. Full CS01–CS15 gates remain required.
+
+## Canonical recording and durable repair follow-up
+
+`QNEXT_CANONICAL_RECORDING_PROFILE=1` adds 1s, 5s and 1m to configured Indian live formation at startup without removing other frames, changing chart selections, or overriding explicit 1s exclusions. This is an opt-in recording profile, not a canonical-only persistence switch. Direct feeds and historical-only watchlist policies remain unchanged.
+
+Manual and gap repair now batch same-partition durable writes (up to 128 records) when supported, while retaining legacy single-record compatibility. Counts reflect acknowledged writes. Volume-only canonical minute reconciliation triggers the same higher-interval rebuild as a price change. Intraday repair preserves consistent explicit volume provenance and can correct missing labels without duplicate revisions. SYN+ restart groups existing required durable writes into bounded same-partition batches and still validates the full current-day journal before publication.
+
+These changes reduce recovery write operations and address CS02, CS05, CS06 and CS07 prerequisites. They do not suppress derived records, introduce a compact restart checkpoint, authorize deletion or prove universal CS01 parity. Existing source journals and correction records remain protected.

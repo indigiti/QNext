@@ -119,10 +119,12 @@ func (r *IntradayRecovery) Recover(ctx context.Context, request RecoveryRequest)
 
 		if r.Ledger != nil {
 			if store, ok := r.History.(HistoricalRepairStore); ok {
-				if _, repairErr := r.Ledger.Reconcile(store, r.Resync, instrument.ID,
-					[]string{"1m"}, from, request.To); repairErr != nil {
+				stats, repairErr := r.Ledger.Reconcile(store, r.Resync, instrument.ID,
+					[]string{"1m"}, from, request.To)
+				if repairErr != nil {
 					return fmt.Errorf("reconcile %s 1m futures volume: %w", instrument.ID, repairErr)
 				}
+				canonicalChanged = canonicalChanged || stats.Corrected > 0
 			}
 		}
 		if canonicalChanged {

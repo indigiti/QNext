@@ -119,3 +119,70 @@ func TestIntradayIndexRecoveryPreservesProxyButCorrectsPrice(t *testing.T) {
 		t.Fatalf("intraday source repair erased futures volume: %+v err=%v", out, err)
 	}
 }
+
+func TestHistoricalRollupPreservesExplicitVolumeProvenance(t *testing.T) {
+	at := time.Date(2026, 10, 22, 3, 45, 0, 0, time.UTC)
+	bars := []domain.Bar{
+		{InstrumentID: "NSE:NIFTY50", Timeframe: "1m", OpenTime: at, CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101, Final: true, Volume: 5, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED"},
+		{InstrumentID: "NSE:NIFTY50", Timeframe: "1m", OpenTime: at.Add(time.Minute), CloseTime: at.Add(2 * time.Minute), Open: 101, High: 103, Low: 100, Close: 102, Final: true, Volume: 7, VolumeSource: "FUTURES_PROXY", VolumeStatus: "OBSERVED"},
+	}
+	source, status := historicalVolumeProvenance(bars)
+	if source != "FUTURES_PROXY" || status != "OBSERVED" {
+		t.Fatal("explicit volume provenance lost")
+	}
+	bars[1].VolumeSource = "OTHER_UNIT"
+	if source, _ := historicalVolumeProvenance(bars); source != "" {
+		t.Fatal("mixed volume units falsely labelled")
+	}
+	store := history.New(t.TempDir())
+	bar := bars[0]
+	bar.VolumeSource, bar.VolumeStatus = "", ""
+	if err := store.AppendBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	repairer := HistoricalRepairer{History: store}
+	counts, changed, err := repairer.repairBars(at, at.Add(time.Minute), bars[:1])
+	if err != nil || !changed || counts.Corrected != 1 {
+		t.Fatalf("provenance-only correction lost: %+v %v", counts, err)
+	}
+	counts, changed, err = repairer.repairBars(at, at.Add(time.Minute), bars[:1])
+	if err != nil || changed || counts.Unchanged != 1 {
+		t.Fatalf("provenance repair repeated: %+v %v", counts, err)
+	}
+}
+
+type boundedRepairHistory struct {
+	recoveryMemoryHistory
+	batches []int
+}
+
+func (h *boundedRepairHistory) AppendRecoveryBatch(bars []domain.Bar) error {
+	h.batches = append(h.batches, len(bars))
+	h.bars = append(h.bars, bars...)
+	return nil
+}
+
+func TestHistoricalRepairUsesBoundedDurableBatches(t *testing.T) {
+	h := &boundedRepairHistory{}
+	repairer := HistoricalRepairer{History: h}
+	at := time.Date(2026, 10, 22, 20, 0, 0, 0, time.UTC)
+	bars := make([]domain.Bar, 300)
+	for i := range bars {
+		open := at.Add(time.Duration(i) * time.Minute)
+		bars[i] = domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "1m", OpenTime: open, CloseTime: open.Add(time.Minute),
+			Open: 100, High: 102, Low: 99, Close: 101, Final: true}
+	}
+	counts, changed, err := repairer.repairBars(at, at.Add(300*time.Minute), bars)
+	if err != nil || !changed || counts.Missing != 300 || len(h.batches) != 3 {
+		t.Fatalf("bounded repair batches: %+v %v %v", counts, h.batches, err)
+	}
+	for i, want := range []int{128, 112, 60} {
+		if h.batches[i] != want {
+			t.Fatalf("batch crossed partition or size bound: %v", h.batches)
+		}
+	}
+	counts, changed, err = repairer.repairBars(at, at.Add(300*time.Minute), bars)
+	if err != nil || changed || counts.Unchanged != 300 || len(h.batches) != 3 {
+		t.Fatalf("unchanged repair wrote again: %+v %v", counts, err)
+	}
+}
