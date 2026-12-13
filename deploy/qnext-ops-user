@@ -20,9 +20,7 @@ if [[ -L "$PRIVATE_ROOT/current" ]]; then
   fi
 fi
 
-# A stable cron path may still point to the previous helper. Delegate to
-# the active staged release rather than executing stale maintenance code.
-# Resolve real paths so the active script cannot recursively delegate itself.
+# Delegate to active release; avoid self-recursion.
 if [[ -n "$CURRENT_PRIVATE" && -f "$CURRENT_PRIVATE/deploy/qnext-ops-user" ]]; then
   active_helper="$(readlink -f "$CURRENT_PRIVATE/deploy/qnext-ops-user")"
   this_helper="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -200,9 +198,7 @@ collector_running() {
   return 1
 }
 
-# Inode equality is the fast path. A content-addressed executable copied
-# atomically by DigiOps can have a new inode without changing its code.
-# Cache verified equality by PID and file identities to avoid repeated hashes.
+# Cache inode/hash identity by PID and file identity.
 binary_current() {
   local pid="$1" binary="$2" label="$3"
   local running deployed name digest key cached running_hash deployed_hash
@@ -264,8 +260,7 @@ release_lock() {
   trap - EXIT INT TERM
 }
 
-# All model commands, shadow observations and quarantines share one lock.
-# Never wait for it while holding the runtime lifecycle lock.
+# Model lock: never wait under lifecycle lock.
 try_intelligence_lock() {
   [[ ! -L "$INTELLIGENCE_LOCK" ]] || return 1
   exec 8>>"$INTELLIGENCE_LOCK" || return 1
@@ -315,7 +310,7 @@ research_status() {
 load_runtime_environment() {
   export QNEXT_HTTP_ADDR="127.0.0.1:18080"
   export QNEXT_STORAGE_ROOT="$PRIVATE_ROOT/storage"
-  # Chart-first defaults; optional diagnostic capture is explicit opt-in.
+  # Optional capture is opt-in.
   export QNEXT_RAW_CAPTURE="${QNEXT_RAW_CAPTURE:-0}"
   export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="${QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS:-off}"
 
@@ -326,10 +321,9 @@ load_runtime_environment() {
     set +a
   fi
 
-  # Both managed binaries enforce closed-history locking and the 30-day write boundary.
+  # Enforce 30-day closed-history lock.
   export QNEXT_ONLINE_RETENTION_V1=1
-  # Validated policy values are fixed tokens, not executable shell input.
-  # Inherit preserves existing secrets/runtime settings; activation on restart.
+  # Validated tokens; inherit on restart.
   local storage_policy_values raw_days option_sampling raw_capture
   if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
     if storage_policy_values="$(python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" runtime-env 2>/dev/null)"; then
@@ -341,14 +335,13 @@ load_runtime_environment() {
         on) export QNEXT_RAW_CAPTURE=1 ;;
       esac
     elif [[ -e "$PRIVATE_ROOT/config/storage-policy.json" || -L "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
-      # A corrupt policy cannot silently re-enable destructive raw retention.
+      # Invalid policy disables capture and cleanup.
       export QNEXT_RAW_RETENTION_DAYS=0 QNEXT_RAW_CAPTURE=0 QNEXT_DATA_COLLECTOR_RAW_CAPTURE=0 QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS=off
       echo "Invalid storage policy; optional recording and raw cleanup disabled" >&2
     fi
   fi
 
-  # Shared ownership is the packaged runtime default. An explicit 0 in
-  # secrets/qnext.env is a controlled rollback to the legacy collector.
+  # Shared default; 0 restores legacy ownership.
   export QNEXT_SHARED_UPSTOX="${QNEXT_SHARED_UPSTOX:-1}"
   case "$QNEXT_SHARED_UPSTOX" in
     0|1) ;;
@@ -434,8 +427,7 @@ start_collector() {
   return 0
 }
 
-# One-time permanent-retention migration. Called only under the supervisor
-# lifecycle lock. Never force-kill a writer for this policy change.
+# Lifecycle lock only; never force-kill writers.
 stop_for_permanent_recording() {
   local pid="$1" name="$2" exe
   [[ -n "$pid" ]] || return 0
@@ -469,8 +461,7 @@ ensure_permanent_recording() {
     return 1
   fi
 
-  # Discover managed processes before recording their PID identities. An
-  # older healthy writer must exit before the new startup policy is applied.
+  # Discover and stop old writers first.
   is_running || true
   collector_running || true
   stop_for_permanent_recording "$(read_collector_pid || true)" qnext-data-collector || return 1
@@ -479,8 +470,7 @@ ensure_permanent_recording() {
     echo "Permanent recording held: writer still active" >&2
     return 1
   fi
-  # The worker checks this shell's supervisor lock ownership, stopped
-  # writers and the storage-days lock. Desired state is never rewritten.
+  # Worker verifies locks and stopped writers.
   if ! python3 "$worker" "$PRIVATE_ROOT" --activate-permanent --supervisor-owned; then
     echo "Permanent recording held: activation not verified" >&2
     return 1
@@ -488,20 +478,77 @@ ensure_permanent_recording() {
   [[ -f "$marker" && ! -L "$marker" ]]
 }
 
+# Marker + shared owner permit proven new finals only.
+configure_managed_storage_profile() {
+  local marker="$PRIVATE_ROOT/config/canonical-candles-permanent"
+  local default_omission=0
+  if [[ -f "$marker" && ! -L "$marker" && ! -L "$PRIVATE_ROOT/config" ]] &&
+     [[ "$(head -c 129 "$marker")" == "PERMANENT CANONICAL HISTORY/1" ]] &&
+     [[ "$QNEXT_SHARED_UPSTOX" == "1" && "${QNEXT_DIRECT_CANONICAL_ONLY:-0}" != "1" ]]; then
+    default_omission=1
+  fi
+  export QNEXT_PERMANENT_DEPENDENCY_OMISSION="${QNEXT_PERMANENT_DEPENDENCY_OMISSION:-$default_omission}"
+  case "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" in
+    0) ;;
+    1)
+      if [[ "$default_omission" != "1" ]]; then
+        echo "Canonical persistence held: verified marker and shared ownership required" >&2
+        return 2
+      fi
+      # Stable UTC cutover; no retrospective deletion.
+      export QNEXT_PERMANENT_DEPENDENCY_FROM_UTC="${QNEXT_PERMANENT_DEPENDENCY_FROM_UTC:-$(date -u -r "$marker" +%F)}"
+      if [[ ! "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+         [[ "$(date -u -d "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" +%F 2>/dev/null)" != "$QNEXT_PERMANENT_DEPENDENCY_FROM_UTC" ]]; then
+        echo "Invalid canonical persistence UTC cutover" >&2
+        return 2
+      fi
+      ;;
+    *) echo "QNEXT_PERMANENT_DEPENDENCY_OMISSION must be 0 or 1" >&2; return 2 ;;
+  esac
+  export QNEXT_BOUNDED_CURRENT_DAY_CACHE="${QNEXT_BOUNDED_CURRENT_DAY_CACHE:-1}"
+  case "$QNEXT_BOUNDED_CURRENT_DAY_CACHE" in
+    0|1) ;;
+    *) echo "QNEXT_BOUNDED_CURRENT_DAY_CACHE must be 0 or 1" >&2; return 2 ;;
+  esac
+}
+
+managed_storage_profile_identity() {
+  # Receipt excludes secrets and paths.
+  printf '%s\n' "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" "${QNEXT_PERMANENT_DEPENDENCY_FROM_UTC:-}" \
+    "$QNEXT_BOUNDED_CURRENT_DAY_CACHE" "${QNEXT_CALENDAR_DERIVED_READS:-1}" |
+    sha256sum | cut -d ' ' -f1
+}
+
 start_service() {
   BINARY="$(resolve_binary || true)"
   load_runtime_environment || return 2
   [[ -n "$BINARY" && -f "$BINARY" ]] || { echo "QNext Market Core binary missing" >&2; return 2; }
-  # The permanent marker is relative to the actual writer storage root.
-  # Do not claim protection for a different root supplied by secrets.
+  # Marker must match actual writer root.
   if [[ "$(readlink -f "$QNEXT_STORAGE_ROOT")" != "$(readlink -f "$PRIVATE_ROOT/storage")" ]]; then
     echo "Permanent recording held: runtime storage root differs from managed storage" >&2
     return 4
   fi
   ensure_permanent_recording || return 4
+  configure_managed_storage_profile || return 4
 
-  # Switching transport ownership must restart both processes before either
-  # new owner can write research history. Absent marker means legacy mode.
+  # Graceful profile restart preserves finals/journal.
+  local storage_profile previous_storage_profile=""
+  storage_profile="$(managed_storage_profile_identity)" || return 4
+  [[ "$storage_profile" =~ ^[a-f0-9]{64}$ ]] || return 4
+  if [[ -f "$PRIVATE_ROOT/run/storage-profile.loaded" && ! -L "$PRIVATE_ROOT/run/storage-profile.loaded" ]]; then
+    previous_storage_profile="$(cat "$PRIVATE_ROOT/run/storage-profile.loaded")"
+  fi
+  if [[ "$storage_profile" != "$previous_storage_profile" ]] && is_running; then
+    collector_running || true
+    stop_for_permanent_recording "$(read_collector_pid || true)" qnext-data-collector || return 4
+    stop_for_permanent_recording "$(read_pid || true)" qnext-market-core || return 4
+    if is_running || collector_running || market_healthy; then
+      echo "Storage profile held: previous writer still active" >&2
+      return 4
+    fi
+  fi
+
+  # Restart both owners; absent marker is legacy.
   local shared_mode=0 previous_mode=0
   [[ "$QNEXT_SHARED_UPSTOX" != "1" ]] || shared_mode=1
   if [[ -s "$PRIVATE_ROOT/run/shared-upstox.mode" ]]; then
@@ -512,7 +559,7 @@ start_service() {
     stop_market >/dev/null || return 4
   fi
 
-  # Pool-only configuration changes restart Market Core, not the paper worker.
+  # Pool change restarts core only.
   local pool_policy="$QNEXT_UPSTOX_POOL_MAX_CONNECTIONS:$QNEXT_UPSTOX_POOL_KEYS_PER_CONNECTION:$QNEXT_UPSTOX_POOL_PLUS"
   local previous_pool="1:1000:0"
   if [[ -s "$PRIVATE_ROOT/run/upstox-pool.policy" ]]; then
@@ -568,6 +615,11 @@ start_service() {
 
   printf '%s\n' "$shared_mode" > "$PRIVATE_ROOT/run/shared-upstox.mode"
   printf '%s\n' "$pool_policy" > "$PRIVATE_ROOT/run/upstox-pool.policy"
+  local profile_receipt
+  profile_receipt="$(mktemp "$PRIVATE_ROOT/run/.storage-profile-XXXXXX")" || return 4
+  printf '%s\n' "$storage_profile" > "$profile_receipt"
+  chmod 0640 "$profile_receipt"
+  mv -f "$profile_receipt" "$PRIVATE_ROOT/run/storage-profile.loaded"
   printf '%s Upstox transport mode=%s\n' "$(date -u '+%Y/%m/%d %H:%M:%S')" "$shared_mode" >>"$LOG_FILE"
   if ! start_collector; then
     echo "QNext Data Collector is unavailable; Market Core remains active" >>"$COLLECTOR_LOG_FILE"
@@ -612,8 +664,7 @@ stop_collector() {
 stop_service() {
   stop_collector >/dev/null || true
   stop_market
-  # Rotate only on a natural stop, never truncate a live writer or trigger
-  # a market interruption just for log maintenance.
+  # Rotate logs only on natural stop.
   if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]] && ! is_running && ! collector_running; then
     python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" rotate-closed-logs >/dev/null 2>&1 || true
   fi
@@ -655,9 +706,7 @@ set_desired() {
   printf '%s\n' "$state" > "$DESIRED_STATE"
 }
 
-# Claim/reconcile only under INTELLIGENCE_LOCK. A previous worker may have
-# completed the side effect but died before its terminal receipt was saved.
-# Never replay a command with a matching RUNNING receipt automatically.
+# Under model lock: never replay RUNNING receipt.
 settle_intelligence_request() {
   python3 - "$1" "$2" "$3" <<'PY'
 import json, os, sys, tempfile, time
@@ -812,13 +861,13 @@ process_intelligence_lab_shadow_inbox() {
 process_calicells_research() {
   local config="$PRIVATE_ROOT/config/qnext-calicells.json"
   [[ -s "$config" && -d "$PAYLOAD_PRIVATE/intelligence/qnext_intelligence" ]] || return 0
-  # Opt-in, bounded single research target; never run inside market ingestion.
+  # Bounded opt-in research outside ingestion.
   timeout 8s env PYTHONPATH="$PAYLOAD_PRIVATE/intelligence" python3 -m qnext_intelligence.calicells_live \
     --config "$config" --storage-root "$PRIVATE_ROOT/storage/intelligence" \
     --market-core-url "$MARKET_URL" >>"$INTELLIGENCE_LOG" 2>&1 || true
 }
 
-# Persist bounded, non-secret dispatch diagnostics independently of job state.
+# Bounded non-secret dispatch receipt.
 recycle_dispatch_status() {
   local state="$1" temp
   temp="$(mktemp "$PRIVATE_ROOT/run/.recycle-dispatch-XXXXXX")" || return 0
@@ -827,7 +876,7 @@ recycle_dispatch_status() {
   mv -f "$temp" "$PRIVATE_ROOT/run/storage-recycle-dispatch.json"
 }
 
-# Update the receipt only when the current request ID still matches.
+# Receipt updates require matching request ID.
 control_receipt() {
   local state="$1" request_id="$2" action="$3"
   python3 - "$PRIVATE_ROOT/run/control-operation.json" "$state" "$request_id" "$action" <<'PY'
@@ -855,7 +904,7 @@ except (OSError, ValueError, TypeError, AttributeError):
 PY
 }
 
-# The same verified lifecycle contract serves both cron and direct callers.
+# Shared cron/direct lifecycle contract.
 execute_control_action() {
   local request="$1" old_pid=""
   case "$request" in
@@ -886,8 +935,7 @@ execute_control_action() {
 
 process_control_request() {
   local request="" request_id="" result=FAILED old_pid=""
-  # Coordinate the short claim with PHP. Release the fd before launching
-  # children so no market process can inherit the command lock.
+  # Release PHP claim lock before spawning children.
   exec 9>"$CONTROL_REQUEST.lock" || return 1
   if ! flock -x -w 2 9; then
     exec 9>&-
@@ -941,15 +989,14 @@ reconcile() {
     mv -f "$temp" "$PRIVATE_ROOT/run/supervisor-identity.json"
   fi
 
-  # User runtime requests take precedence over maintenance workloads.
+  # User requests precede maintenance.
   if process_control_request; then return; fi
 
   desired="$(tr -d '\r\n' < "$DESIRED_STATE" 2>/dev/null || true)"
   case "$desired" in
     running)
       start_service || return $?
-      # Process confirmed optional cleanup even while feeds run. Refresh the
-      # managed PID files under the lifecycle lock before verifying active OFF.
+      # Refresh PIDs under lifecycle lock before OFF proof.
       if [[ -f "$PRIVATE_ROOT/run/storage-manual-remove.json" || -f "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
         if [[ ! -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
           recycle_dispatch_status WORKER_MISSING
@@ -957,7 +1004,7 @@ reconcile() {
           recycle_dispatch_status RUNTIME_UNAVAILABLE
         else
           collector_running || true
-          # Never authorize stale executables; expose the guard instead of silently skipping.
+          # Require current executable identity.
           if runtime_binary_current && { ! collector_running || collector_binary_current; }; then
             recycle_dispatch_status RUNNING
             if nice -n 19 timeout -k 5s 45s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" --manual-online >/dev/null 2>&1; then
@@ -970,28 +1017,31 @@ reconcile() {
           fi
         fi
       fi
+      # Cold >29 UTC days; exact binaries and retention lock.
+      if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]] &&
+         runtime_binary_current && { ! collector_running || collector_binary_current; }; then
+        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" --managed --online >/dev/null 2>&1 || true
+      fi
       if [[ -f "$PRIVATE_ROOT/config/research-post-close-certified" && -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
-        # Certified optional option files only, after session, with active OFF proof.
-        # Never stop continuous OKX or Indian feeds for storage cleanup.
+        # Certified options after close/OFF; no feed stop.
         nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-after-close >/dev/null 2>&1 || true
       fi
       ;;
     stopped|"")
-      # Protect existing history before stopped-state maintenance. The
-      # first deployment does not wait for an Admin start or restart.
+      # Protect history even on first stopped deployment.
       ensure_permanent_recording || return $?
       stop_service
       if ! is_running && ! collector_running && [[ -n "$BINARY" && -x "$BINARY" && -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" ]]; then
         nice -n 19 timeout -k 5s 30s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-retirement" "$PRIVATE_ROOT" "$BINARY" >/dev/null 2>&1 || true
       fi
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
-        # Chart cleanup is explicitly queued by Admin; never stops services itself.
+        # Admin-queued cleanup never stops services.
         nice -n 19 timeout -k 10s 180s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" chart-cleanup --market-core "$BINARY" >/dev/null 2>&1 || true
-        # Bounded offline retirement, under lifecycle lock. Never stop a live feed.
+        # Bounded offline retirement under lifecycle lock.
         nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-backed-up-research >/dev/null 2>&1 || true
       fi
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]]; then
-        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" >/dev/null 2>&1 || true
+        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" --managed >/dev/null 2>&1 || true
       fi
       ;;
     *)
@@ -1000,9 +1050,7 @@ reconcile() {
       stop_service
       ;;
   esac
-  # Destructive operations retain the original lifecycle safety contract.
-  # Lock acquisition is nonblocking: a long training job cannot block a
-  # runtime control or allow concurrent model-storage mutation.
+  # Nonblocking model lock for destructive operations.
   if try_intelligence_lock; then
     if [[ "$(request_action "$INTELLIGENCE_REQUEST")" == cleanup ]]; then
       process_intelligence_request
@@ -1019,10 +1067,7 @@ reconcile() {
   fi
 }
 
-# Ordinary training/inference/backtests execute without the lifecycle lock.
-# Separate cron invocations can still reconcile/start/stop while this runs.
-# The existing request remains present until its worker returns, preventing
-# another Admin submission from overwriting it.
+# Training outside lifecycle lock; retain request until done.
 reconcile_intelligence() {
   try_intelligence_lock || return 0
   local action desired
@@ -1061,7 +1106,7 @@ case "$action" in
     fi
     ;;
   reconcile)
-    # Independent metadata worker: never hold the supervisor lock while scanning.
+    # Inventory scans outside supervisor lock.
     if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-inventory" ]]; then
       nohup nice -n 15 timeout 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-inventory" "$PRIVATE_ROOT" --refresh-cache </dev/null >/dev/null 2>&1 &
     fi
@@ -1071,8 +1116,7 @@ case "$action" in
     acquire_lock
     reconcile
     release_lock
-    # Cron must return promptly even on hosts that serialize scheduled jobs.
-    # The detached worker owns its separate flock and a bounded execution.
+    # Detached bounded worker keeps cron responsive.
     if [[ -s "$INTELLIGENCE_REQUEST" || -s "$INTELLIGENCE_LAB_REQUEST" || -s "$PRIVATE_ROOT/config/qnext-calicells.json" ]] ||
        compgen -G "$INTELLIGENCE_LAB_SHADOW_INBOX/*.json" >/dev/null; then
       QNEXT_PRIVATE_ROOT="$PRIVATE_ROOT" nohup nice -n 10 timeout -k 10s 1800s /bin/bash "${BASH_SOURCE[0]}" intelligence-reconcile </dev/null >>"$INTELLIGENCE_LOG" 2>&1 &

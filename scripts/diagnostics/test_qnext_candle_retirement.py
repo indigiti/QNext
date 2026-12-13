@@ -98,6 +98,38 @@ class CandleRetirementTests(unittest.TestCase):
             self.assertEqual((self.root / "run/desired-state").read_text(), "stopped")
         self.assertFalse((self.root / "run/supervisor.lock").exists())
 
+    def test_managed_profile_activates_only_with_verified_marker_and_shared_ownership(self):
+        repo = Path(__file__).resolve().parents[2]
+        script = (repo / "deploy/qnext-ops-user").read_text()
+        start = script.index("configure_managed_storage_profile() {")
+        end = script.index("start_service() {", start)
+        functions = script[start:end]
+        marker = self.root / "config/canonical-candles-permanent"
+        def run(**extra):
+            clean = {key: value for key, value in os.environ.items() if not key.startswith("QNEXT_")}
+            env = {**clean, "PRIVATE_ROOT": str(self.root), "QNEXT_SHARED_UPSTOX": "1", **extra}
+            return subprocess.run(["/bin/bash", "-ec", functions + '''
+configure_managed_storage_profile
+printf '%s %s %s\\n' "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" "${QNEXT_PERMANENT_DEPENDENCY_FROM_UTC:-none}" "$QNEXT_BOUNDED_CURRENT_DAY_CACHE"
+managed_storage_profile_identity
+'''], env=env, capture_output=True, text=True, timeout=10)
+
+        self.assertEqual(run().stdout.splitlines()[0], "0 none 1")
+        marker.write_text("invalid")
+        self.assertEqual(run().stdout.splitlines()[0], "0 none 1")
+        marker.write_bytes(b"PERMANENT CANONICAL HISTORY/1\n")
+        first = run()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertRegex(first.stdout.splitlines()[0], r"^1 \d{4}-\d{2}-\d{2} 1$")
+        self.assertEqual(first.stdout, run().stdout)
+        self.assertEqual(run(QNEXT_SHARED_UPSTOX="0").stdout.splitlines()[0], "0 none 1")
+        self.assertEqual(run(QNEXT_DIRECT_CANONICAL_ONLY="1").stdout.splitlines()[0], "0 none 1")
+        self.assertNotEqual(run(QNEXT_SHARED_UPSTOX="0", QNEXT_PERMANENT_DEPENDENCY_OMISSION="1").returncode, 0)
+        self.assertNotEqual(run(QNEXT_PERMANENT_DEPENDENCY_FROM_UTC="2026-02-30").returncode, 0)
+        disabled = run(QNEXT_PERMANENT_DEPENDENCY_OMISSION="0", QNEXT_BOUNDED_CURRENT_DAY_CACHE="0")
+        self.assertEqual(disabled.stdout.splitlines()[0], "0 none 0")
+        self.assertNotEqual(first.stdout.splitlines()[1], disabled.stdout.splitlines()[1])
+
     def test_permanent_history_permission_failure_holds_cleanup(self):
         with patch.object(Path, "lstat", side_effect=PermissionError("fixture")):
             self.assertTrue(retirement.permanent_market_history(self.root))

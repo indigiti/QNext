@@ -251,6 +251,9 @@ func (s *Store) appendPhysicalBatchWithLock(bars []domain.Bar, offlineLocked boo
 	lock := s.diskLock(path)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := s.protectExistingDependencySourceLocked(path, bars); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
