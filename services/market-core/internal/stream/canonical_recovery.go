@@ -3,6 +3,8 @@ package stream
 import (
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -10,8 +12,6 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
-	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
-	"github.com/indigiti/QNext/services/market-core/internal/research"
 	"github.com/indigiti/QNext/services/market-core/internal/volumeledger"
 )
 
@@ -44,46 +44,18 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	}
 	// Replay into private candidate state. Incompatible legacy history must
 	// not mutate the active bridge or race its session-close clock.
-	engine := candle.New("candle-v2-session-aligned-shadow")
-	canonical, err := pipeline.New(engine, nil, b.timeframes)
+	version := ""
+	if os.Getenv("QNEXT_SYN_PLUS_RECOVERY_CHECKPOINT") == "1" {
+		version = checkpointVersion()
+	}
+	price, err := recoverPriceReplay(root, b.instrumentID, b.timeframes, through, b.sequence.Load(), version)
 	if err != nil {
 		return recoveryPreflight(err)
 	}
-	var lastPriceAt, lastClose time.Time
-	sequence := b.sequence.Load()
-	replayed := make(map[string]domain.Bar)
-	remember := func(bars []domain.Bar) {
-		for _, bar := range bars {
-			duration, err := candle.ParseTimeframe(bar.Timeframe)
-			if err == nil && duration <= 24*time.Hour {
-				replayed[bar.Key()] = bar
-			}
-		}
-	}
-	snapshotCount, err := research.ReplaySynPlusDay(root, b.instrumentID, through, func(snapshot research.SynPlusSnapshot) error {
-		at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()
-		sequence++
-		tick := domain.Tick{
-			InstrumentID: b.instrumentID, Provider: "qnext-syn-plus-shadow",
-			Price: snapshot.Value, EventTime: at, ReceivedTime: at,
-			Sequence: sequence, Quality: domain.QualityGood,
-			SyntheticVersion: snapshot.Version, SourceExpiry: snapshot.Expiry,
-		}
-		engine.ObserveSourceExpiry(tick)
-		if !engine.InInstrumentSession(b.instrumentID, at) {
-			return nil
-		}
-		bars, err := canonical.ApplyTick(tick)
-		if err != nil {
-			return err
-		}
-		remember(bars)
-		lastPriceAt = at
-		return nil
-	})
-	if err != nil {
-		return recoveryPreflight(err)
-	}
+	engine, canonical, replayed := price.engine, price.canonical, price.replayed
+	lastPriceAt, sequence, snapshotCount := price.lastPrice, price.sequence, price.count
+	var lastClose time.Time
+	remember := func(bars []domain.Bar) { rememberPriceBars(replayed, bars) }
 	if !lastPriceAt.IsZero() {
 		_, end := engine.InstrumentSessionBounds(b.instrumentID, lastPriceAt)
 		if !through.Before(end) {
@@ -189,6 +161,11 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	}
 	if err := flush(); err != nil {
 		return err
+	}
+	if len(price.checkpoint) > 0 {
+		if err := savePriceCheckpoint(checkpointPath(root, b.instrumentID), price.checkpoint); err != nil {
+			log.Printf("SYN+ recovery checkpoint not saved: %v", err)
+		}
 	}
 	// All validation and required writes succeeded. Install the candidate
 	// while holding volumeMu; no forming bar was published during preflight.

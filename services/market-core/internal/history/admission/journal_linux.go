@@ -45,6 +45,7 @@ type entry struct {
 
 type Journal struct {
 	mu               sync.Mutex
+	replayMu         sync.Mutex
 	root             string
 	dir              *os.File
 	owner            *os.File
@@ -293,29 +294,44 @@ func (j *Journal) Admit(bar domain.Bar) error {
 // exclusive authority. It must not call back into this journal. Failure
 // retains the record. A crash after apply but before removal can replay it.
 func (j *Journal) ReplayOne(apply func(domain.Bar) error) (bool, error) {
+	// Only one canonical replay can run at once, but a failed or blocked
+	// primary device must not hold the independent device's admission lock.
+	j.replayMu.Lock()
+	defer j.replayMu.Unlock()
 	j.mu.Lock()
-	defer j.mu.Unlock()
 	if err := j.usable(); err != nil {
+		j.mu.Unlock()
 		return false, err
 	}
 	if len(j.pending) == 0 {
+		j.mu.Unlock()
 		return false, nil
 	}
 	if apply == nil {
+		j.mu.Unlock()
 		return false, errors.New("durable canonical apply is required")
 	}
 	seq := j.pending[0]
 	bar, err := j.read(seq)
 	if err != nil {
 		j.failed = err
+		j.mu.Unlock()
 		return false, err
 	}
+	j.mu.Unlock()
 	// An expired admitted record is intentionally retired, not replayed into
 	// a deleted partition. All retained records still require durable apply.
 	if j.permanentHistory || !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
 		if err := apply(bar); err != nil {
 			return false, err
 		}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.usable(); err != nil {
+		// A concurrent admission may have latched an ambiguous publication.
+		// Retain the applied head as evidence for idempotent restart replay.
+		return false, err
 	}
 	if err := os.Remove(filepath.Join(j.root, filename(seq))); err != nil {
 		j.failed = err
@@ -336,6 +352,8 @@ func (j *Journal) Pending() int {
 }
 
 func (j *Journal) Close() error {
+	j.replayMu.Lock()
+	defer j.replayMu.Unlock()
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {

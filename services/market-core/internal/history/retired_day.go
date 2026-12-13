@@ -158,11 +158,14 @@ func (s *Store) reconstructRetiredDay(id, target string, day time.Time, expected
 	}
 	// No target stripe is held: canonical and target paths may hash to
 	// the same stripe. Read only the physical canonical source.
-	latest, err := s.scanDayDisk(path)
-	if err != nil || len(latest) == 0 {
+	// Use the same decoded-byte bound as interactive reconstruction. A gzip
+	// source can be small on disk but expand far beyond the memory budget.
+	budget := int64(derivedMaxSourceBytes)
+	source, err := s.loadDayDisk(id, sourceTF, day, &budget)
+	if err != nil || len(source) == 0 {
 		return nil
 	}
-	bars, incomplete, err := s.retiredReconstruct(id, target, sortedBars(latest), candle.New("retired-history"))
+	bars, incomplete, err := s.retiredReconstruct(id, target, source, candle.New("retired-history"))
 	after, stable := derivedSourceFiles(path)
 	if err != nil || incomplete != 0 || len(bars) == 0 || !stable || !before.equal(after) {
 		return nil
