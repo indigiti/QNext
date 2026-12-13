@@ -1181,7 +1181,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
   document.getElementById('candle-expiry-state')!.textContent =
-    p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
+    maintenance.permanent_market_history === true ? 'Permanent market history protected. Blanket candle expiry and recycle are held; optional data cleanup remains separate.' : p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
       : 'Daily automatic recycle is OFF. Manual expired-history Recycle remains available.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
@@ -1457,7 +1457,7 @@ function renderStorageReceipt(data: StorageReceipt): void {
   const report = data.manual_remove;
   const recycle = document.querySelector<HTMLButtonElement>('#recycle-storage')!;
   const upgradeRecycle = report?.scope === 'recycle' && ['WAITING_FOR_STOP', 'WAITING_FOR_WRITERS', 'RECONFIRM_REQUIRED'].includes(report.state);
-  recycle.disabled = !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
+  recycle.disabled = data.permanent_market_history === true || !manual || storageMutationPending || (!upgradeRecycle && (data.manual_pending ?? (report?.state === 'QUEUED' || report?.state === 'RUNNING')));
   const recycleStatus = document.getElementById('recycle-storage-status')!;
   const dispatch = data.recycle_dispatch;
   const isRecycle = report?.scope === 'recycle';
@@ -1473,7 +1473,7 @@ function renderStorageReceipt(data: StorageReceipt): void {
   const dispatchLabels: Record<string, string> = {NOT_OBSERVED: 'New worker dispatch not yet observed. Check active supervisor release.', WORKER_MISSING: 'Cleanup worker missing from active release.', RUNTIME_UNAVAILABLE: 'Managed runtime unavailable.', BINARY_MISMATCH: 'Running binary differs from deployed release.', WORKER_ERROR: 'Worker exited unsuccessfully; inspect runtime diagnostics.', RUNNING: 'Worker executing.', DISPATCHED: 'Worker invoked successfully; see cleanup result.'};
   document.getElementById('recycle-dispatch-status')!.textContent = (dispatchLabels[dispatch?.state ?? 'NOT_OBSERVED'] ?? '') + (dispatch?.checked_at ? ' Last dispatch: ' + dispatch.checked_at : '') + (isRecycle && report.checked_at ? ' Last job check: ' + report.checked_at : '');
   recycle.textContent = upgradeRecycle ? 'Retry / confirm cleanup' : 'Recycle expired history';
-  recycleStatus.textContent = !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Previous request is waiting under the old cleanup flow. Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
+  recycleStatus.textContent = data.permanent_market_history === true ? 'Permanent market history is protected; blanket recycle is disabled. Use separate optional dataset cleanup.' : !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Previous request is waiting under the old cleanup flow. Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
   recycle.title = !manual ? 'Manual cleanup is disabled by the host' : storageMutationPending ? 'Submitting cleanup request' : recycle.disabled ? 'Another removal request is pending' : '';
 }
 
@@ -1566,7 +1566,7 @@ document.querySelector<HTMLSelectElement>('#storage-symbol-select')!.addEventLis
 });
 
 document.querySelector('#recycle-storage')!.addEventListener('click', async () => {
-  if (storageMutationPending || !latestStorageReceipt) return;
+  if (storageMutationPending || !latestStorageReceipt || latestStorageReceipt.permanent_market_history === true) return;
   const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   if (!window.confirm(`Permanently recycle ALL symbols' intraday candles, fully expired calendar candles, raw captures, option snapshots and SYN+ journals dated before ${cutoff} UTC? Keeps latest 30 calendar days, overlapping calendar periods, Keep pins, current recovery data, volume ledgers and backups. Expired history and journal replay will be lost. Raw/options cleanup requires recording OFF. Expired candle/journal cleanup uses the shared retention lock while QNext runs. Does not stop live feeds.`)) return;
   storageMutationPending = true;
@@ -1609,6 +1609,7 @@ document.querySelector<HTMLDivElement>('#storage-days-list')!.addEventListener('
   const date = button?.dataset.day;
   const action = button?.dataset.storageAction;
   if (!button || !symbol || !date || !action || storageMutationPending) return;
+  if (latestStorageInventory?.permanent_market_history === true && (action === 'remove' || action === 'quarantine')) return;
   const record = latestStorageInventory?.days.find((day) => day.date === date);
   if (!record) return;
   let confirmed = false;

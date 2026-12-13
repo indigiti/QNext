@@ -104,6 +104,7 @@ export interface StorageDayInventory {
   manual_pending?: boolean;
   recycle_dispatch?: { state: string; heartbeat_age_seconds: number | null; checked_at: string | null };
   manual_actions_enabled?: boolean;
+  permanent_market_history?: boolean;
   manual_remove?: { state: string; symbol: string; date: string; scope?: string; include_expired_recovery?: boolean; checked_at?: string; requested_at?: string; reclaimed_bytes?: number; deleted_files?: number; error?: string } | null;
   actions_enabled: boolean;
   notice: string;
@@ -593,7 +594,7 @@ export class OpsAPI {
     return this.request<Record<string, unknown>>('/config');
   }
 
-  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch' | 'manual_actions_enabled' | 'actions_enabled'>> {
+  storageOperation(): Promise<Pick<StorageDayInventory, 'manual_remove' | 'manual_pending' | 'recycle_dispatch' | 'manual_actions_enabled' | 'actions_enabled' | 'permanent_market_history'>> {
     return this.request('/storage-operation');
   }
 

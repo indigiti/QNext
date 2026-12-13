@@ -39,3 +39,7 @@ EA07 checkpoint preview: QNEXT_SYN_PLUS_RECOVERY_CHECKPOINT=1 permits a private 
 ## Stage 1 fourth increment — durable canonical replay adapter
 
 EA09: the reusable Store.CommitAdmissionBar applies independent journal records under exclusive stopped-writer authority. It validates local partition paths, rejects archived targets, bounds the decoded scan, checks the existing durable revision instead of the optimistic cache, rejects conflicting equal revisions, skips duplicate and superseded records, and fsyncs the file and parent directories before acknowledgement. Crash-after-commit tests now use this adapter rather than a test-only directory-sync function. This is not yet a live integration; the runtime must establish exclusive ownership and ordered routing before activating the independent device.
+
+## Cross-stage resource and operational controls
+
+EA05: opt-in QNEXT_BOUNDED_CURRENT_DAY_CACHE=1 sets a 65,536 logical resident-bar / 128 series budget with least-recently-used whole-series eviction. In-flight hydration and accepted asynchronous finals remain pinned until completion, allowing temporary overage rather than dropping data. Disk history is authoritative on rehydration. This is not a total RSS limit and requires comparable live measurements. EA03/EA14: PHP inventory, operation status, queue authorization and Admin controls honor the permanent-history marker; separate raw/options cleanup remains available. No new cleanup permission or activation. EA08 and the live admission/checkpoint gates remain open.
