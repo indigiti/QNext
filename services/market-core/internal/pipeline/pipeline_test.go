@@ -504,3 +504,51 @@ func TestDerivedPersistenceDoesNotExtendToNewProvider(t *testing.T) {
 		t.Fatal("new provider inherited unverified persistence cutover")
 	}
 }
+
+func TestCanonicalSecondRollupsPreserveHistoryAndParity(t *testing.T) {
+	store := history.New(t.TempDir())
+	p, err := New(candle.New("fixture"), syncHistoryWriter{store: store}, []string{"5s", "10s", "45s", "1m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableCanonicalSecondRollups(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableCanonicalSecondRollups(); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	if err := p.EnableDerivedOnlyPersistence(day); err != nil {
+		t.Fatal(err)
+	}
+	applyFiveSecondSeries(t, p, day.Add(3*time.Hour+45*time.Minute), 10, 100)
+	source, err := store.LoadDay("NSE:NIFTY50", "5s", day)
+	if err != nil || len(source) != 9 {
+		t.Fatalf("canonical source: %d %v", len(source), err)
+	}
+	for _, tf := range []string{"10s", "45s"} {
+		got, err := store.LoadDay("NSE:NIFTY50", tf, day)
+		if err != nil || len(got) == 0 {
+			t.Fatalf("protected target %s missing: %v", tf, err)
+		}
+		want, _, err := ReconstructClosedIntraday("NSE:NIFTY50", tf, source, candle.New("fixture"))
+		if err != nil || len(want) != len(got) {
+			t.Fatalf("reconstruction %s: %d != %d %v", tf, len(want), len(got), err)
+		}
+		for i := range got {
+			if !historicalBarEqual(got[i], want[i]) {
+				t.Fatalf("%s live/history mismatch: %+v %+v", tf, got[i], want[i])
+			}
+		}
+	}
+}
+
+func TestCanonicalSecondRollupsRequireSource(t *testing.T) {
+	p, err := New(candle.New("fixture"), nil, []string{"10s", "45s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnableCanonicalSecondRollups() == nil || len(p.direct) != 2 || len(p.subminuteDerived) != 0 {
+		t.Fatal("invalid source profile accepted or mutated")
+	}
+}

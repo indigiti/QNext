@@ -513,3 +513,39 @@ func TestIndianReadPreviewPreservesMixedHistoryAndGaps(t *testing.T) {
 		t.Fatal("intraday cutover accepted")
 	}
 }
+
+func TestDerivedReaderPreservesTargetWrittenDuringReconstruction(t *testing.T) {
+	for _, mode := range []string{"legacy", "mixed"} {
+		t.Run(mode, func(t *testing.T) {
+			store := New(t.TempDir())
+			day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			derivedFixture(t, store, day, -1)
+			reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+				func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+					bars, incomplete, err := pipeline.ReconstructClosedIntraday(id, target, source, policy)
+					if err != nil || len(bars) == 0 {
+						t.Fatalf("fixture reconstruction failed: %v", err)
+					}
+					correction := bars[0]
+					correction.Volume = 99
+					correction.Revision = 2
+					correction.Corrected = true
+					if err := store.AppendBar(correction); err != nil {
+						t.Fatal(err)
+					}
+					return bars, incomplete, nil
+				})
+			want := 1
+			if mode == "mixed" {
+				if err := reader.EnableIndianPartialTargetsFrom(day, map[string]bool{derivedFixtureID: true}); err != nil {
+					t.Fatal(err)
+				}
+				want = 75
+			}
+			bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+			if err != nil || len(bars) != want || bars[0].Revision != 2 || bars[0].Volume != 99 {
+				t.Fatalf("concurrent persisted correction lost: count=%d err=%v", len(bars), err)
+			}
+		})
+	}
+}
