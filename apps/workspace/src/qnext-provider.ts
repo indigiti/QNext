@@ -304,21 +304,7 @@ export class QNextProvider {
       throw new Error(`QNext canonical bars request failed: HTTP ${response.status}`);
     }
 
-    const payload = response.payload;
-    const byTime = new Map<number, QNextCanonicalBar>();
-    for (const raw of payload.bars ?? []) {
-      const bar = normalizeCanonicalBar(raw);
-      if (
-        Number.isFinite(bar.time) &&
-        Number.isFinite(bar.open) &&
-        Number.isFinite(bar.high) &&
-        Number.isFinite(bar.low) &&
-        Number.isFinite(bar.close)
-      ) {
-        byTime.set(bar.time, bar);
-      }
-    }
-    const bars = [...byTime.values()].sort((left, right) => left.time - right.time);
+    const bars = normalizeOrderedBars(response.payload.bars ?? [], normalizeCanonicalBar);
     return limit > 0 && bars.length > limit ? bars.slice(-limit) : bars;
   }
 
@@ -893,10 +879,16 @@ export class QNextProvider {
 }
 
 export function normalizeBars(bars: QNextBar[]): QNextBar[] {
-  const ordered: QNextBar[] = [];
-  let byTime: Map<number, QNextBar> | undefined;
+  return normalizeOrderedBars(bars, normalizeBar);
+}
+
+function normalizeOrderedBars<Input, Output extends QNextBar>(
+  bars: Input[], normalize: (bar: Input) => Output,
+): Output[] {
+  const ordered: Output[] = [];
+  let byTime: Map<number, Output> | undefined;
   for (const raw of bars) {
-    const bar = normalizeBar(raw);
+    const bar = normalize(raw);
     if (!Number.isFinite(bar.time) || !Number.isFinite(bar.open) ||
         !Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.close)) continue;
     if (byTime) { byTime.set(bar.time, bar); continue; }
@@ -922,16 +914,13 @@ function normalizeCanonicalBar(
     authority_provider?: string;
   },
 ): QNextCanonicalBar {
-  const normalized = normalizeBar(bar);
-  return {
-    ...normalized,
-    final: bar.final === true,
-    quality: typeof bar.quality === 'string' ? bar.quality.trim().toUpperCase() : '',
-    ...(bar.revision === undefined ? {} : { revision: Number(bar.revision) }),
-    ...(typeof bar.authority_provider === 'string'
-      ? { authority_provider: bar.authority_provider }
-      : {}),
-  };
+  // normalizeBar creates a fresh owned object. Extend it directly rather
+  // than allocating a second copy of every canonical candle.
+  const normalized = normalizeBar(bar) as QNextCanonicalBar;
+  normalized.final = bar.final === true;
+  normalized.quality = typeof bar.quality === 'string' ? bar.quality.trim().toUpperCase() : '';
+  if (typeof bar.authority_provider === 'string') normalized.authority_provider = bar.authority_provider;
+  return normalized;
 }
 
 function normalizeBar(bar: QNextBar): QNextBar {

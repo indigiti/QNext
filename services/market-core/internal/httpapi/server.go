@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -362,12 +363,16 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	bars, err := s.chartHistory().LoadRange(
-		instrumentID,
-		timeframe,
-		time.UnixMilli(fromMS).UTC(),
-		time.UnixMilli(toMS).UTC(),
-	)
+	history := s.chartHistory()
+	var bars []domain.Bar
+	var err error
+	if recent, ok := history.(interface {
+		LoadRecentRange(string, string, time.Time, time.Time, int) ([]domain.Bar, error)
+	}); ok && limit > 0 {
+		bars, err = recent.LoadRecentRange(instrumentID, timeframe, fromTime, toTime, limit)
+	} else {
+		bars, err = history.LoadRange(instrumentID, timeframe, fromTime, toTime)
+	}
 	if err != nil {
 		if errors.Is(err, domain.ErrDerivedHistoryUnavailable) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "derived_history_unavailable"})
@@ -397,18 +402,37 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !replaced {
-				bars = append(bars, live)
+				// A stale broker snapshot may be older than the returned page.
+				// Insert chronologically so pagination cannot promote it to latest.
+				i := sort.Search(len(bars), func(i int) bool { return !bars[i].OpenTime.Before(live.OpenTime) })
+				bars = append(bars, domain.Bar{})
+				copy(bars[i+1:], bars[i:])
+				bars[i] = live
 			}
 		}
 	}
 
-	if sourceID := strings.TrimSpace(s.options.VolumeAliases[instrumentID]); sourceID != "" {
-		s.overlayVolume(bars, sourceID, timeframe, fromMS, toMS)
-	}
 	if limit > 0 && len(bars) > limit {
-		// Return the latest candles within this exclusive upper time bound.
-		// This is response pagination only; storage and authority are unchanged.
 		bars = bars[len(bars)-limit:]
+	}
+	if sourceID := strings.TrimSpace(s.options.VolumeAliases[instrumentID]); sourceID != "" {
+		if limit > 0 {
+			// Load proxy volume only for returned price bars. Sparse pages
+			// can span months; group at most seven UTC days at a time so
+			// the underlying derived-reader budget never hides older volume.
+			for i := 0; i < len(bars); {
+				start := bars[i].OpenTime
+				end := start.UTC().Truncate(24*time.Hour).AddDate(0, 0, 7)
+				j := i + 1
+				for j < len(bars) && bars[j].OpenTime.Before(end) {
+					j++
+				}
+				s.overlayVolume(bars[i:j], sourceID, timeframe, start.UnixMilli(), bars[j-1].OpenTime.UnixMilli()+1)
+				i = j
+			}
+		} else {
+			s.overlayVolume(bars, sourceID, timeframe, fromMS, toMS)
+		}
 	}
 
 	response := barsResponse{Bars: make([]barResponse, 0, len(bars))}

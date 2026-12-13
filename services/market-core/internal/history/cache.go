@@ -135,7 +135,10 @@ func (s *Store) observeBarWithPin(bar domain.Bar, pin bool) {
 	key := cacheSeriesKey(bar.InstrumentID, bar.Timeframe)
 
 	s.cache.mu.Lock()
-	s.cache.ensureDayLocked(day)
+	if !s.isCurrentDay(bar.OpenTime) || !s.cache.ensureDayLocked(day) {
+		s.cache.mu.Unlock()
+		return
+	}
 	series := s.cache.series[key]
 	if series == nil {
 		series = &cachedSeries{bars: make(map[string]domain.Bar)}
@@ -189,6 +192,9 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, bu
 		s.cache.hits.Add(1)
 		return bars, nil
 	}
+	if !s.isCurrentDay(day) {
+		return s.loadDayDisk(instrumentID, timeframe, day, budget...)
+	}
 	s.cache.misses.Add(1)
 
 	// Same-series hydration remains single-flight; unrelated stripes do
@@ -214,7 +220,10 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, bu
 	// merge into the same resident series until the snapshot is published.
 	if s.cache.maxBars > 0 {
 		s.cache.mu.Lock()
-		s.cache.ensureDayLocked(dayKey)
+		if !s.isCurrentDay(day) || !s.cache.ensureDayLocked(dayKey) {
+			s.cache.mu.Unlock()
+			return s.loadDayDisk(instrumentID, timeframe, day, budget...)
+		}
 		series := s.cache.series[seriesKey]
 		if series == nil {
 			series = &cachedSeries{bars: make(map[string]domain.Bar)}
@@ -247,7 +256,12 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, bu
 	loadedAt := time.Now().UTC()
 
 	s.cache.mu.Lock()
-	s.cache.ensureDayLocked(dayKey)
+	// A slow scan begun before midnight cannot replace the new day's
+	// resident series or its accepted-but-not-yet-durable finals.
+	if !s.isCurrentDay(day) || !s.cache.ensureDayLocked(dayKey) {
+		s.cache.mu.Unlock()
+		return diskBars, nil
+	}
 	series := s.cache.series[seriesKey]
 	if series == nil {
 		series = &cachedSeries{bars: make(map[string]domain.Bar)}
@@ -275,7 +289,10 @@ func (s *Store) cachedBarsFresh(
 	at time.Time,
 ) ([]domain.Bar, bool, bool, error) {
 	s.cache.mu.Lock()
-	s.cache.ensureDayLocked(day)
+	if !s.isCurrentDay(at) || !s.cache.ensureDayLocked(day) {
+		s.cache.mu.Unlock()
+		return nil, false, false, nil
+	}
 	series := s.cache.series[key]
 	if series == nil || !series.loaded {
 		s.cache.mu.Unlock()
@@ -340,7 +357,9 @@ func (s *Store) refreshDiskFingerprint(bar domain.Bar) {
 	key := cacheSeriesKey(bar.InstrumentID, bar.Timeframe)
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
-	s.cache.ensureDayLocked(day)
+	if !s.isCurrentDay(bar.OpenTime) || !s.cache.ensureDayLocked(day) {
+		return
+	}
 	if series := s.cache.series[key]; series != nil {
 		series.disk = fingerprint
 	}
@@ -349,7 +368,9 @@ func (s *Store) refreshDiskFingerprint(bar domain.Bar) {
 func (s *Store) cachedBars(day, key string) ([]domain.Bar, bool) {
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
-	s.cache.ensureDayLocked(day)
+	if day != s.cache.activeDay {
+		return nil, false
+	}
 	series := s.cache.series[key]
 	if series == nil || !series.loaded {
 		return nil, false
@@ -358,13 +379,18 @@ func (s *Store) cachedBars(day, key string) ([]domain.Bar, bool) {
 	return series.snapshot(), true
 }
 
-func (c *currentDayCache) ensureDayLocked(day string) {
+func (c *currentDayCache) ensureDayLocked(day string) bool {
 	if c.activeDay == day {
-		return
+		return true
+	}
+	// UTC ISO dates sort chronologically. Never rewind the live cache.
+	if day < c.activeDay {
+		return false
 	}
 	c.activeDay = day
 	c.resident = 0
 	c.series = make(map[string]*cachedSeries)
+	return true
 }
 
 // Caller holds cache.mu. Keep the same latest-revision rules as disk hydration.
@@ -420,9 +446,7 @@ func (s *Store) CacheStats() CacheStats {
 	s.cache.mu.Lock()
 	stats := CacheStats{Day: s.cache.activeDay, Streams: len(s.cache.series),
 		MaxBars: s.cache.maxBars, MaxSeries: s.cache.maxSeries, Evictions: s.cache.evictions}
-	for _, series := range s.cache.series {
-		stats.Bars += len(series.bars)
-	}
+	stats.Bars = s.cache.resident
 	s.cache.mu.Unlock()
 	stats.Hits = s.cache.hits.Load()
 	stats.Misses = s.cache.misses.Load()

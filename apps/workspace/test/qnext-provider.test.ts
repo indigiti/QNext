@@ -288,6 +288,25 @@ describe('QNextProvider', () => {
       },
     ]);
   });
+  it('preserves canonical corrections and independent outputs on shared history responses', async () => {
+    const a = { time: 100, open: 10, high: 11, low: 9, close: 10, final: true, quality: 'good', revision: 0 };
+    const b = { ...a, time: 200, close: 11 };
+    const corrected = { ...a, close: 10.5, quality: 'recovered', revision: 2, authority_provider: 'upstox' };
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/v1/symbols/')
+      ? jsonResponse(symbolsPayload) : jsonResponse({ bars: [b, a, corrected] })) as typeof fetch;
+    const provider = new QNextProvider({ fetchImpl });
+    const [first, second] = await Promise.all([
+      provider.getCanonicalBars('NIFTY', '1m', { from: 0, to: 1000 }),
+      provider.getCanonicalBars('NIFTY', '1m', { from: 0, to: 1000 }),
+    ]);
+    expect(first.map(bar => [bar.time, bar.close, bar.revision, bar.quality])).toEqual([
+      [100, 10.5, 2, 'RECOVERED'], [200, 11, 0, 'GOOD'],
+    ]);
+    expect(first[0]?.authority_provider).toBe('upstox');
+    expect(first[0]).not.toBe(second[0]);
+    first[0]!.close = 99;
+    expect(second[0]?.close).toBe(10.5);
+  });
   it.each(['1s', '1S', '5s', '5S'])('loads persisted SYN+ %s history across a closed market without widening explicit ranges', async (timeframe) => {
     const now = Date.UTC(2026, 10, 29, 17, 34);
     const bar = {
