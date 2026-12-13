@@ -43,3 +43,5 @@ EA09: the reusable Store.CommitAdmissionBar applies independent journal records 
 ## Cross-stage resource and operational controls
 
 EA05: opt-in QNEXT_BOUNDED_CURRENT_DAY_CACHE=1 sets a 65,536 logical resident-bar / 128 series budget with least-recently-used whole-series eviction. In-flight hydration and accepted asynchronous finals remain pinned until completion, allowing temporary overage rather than dropping data. Disk history is authoritative on rehydration. This is not a total RSS limit and requires comparable live measurements. EA03/EA14: PHP inventory, operation status, queue authorization and Admin controls honor the permanent-history marker; separate raw/options cleanup remains available. No new cleanup permission or activation. EA08 and the live admission/checkpoint gates remain open.
+
+EA06: native Adaptive EMA preserves immutable unchanged-prefix plot objects across live updates and rebuilds affected suffixes; settings changes and failed delivery invalidate reuse. Full input comparison, array copies and Vela full-model delivery remain. This reduces allocations but does not establish O(1) rendering or Pine parity/performance certification.

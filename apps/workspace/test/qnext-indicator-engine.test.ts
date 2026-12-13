@@ -275,3 +275,36 @@ it('detects in-place setting changes without serializing settings on every live 
   opts.emaLength += 1;
   expect(cache.calculate(bars,opts)).toEqual(calculateAdaptiveEma(bars,opts));
 });
+
+it('reuses only proven unchanged native plot objects and preserves prior models', async () => {
+  const engine = new QNextIndicatorEngine();
+  const prepared = await engine.prepare(JSON.stringify({
+    schema: 'QNEXT.INDICATOR/1', id: 'adaptive-ema-qalg', name: 'Adaptive EMA',
+    kind: 'adaptive-ema-qalg', defaults: settings,
+  }), 'reuse-fixture');
+  const bars = Array.from({length: 100}, (_, i) => {
+    const close = 100 + Math.sin(i / 3) * 4;
+    return {time: i + 1, open: close, high: close + 1, low: close - 1, close};
+  });
+  const handlers = {onModel: vi.fn(), onError: vi.fn()};
+  const session = engine.execute({
+    prepared, market: {symbol: 'NIFTY', timeframe: '1m'},
+    bars, getBars: () => bars, mode: 'live',
+  }, handlers);
+  const first = handlers.onModel.mock.calls[0]![0];
+  const oldLast = {...first.series[0].points[99]};
+  bars[99]!.close += 0.25;
+  session.notifyBars?.('complete');
+  const next = handlers.onModel.mock.calls.at(-1)![0];
+  expect(next.series[0].points[0]).toBe(first.series[0].points[0]);
+  expect(next.series[0].points[99]).not.toBe(first.series[0].points[99]);
+  expect(first.series[0].points[99]).toEqual(oldLast);
+  expect(next.series[0].points.map((point: {value: number}) => point.value)).toEqual(calculateAdaptiveEma(bars, settings).ema);
+  bars[20]!.high += 2;
+  session.notifyBars?.('complete');
+  const corrected = handlers.onModel.mock.calls.at(-1)![0];
+  expect(corrected.series[0].points[19]).toBe(next.series[0].points[19]);
+  expect(corrected.series[0].points[20]).not.toBe(next.series[0].points[20]);
+  expect(handlers.onError).not.toHaveBeenCalled();
+  session.stop();
+});
