@@ -307,3 +307,57 @@ func TestCombinedLiveAdmissionAndCanonicalDependencyOmission(t *testing.T) {
 		t.Fatal("combined restart parity", err)
 	}
 }
+
+func TestPermanentOmissionAdoptsVerifiedExistingSourceAndReference(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	openStore := func() *Store {
+		store := New(filepath.Join(root, "storage"))
+		store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+		if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+			pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	store := New(filepath.Join(root, "storage"))
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[365:], candle.New("fixture"))
+	if err != nil || len(targets) != 2 {
+		t.Fatal("fixture", err)
+	}
+	for _, target := range targets {
+		store = openStore()
+		// Replay the same source final after startup; stable existing source
+		// can now prove both targets without requiring a fresh UTC day.
+		if err := store.AppendBar(source[len(source)-1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AppendBar(target); err != nil {
+			t.Fatal(err)
+		}
+		if store.VerifiedCanonicalOmissionStats().Omitted != 1 {
+			t.Fatal("verified existing lane did not resume")
+		}
+	}
+	conflict := source[len(source)-1]
+	conflict.Volume++
+	if err := store.AppendBar(conflict); err == nil {
+		t.Fatal("equal-revision source conflict accepted")
+	}
+	got, err := New(store.root).LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("resumed reference parity failed: %v", err)
+	}
+}

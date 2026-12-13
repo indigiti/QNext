@@ -44,6 +44,7 @@ type durableSourceLane struct {
 	bars    []domain.Bar
 	step    time.Duration
 	synced  bool
+	high    time.Time
 }
 
 type VerifiedOmissionStats struct {
@@ -212,6 +213,10 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			}
 			if !lane.blocked {
 				lane.bars = make([]domain.Bar, size)
+			} else if p.permanent {
+				// A bounded, stable physical source can be adopted after
+				// startup repair or restart. A failed proof stays blocked.
+				p.hydrateSource(s, path, first, lane, size)
 			}
 			p.sources[key] = lane
 		} else if !lane.blocked {
@@ -222,12 +227,21 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 		}
 	}
 
+	if p.permanent && lane != nil {
+		// Do not allow a same-revision source overwrite to invalidate
+		// already-published dependency evidence. Chronological finals
+		// use the bounded ring; older revisions require exact disk proof.
+		if err := p.checkSourceRevisions(s, path, lane, bars); err != nil {
+			return err
+		}
+	}
+
 	// Never omit a partial batch, a protected correction, or a target with
 	// existing durable history. That conservative target guard preserves
 	// mixed-day authority without scanning disk on each derived final.
 	allProven := lane == nil && partitionMissing(path)
 	if p.permanent && lane == nil {
-		allProven = p.liveReferenceEligible(path, first)
+		allProven = p.liveReferenceEligible(s, path, first)
 	}
 	var candidates uint64
 	var proofs []CanonicalDependency
@@ -277,6 +291,9 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 		} else {
 			lane.info = info
 			for _, bar := range bars {
+				if bar.OpenTime.After(lane.high) {
+					lane.high = bar.OpenTime
+				}
 				slot := lane.slot(bar.OpenTime)
 				old := lane.bars[slot]
 				if old.OpenTime.IsZero() || old.OpenTime.Before(bar.OpenTime) ||
@@ -340,4 +357,80 @@ func (p *canonicalOmission) provenChildren(s *Store, target domain.Bar) []domain
 		return nil
 	}
 	return children
+}
+
+func (p *canonicalOmission) hydrateSource(s *Store, path string, first domain.Bar, lane *durableSourceLane, size int) {
+	before, ok := derivedSourceFiles(path)
+	if !ok || before.plain == nil || before.compressed != nil {
+		return
+	}
+	// Adopt only the newest bounded suffix, but validate the complete
+	// source file's identity and the exact revisions in that suffix.
+	budget := int64(derivedMaxSourceBytes)
+	latest, err := s.scanDayDiskWindow(path, time.Time{}, time.Time{}, &budget)
+	if err != nil || len(latest) == 0 || len(latest) > 17280 {
+		return
+	}
+	all := sortedBars(latest)
+	wanted := make(map[int64]uint32)
+	if len(all) > size {
+		all = all[len(all)-size:]
+	}
+	for _, bar := range all {
+		if bar.InstrumentID != first.InstrumentID || bar.Timeframe != first.Timeframe || !bar.Final ||
+			!bar.OpenTime.UTC().Truncate(24*time.Hour).Equal(p.day) {
+			return
+		}
+		wanted[bar.OpenTime.UnixMilli()] = bar.Revision
+	}
+	found, err := s.readDependencyRevisions(path, first.InstrumentID, first.Timeframe, wanted, true)
+	after, stable := derivedSourceFiles(path)
+	if err != nil || !stable || !before.equal(after) || len(found) != len(wanted) {
+		return
+	}
+	lane.bars = make([]domain.Bar, size)
+	for _, bar := range all {
+		if liveSourceBar(found[bar.OpenTime.UnixMilli()]) != liveSourceBar(bar) {
+			lane.bars = nil
+			return
+		}
+		lane.bars[lane.slot(bar.OpenTime)] = bar
+	}
+	lane.high = all[len(all)-1].OpenTime
+	lane.info, lane.blocked = after, false
+}
+
+func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *durableSourceLane, bars []domain.Bar) error {
+	for i, bar := range bars {
+		// Check duplicates within a single recovery batch too.
+		for _, prior := range bars[:i] {
+			if prior.OpenTime.Equal(bar.OpenTime) && prior.Revision == bar.Revision &&
+				liveSourceBar(prior) != liveSourceBar(bar) {
+				return errors.New("conflicting canonical source revision in batch")
+			}
+		}
+		if !lane.blocked && bar.OpenTime.After(lane.high) {
+			continue
+		}
+		if !lane.blocked && len(lane.bars) > 0 {
+			prior := lane.bars[lane.slot(bar.OpenTime)]
+			if prior.OpenTime.Equal(bar.OpenTime) && prior.Revision == bar.Revision {
+				if liveSourceBar(prior) != liveSourceBar(bar) {
+					return errors.New("conflicting canonical source revision")
+				}
+				continue
+			}
+		}
+		// Older or externally changed lanes must not overwrite an exact
+		// source revision referenced by compact history.
+		wanted := map[int64]uint32{bar.OpenTime.UnixMilli(): bar.Revision}
+		found, err := s.readDependencyRevisions(path, bar.InstrumentID, bar.Timeframe, wanted, true)
+		if err != nil {
+			return err
+		}
+		if prior, ok := found[bar.OpenTime.UnixMilli()]; ok && liveSourceBar(prior) != liveSourceBar(bar) {
+			return errors.New("conflicting durable canonical source revision")
+		}
+	}
+	return nil
 }

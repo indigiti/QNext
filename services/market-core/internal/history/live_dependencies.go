@@ -248,22 +248,48 @@ func (s *Store) readLiveDependencyDay(id, target string, day time.Time, raw []by
 }
 
 type liveReferenceLane struct {
-	info  os.FileInfo
-	close int64
+	info    os.FileInfo
+	close   int64
+	blocked bool
 }
 
-func (p *canonicalOmission) liveReferenceEligible(path string, first domain.Bar) bool {
+func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first domain.Bar) bool {
 	for _, name := range []string{path, path + ".gz"} {
 		if _, err := os.Lstat(name); !os.IsNotExist(err) {
 			return false
 		}
 	}
 	ref, err := os.Lstat(path + ".ref")
-	prior, owned := p.refs[omissionLane{first.InstrumentID, first.Timeframe}]
+	key := omissionLane{first.InstrumentID, first.Timeframe}
+	prior, owned := p.refs[key]
 	if !owned {
-		return os.IsNotExist(err)
+		if os.IsNotExist(err) {
+			return true
+		}
+		// Reopen a previously certified reference only once per lane.
+		// Do not resume a corrupt, archived, or mixed physical partition.
+		p.refs[key] = liveReferenceLane{blocked: true}
+		if err != nil || !ref.Mode().IsRegular() {
+			return false
+		}
+		raw, err := readHistoryReference(path + ".ref")
+		if err != nil || !isLiveDependencyReference(raw) {
+			return false
+		}
+		bars, err := s.readLiveDependencyDay(first.InstrumentID, first.Timeframe, p.day, raw)
+		after, statErr := os.Lstat(path + ".ref")
+		if err != nil || statErr != nil || len(bars) == 0 || !sameDerivedFile(ref, after) {
+			return false
+		}
+		for _, bar := range bars {
+			if end := bar.CloseTime.UnixMilli(); end > prior.close {
+				prior.close = end
+			}
+		}
+		prior.info = after
+		p.refs[key] = prior
 	}
-	return err == nil && ref.Mode().IsRegular() && sameDerivedFile(ref, prior.info) &&
+	return !prior.blocked && err == nil && ref.Mode().IsRegular() && sameDerivedFile(ref, prior.info) &&
 		first.OpenTime.UnixMilli() >= prior.close
 }
 
@@ -273,11 +299,11 @@ func (p *canonicalOmission) liveReferenceEligible(path string, first domain.Bar)
 func (p *canonicalOmission) appendLiveReference(s *Store, path string, bars []domain.Bar, proofs []CanonicalDependency) (bool, error) {
 	first := bars[0]
 	key := omissionLane{first.InstrumentID, first.Timeframe}
-	prior, owned := p.refs[key]
 	tf, ok := p.resolve(first.Timeframe)
-	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(path, first) {
+	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(s, path, first) {
 		return false, nil
 	}
+	prior, owned := p.refs[key]
 	var data []byte
 	if !owned {
 		header, err := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: first.InstrumentID,
