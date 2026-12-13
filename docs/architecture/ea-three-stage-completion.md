@@ -17,3 +17,11 @@ Measure comparable host CPU/RSS/I/O, live chart load/paint, memory growth, recov
 ## Completion rules
 
 CI success is not runtime certification. A stage is complete only after all its listed implementation and acceptance gates pass, with a recorded exact source commit and evidence. Missing host access or measurements are INCONCLUSIVE. Proposed improvement targets are not achieved metrics. Do not claim all EA or CS work is complete from this first increment. Do not activate canonical-only writes or delete existing data based on this document.
+
+## Stage 1 second increment
+
+EA03: add explicit host policy marker config/canonical-candles-permanent. Presence overrides old blanket market-candle expiry for Go synchronous/async/recovery writers, the isolated durable admission prototype, and the Python automatic/manual/bulk expiry worker; it also disables 1s cold retirement. The marker is applied only with all writers/maintenance stopped, after installing a compatible release; restart all services and verify the effective policy. Never remove the marker on a running host. Existing rolling retention remains available when absent. In permanent mode, unverified derived and calendar history is also held against blanket expiry; only certified backed-up derived retirement is allowed. No marker is created by deployment. The old Indian omission preview remains held and incompatible with permanent mode until its reader/dependency contract is replaced.
+
+EA07: stream the validated SYN+ source journal into private candidate pipeline state instead of retaining the full snapshot slice. Preserve duplicate validation, cutoff, quality, exact OHLC, volume and preflight-before-write behavior. Restart refuses conflicting explicit synthetic versions. This reduces retained snapshot memory, but is not a durable checkpoint or bounded suffix replay; those remain mandatory.
+
+EA09: async admission and retry use the same Store expiration rule as synchronous recovery, including legacy rolling-expiry markers, so a permanently expired queue item is not retried forever. Independent device-backed durable failure isolation is still unactivated and requires deployment verification. No production data removed.

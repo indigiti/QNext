@@ -52,7 +52,18 @@ def configured(root, h):
     return marker.exists() and read_small(marker, h, 128).decode().strip() == CONFIRM
 
 
+def permanent_market_history(root):
+    # Match the Go startup policy: presence, including a dangling symlink
+    # or invalid marker, holds destructive candle cleanup.
+    config = root / "config"
+    if config.is_symlink() or (config.exists() and not config.is_dir()):
+        return True
+    return os.path.lexists(config / "canonical-candles-permanent")
+
+
 def one_second_days(root, h):
+    if permanent_market_history(root):
+        return None
     marker = root / "config/candle-1s-retirement-enabled"
     days = root / "config/candle-1s-retention-days"
     if any(path.is_symlink() or path.parent.is_symlink() for path in (marker, days)):
@@ -230,6 +241,8 @@ def backup_path(root, source, h):
 
 
 def retire(root, source, before, audit, h):
+    if permanent_market_history(root) and source.relative_to(root / "storage/market").parts[1] in ("1s", "5s", "1m"):
+        raise ValueError("permanent canonical candle history is protected")
     bars_sha = audit.get("bars_sha256")
     canonical_exact = audit.get("canonical_exact")
     if not isinstance(bars_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", bars_sha) or type(canonical_exact) is not bool:
@@ -306,6 +319,8 @@ def retire(root, source, before, audit, h):
 
 
 def expiry_enabled(root, h):
+    if permanent_market_history(root):
+        return False
     marker = root / "config/candle-expiry-30d-enabled"
     if marker.parent.is_symlink() or marker.is_symlink():
         raise ValueError("unsafe expiry marker")
@@ -318,6 +333,9 @@ CALENDAR_SPAN = {"1D": 2, "1W": 8, "1M": 32, "3M": 93, "6M": 185, "12M": 367}
 
 def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar=False, guard=None):
     """Called under lifecycle/storage locks and online closed-history lock when applicable."""
+    if permanent_market_history(root):
+        return {"state": "EXPIRY_HELD", "reclaimed_bytes": 0, "deleted_files": 0,
+                "reason": "Permanent market history: blanket candle expiry is disabled; use certified retirement."}
     if selected is None and bulk_cutoff is None and not expiry_enabled(root, h):
         return {"state": "EXPIRY_DISABLED", "reclaimed_bytes": 0}
     guard = guard or (lambda: h["check_offline"](root / "run"))
@@ -413,6 +431,8 @@ def expiry_sweep(root, now, h, selected=None, bulk_cutoff=None, include_calendar
                 report["held_days"] += 1
                 continue
             for source, fingerprint, blocks in members:
+                if permanent_market_history(root):
+                    raise ValueError("permanent history policy changed during expiry")
                 if h["identity"](source.lstat()) != fingerprint:
                     raise ValueError("partition changed during expiry")
                 source.unlink()

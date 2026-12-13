@@ -43,6 +43,7 @@ type Store struct {
 	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
 	rollingExpiry      bool
+	permanentHistory   bool
 	migrationAudit     *canonicalWriteAudit
 	omission           *canonicalOmission
 }
@@ -90,6 +91,7 @@ type barRecord struct {
 func New(root string) *Store {
 	store := &Store{root: root, cache: newCurrentDayCache()}
 	if root != "" {
+		store.permanentHistory = retention.PermanentMarketHistory(root)
 		raw, err := readSmallHistoryFile(filepath.Join(filepath.Dir(filepath.Clean(root)), "config", "candle-expiry-30d-enabled"), 128)
 		store.rollingExpiry = err == nil && strings.TrimSpace(string(raw)) == rollingExpiryConfirmation
 	}
@@ -110,6 +112,12 @@ func expiredIntradayBar(bar domain.Bar, now time.Time) bool {
 	default:
 		return false
 	}
+}
+
+// Keep synchronous, asynchronous and recovery expiry decisions identical.
+func (s *Store) writeExpired(bar domain.Bar, now time.Time) bool {
+	return !s.permanentHistory && ((s.rollingExpiry && expiredIntradayBar(bar, now)) ||
+		(retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, now)))
 }
 
 func validateBar(bar domain.Bar) error {
@@ -179,14 +187,14 @@ func (s *Store) appendPhysicalBatch(bars []domain.Bar) error {
 	var data []byte
 	var auditCounts, auditBytes [domain.StorageClassCount]uint64
 	var now time.Time
-	if s.rollingExpiry || retention.Enabled() {
+	if !s.permanentHistory && (s.rollingExpiry || retention.Enabled()) {
 		now = time.Now()
 	}
 	for _, bar := range bars {
 		if err := validateBar(bar); err != nil {
 			return err
 		}
-		if (s.rollingExpiry && expiredIntradayBar(bar, now)) || (retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, now)) {
+		if s.writeExpired(bar, now) {
 			return ErrHistoryExpired
 		}
 		if s.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime) != path {
@@ -213,7 +221,7 @@ func (s *Store) appendPhysicalBatch(bars []domain.Bar) error {
 		return err
 	}
 	defer unlock()
-	if retention.Enabled() && retention.FullyExpired(bars[0].Timeframe, bars[0].OpenTime, time.Now()) {
+	if s.writeExpired(bars[0], time.Now()) {
 		return ErrHistoryExpired
 	}
 	lock := s.diskLock(path)

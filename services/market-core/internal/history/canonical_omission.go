@@ -53,7 +53,7 @@ type VerifiedOmissionStats struct {
 // requested days, so a verified rolling intraday retention policy is required.
 func (s *Store) EnableVerifiedCanonicalOmission(from time.Time, ids map[string]bool,
 	resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor, equal func(domain.Bar, domain.Bar) bool) error {
-	if s == nil || (!s.rollingExpiry && !retention.Enabled()) {
+	if s == nil || s.permanentHistory || (!s.rollingExpiry && !retention.Enabled()) {
 		return errors.New("verified omission requires configured rolling intraday retention")
 	}
 	if from.IsZero() || !from.Equal(from.UTC().Truncate(24*time.Hour)) ||

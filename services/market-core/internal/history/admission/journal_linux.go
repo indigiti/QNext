@@ -44,15 +44,16 @@ type entry struct {
 }
 
 type Journal struct {
-	mu       sync.Mutex
-	root     string
-	dir      *os.File
-	owner    *os.File
-	capacity int
-	pending  []uint64
-	next     uint64
-	failed   error
-	closed   bool
+	mu               sync.Mutex
+	root             string
+	dir              *os.File
+	owner            *os.File
+	capacity         int
+	pending          []uint64
+	next             uint64
+	failed           error
+	closed           bool
+	permanentHistory bool
 }
 
 // Open requires two existing, non-overlapping, real directories on different
@@ -116,7 +117,8 @@ func openJournal(root, canonicalRoot string, capacity int, fixtureSameDevice boo
 		_ = dir.Close()
 		return nil, err
 	}
-	j := &Journal{root: root, dir: dir, owner: owner, capacity: capacity, next: 1}
+	j := &Journal{root: root, dir: dir, owner: owner, capacity: capacity, next: 1,
+		permanentHistory: retention.PermanentMarketHistory(canonicalRoot)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -235,7 +237,7 @@ func (j *Journal) usable() error {
 // fsync. A publication whose durability is ambiguous latches the journal;
 // restart validation is required, not blind admission of a later record.
 func (j *Journal) Admit(bar domain.Bar) error {
-	if retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+	if !j.permanentHistory && retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
 		return errors.New("admission outside rolling retention")
 	}
 	j.mu.Lock()
@@ -310,7 +312,7 @@ func (j *Journal) ReplayOne(apply func(domain.Bar) error) (bool, error) {
 	}
 	// An expired admitted record is intentionally retired, not replayed into
 	// a deleted partition. All retained records still require durable apply.
-	if !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+	if j.permanentHistory || !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
 		if err := apply(bar); err != nil {
 			return false, err
 		}
