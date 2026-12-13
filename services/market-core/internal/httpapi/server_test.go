@@ -345,7 +345,7 @@ func TestLimitedDerivedEndpointKeepsOldProxyVolumeAndIgnoresStaleBroker(t *testi
 	h := &pagedHistoryFixture{}
 	for i, at := range []time.Time{first, second} {
 		bar := domain.Bar{InstrumentID: "QNEXT:NIFTY-SYN+", Timeframe: "5m", OpenTime: at,
-			CloseTime: at.Add(5*time.Minute), Open: 100, High: 102, Low: 99, Close: 101, Final: true}
+			CloseTime: at.Add(5 * time.Minute), Open: 100, High: 102, Low: 99, Close: 101, Final: true}
 		h.price = append(h.price, bar)
 		bar.InstrumentID = "NSE:NIFTY50"
 		bar.Volume = float64(50 + i)

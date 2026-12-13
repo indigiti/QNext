@@ -192,7 +192,7 @@ func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, l
 	}
 	result := make([]domain.Bar, 0, limit)
 	for end := to.UTC(); end.After(from); {
-		start := end.Add(-time.Nanosecond).Truncate(24 * time.Hour).AddDate(0, 0, 1-pageDays)
+		start := end.Add(-time.Nanosecond).Truncate(24*time.Hour).AddDate(0, 0, 1-pageDays)
 		if start.Before(from) {
 			start = from
 		}
