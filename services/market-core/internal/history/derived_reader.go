@@ -70,6 +70,8 @@ type DerivedReader struct {
 	resolve           HistoricalSourceResolver
 	reconstruct       HistoricalReconstructor
 	utcIDs            map[string]bool // explicitly registered direct-market session policy
+	calendarIDs       map[string]string // explicitly registered non-synthetic calendar lanes
+	calendars         *marketcalendar.Registry
 	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
 	utcPartialFrom    time.Time       // authorized cutover, configured before serving
 	indianPartialFrom time.Time
@@ -189,6 +191,17 @@ func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, l
 	pageDays := 7
 	if strings.HasSuffix(target, "s") {
 		pageDays = 1
+	} else if r.calendarIDs[id] != "" {
+		switch target {
+		case "1M":
+			pageDays = 32
+		case "3M":
+			pageDays = 94
+		case "6M":
+			pageDays = 186
+		case "12M":
+			pageDays = 367
+		}
 	}
 	result := make([]domain.Bar, 0, limit)
 	for end := to.UTC(); end.After(from); {
@@ -218,6 +231,9 @@ func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, l
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
 	if from.IsZero() || to.IsZero() || !from.Before(to) || r.resolve == nil || r.reconstruct == nil {
 		return r.store.LoadRange(id, target, from, to)
+	}
+	if calendarFrame(target) && r.calendarIDs[id] != "" {
+		return r.loadCalendarRange(id, target, from, to)
 	}
 	sourceTF, supported := r.resolve(target)
 	// Indian instruments keep their existing session policy. Direct feeds

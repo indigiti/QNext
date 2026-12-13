@@ -411,6 +411,16 @@ func main() {
 			}
 		}
 		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		if os.Getenv("QNEXT_CALENDAR_DERIVED_READS") != "0" {
+			calendarIDs := make(map[string]string)
+			for _, instrument := range registry.ListVisible() {
+				if !instrument.Synthetic && instrument.CalendarID != "" &&
+					(instrument.CalendarID == "NSE_EQ" || instrument.CalendarID == "BSE_EQ" || instrument.Timezone == "UTC") {
+					calendarIDs[instrument.ID] = instrument.CalendarID
+				}
+			}
+			reader.RegisterCalendarInstruments(calendars, calendarIDs)
+		}
 		if nseMinuteSync != nil {
 			minuteIDs := make(map[string]bool, len(nseMinuteSync.Symbols))
 			for _, entry := range nseMinuteSync.Symbols {
