@@ -21,8 +21,21 @@ type admissionWatermark struct {
 // During explicitly enabled live admission, the Store serializes ordinary
 // synchronous writers and replay. External writers remain prohibited.
 func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
+	return s.commitAdmissionBar(bar, false)
+}
+
+// CommitAdmissionBarOffline requires the exclusive storage maintenance
+// lock and stopped producers. Avoid taking a nested shared retention lock.
+func (s *Store) CommitAdmissionBarOffline(bar domain.Bar) error {
+	return s.commitAdmissionBar(bar, true)
+}
+
+func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 	if s == nil || s.root == "" || (s.omission != nil && !s.omission.permanent) {
 		return errors.New("durable admission replay requires permanent proof-backed or physical history")
+	}
+	if offlineLocked && (s.admission != nil || s.omission != nil) {
+		return errors.New("offline replay requires stopped ordinary store")
 	}
 	if s.admission != nil {
 		s.admissionMu.Lock()
@@ -132,7 +145,13 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 		}
 	}
 	if appendRecord {
-		if err := s.appendBarDisk(bar); err != nil {
+		var err error
+		if offlineLocked {
+			err = s.appendPhysicalBatchWithLock([]domain.Bar{bar}, true)
+		} else {
+			err = s.appendBarDisk(bar)
+		}
+		if err != nil {
 			return err
 		}
 	}

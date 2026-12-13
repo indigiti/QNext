@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
@@ -81,9 +82,10 @@ func (s *Store) MaterializeLiveReference(id, tf string, day time.Time) (int, err
 	} else if !os.IsNotExist(err) {
 		return 0, err
 	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i].OpenTime.Before(missing[j].OpenTime) })
 	for offset := 0; offset < len(missing); offset += MaxRecoveryBatch {
 		end := min(offset+MaxRecoveryBatch, len(missing))
-		if err := s.appendPhysicalBatch(missing[offset:end]); err != nil {
+		if err := s.appendPhysicalBatchWithLock(missing[offset:end], true); err != nil {
 			return 0, err
 		}
 	}

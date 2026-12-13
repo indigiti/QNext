@@ -194,6 +194,11 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 }
 
 func (s *Store) appendPhysicalBatch(bars []domain.Bar) error {
+	return s.appendPhysicalBatchWithLock(bars, false)
+}
+
+// Offline callers already hold the exclusive storage maintenance lock.
+func (s *Store) appendPhysicalBatchWithLock(bars []domain.Bar, offlineLocked bool) error {
 	if len(bars) == 0 {
 		return nil
 	}
@@ -233,11 +238,13 @@ func (s *Store) appendPhysicalBatch(bars []domain.Bar) error {
 			data = append(data, '\n')
 		}
 	}
-	unlock, err := retention.LockClosed(s.root, bars[0].OpenTime, time.Now())
-	if err != nil {
-		return err
+	if !offlineLocked {
+		unlock, err := retention.LockClosed(s.root, bars[0].OpenTime, time.Now())
+		if err != nil {
+			return err
+		}
+		defer unlock()
 	}
-	defer unlock()
 	if s.writeExpired(bars[0], time.Now()) {
 		return ErrHistoryExpired
 	}

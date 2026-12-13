@@ -43,7 +43,7 @@ func admissionReplayCLI(args []string, out io.Writer) error {
 			break
 		}
 		var ok bool
-		ok, failure = journal.ReplayOneStrict(store.CommitAdmissionBar)
+		ok, failure = journal.ReplayOneStrict(store.CommitAdmissionBarOffline)
 		if failure != nil {
 			break
 		}
