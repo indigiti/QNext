@@ -135,3 +135,15 @@ it('coalesces identical completed snapshots but retains final corrections and ex
   expect(session.notifyBars).toHaveBeenCalledTimes(4);
   active.stop();
 });
+
+it('retains completion after input revision on the same bar', async () => {
+  const { engine, session, request, handlers } = setup();
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'inputs');
+  const active = engine.execute(request(prepared), handlers);
+  active.notifyBars('complete');
+  active.update({ gapTf: '5' });
+  active.notifyBars('complete');
+  expect(session.update).toHaveBeenCalledWith({ gapTf: '5' });
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.stop();
+});

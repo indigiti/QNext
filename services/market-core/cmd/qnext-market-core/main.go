@@ -411,6 +411,16 @@ func main() {
 			}
 		}
 		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		if os.Getenv("QNEXT_CALENDAR_DERIVED_READS") != "0" {
+			calendarIDs := make(map[string]string)
+			for _, instrument := range registry.ListVisible() {
+				if !instrument.Synthetic && instrument.CalendarID != "" &&
+					(instrument.CalendarID == "NSE_EQ" || instrument.CalendarID == "BSE_EQ" || instrument.Timezone == "UTC") {
+					calendarIDs[instrument.ID] = instrument.CalendarID
+				}
+			}
+			reader.RegisterCalendarInstruments(calendars, calendarIDs)
+		}
 		if nseMinuteSync != nil {
 			minuteIDs := make(map[string]bool, len(nseMinuteSync.Symbols))
 			for _, entry := range nseMinuteSync.Symbols {
@@ -527,20 +537,29 @@ func main() {
 			}
 
 			return map[string]any{
-				"live_configured":              config != nil,
-				"resilience_configured":        resilienceConfig != nil,
-				"nifty_instrument_id":          niftyID,
-				"synthetic_instrument_id":      syntheticID,
-				"markets":                      marketStatus,
-				"option_recording":             optionRecording,
-				"raw_capture_configured":       config != nil && strings.TrimSpace(os.Getenv("QNEXT_RAW_CAPTURE")) == "1",
-				"telemetry":                    snapshot,
-				"resilience":                   resilienceMetrics.Snapshot(),
-				"gap_recovery":                 gapRecoveryTracker.Snapshot(),
-				"raw_retention":                rawRetention.Snapshot(),
-				"order_flow":                   capturedFlow.Stats(),
-				"live_integrity":               integrityStatus,
-				"nse_1m":                       nseMinuteStatus(nseMinuteSync),
+				"live_configured":         config != nil,
+				"resilience_configured":   resilienceConfig != nil,
+				"nifty_instrument_id":     niftyID,
+				"synthetic_instrument_id": syntheticID,
+				"markets":                 marketStatus,
+				"option_recording":        optionRecording,
+				"raw_capture_configured":  config != nil && strings.TrimSpace(os.Getenv("QNEXT_RAW_CAPTURE")) == "1",
+				"telemetry":               snapshot,
+				"resilience":              resilienceMetrics.Snapshot(),
+				"gap_recovery":            gapRecoveryTracker.Snapshot(),
+				"raw_retention":           rawRetention.Snapshot(),
+				"order_flow":              capturedFlow.Stats(),
+				"live_integrity":          integrityStatus,
+				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
+				"storage_runtime": map[string]any{
+					"permanent_history_active": store.PermanentHistoryActive(),
+					"dependency_requested":     os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1",
+					"dependency_active":        store.VerifiedCanonicalOmissionStats().DurableDependencies,
+					"omitted_records":          store.VerifiedCanonicalOmissionStats().Omitted,
+					"held_records":             store.VerifiedCanonicalOmissionStats().Held,
+					"independent_requested":    os.Getenv("QNEXT_LIVE_ADMISSION_ROOT") != "",
+					"independent_active":       store.IndependentAdmissionActive(),
+				},
 				"canonical_migration_audit":    map[string]any{"writes": store.CanonicalWriteAudit(), "indian_read_preview_from_utc": indianDerivedFrom, "indian_write_cutover": store.VerifiedCanonicalOmissionStats().Enabled, "indian_write_omission_requested": indianOmissionRequested, "verified_omission": store.VerifiedCanonicalOmissionStats()},
 				"direct_canonical_persistence": map[string]any{"enabled": !directCanonicalFrom.IsZero(), "cutover_utc": directCanonicalFrom, "read_cutover_utc": directDerivedFrom},
 				"direct_feeds":                 map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},

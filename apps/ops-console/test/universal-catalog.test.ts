@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, type DirectoryRow } from '../src/universal-catalog';
+import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, type DirectoryRow } from '../src/universal-catalog';
 
 describe('universal catalog safety', () => {
   const candidate: DirectoryRow = {name:'OKX',family:'Crypto API',detail:'Not certified',state:'Candidate'};
@@ -50,4 +50,13 @@ it('keeps individually disabled Indian symbols visible independently of the glob
     {symbol:'RELIANCE',name:'BSE',provider_key:'BSE_EQ|123',disabled:true}]});
   expect(rows.find(x=>x.name==='NSE:RELIANCE')?.detail).toBe('1m · Saved ON');
   expect(rows.find(x=>x.name==='BSE:RELIANCE')?.detail).toBe('1m · Saved OFF');
+});
+
+it('reports configured direct providers even before any quote telemetry', () => {
+  const result = directDirectoryEvidence([
+    {spec:{adapter:'bitunix',instrument_id:'BITUNIX:BTCUSDT',enabled:true},active:false},
+    {spec:{adapter:'bitunix',instrument_id:'BITUNIX:ETHUSDT',enabled:false},active:false}
+  ]);
+  expect(result.exchanges[0]).toMatchObject({name:'BITUNIX',state:'Configured',detail:'0/1 prepared · 2 configured; live health separate'});
+  expect(result.providers[0]?.family).toBe('Data provider');
 });

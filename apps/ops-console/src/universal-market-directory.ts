@@ -1,7 +1,7 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
 import { installInstrumentSearch } from './instrument-search';
-import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, type DirectoryRow } from './universal-catalog';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
@@ -152,11 +152,12 @@ function evidenceFromFeed(feed: FeedStatusBody | undefined): void {
     if (!market.exchange) continue;
     exchangeEvidence.push({name: market.exchange, family: 'Traditional', detail: 'Active core market reported by Market Core', state: 'Configured', route: 'market', scope: marketScopeFor(market.exchange)});
   }
-  rows.exchanges = mergeDirectory(rows.exchanges, exchangeEvidence);
+  const direct = directDirectoryEvidence(feed.direct_feeds?.feeds ?? []);
+  rows.exchanges = mergeDirectory(rows.exchanges, [...exchangeEvidence, ...direct.exchanges]);
   const providerEvidence: DirectoryRow[] = Object.keys(feed.telemetry?.providers ?? {}).map(name => ({
     name, family: 'Data provider', detail: 'Telemetry observed; health unverified', state: 'Observed', route: 'settings',
   }));
-  rows.providers = mergeDirectory(rows.providers, providerEvidence);
+  rows.providers = mergeDirectory(rows.providers, [...direct.providers, ...providerEvidence]);
 }
 
 export async function refreshMarketDirectory(force = false): Promise<void> {

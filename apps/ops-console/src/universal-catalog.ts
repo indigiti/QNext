@@ -50,3 +50,24 @@ export function configuredSymbolRows(rows: DirectoryRow[], direct?: DirectFeedCo
     '1m · Saved '+(item.disabled?'OFF':minute!.enabled===null?'host setting':minute!.enabled?'ON':'OFF'),'minute-editor','nse-minute');
   return [...byID.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
+
+export function directDirectoryEvidence(feeds: NonNullable<NonNullable<import('./api').FeedStatusBody['direct_feeds']>['feeds']>): { exchanges: DirectoryRow[]; providers: DirectoryRow[] } {
+  const groups = new Map<string, { active: number; enabled: number; total: number }>();
+  for (const item of feeds) {
+    const exchange = item.spec.instrument_id.split(':')[0];
+    if (!exchange) continue;
+    const group = groups.get(exchange) ?? { active: 0, enabled: 0, total: 0 };
+    group.total++;
+    if (item.spec.enabled) group.enabled++;
+    if (item.active) group.active++;
+    groups.set(exchange, group);
+  }
+  const exchanges: DirectoryRow[] = [], providers: DirectoryRow[] = [];
+  for (const [name, group] of groups) {
+    const row: DirectoryRow = { name, family: 'Crypto API', state: 'Configured', route: 'market', scope: 'other',
+      detail: group.active + '/' + group.enabled + ' prepared · ' + group.total + ' configured; live health separate' };
+    exchanges.push(row);
+    providers.push({ ...row, family: 'Data provider', route: 'settings' });
+  }
+  return { exchanges, providers };
+}

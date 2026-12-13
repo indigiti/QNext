@@ -2,6 +2,8 @@ package history
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 )
@@ -19,6 +21,10 @@ type LiveAdmission interface {
 func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
 	if s == nil || inbox == nil || !s.permanentHistory || (s.omission != nil && !s.omission.permanent) || s.admission != nil {
 		return errors.New("live admission requires permanent history and exclusive startup")
+	}
+	raw, err := readSmallHistoryFile(filepath.Join(filepath.Dir(s.root), "config", "canonical-candles-permanent"), 128)
+	if err != nil || strings.TrimSpace(string(raw)) != "PERMANENT CANONICAL HISTORY/1" {
+		return errors.New("live admission requires verified permanent activation marker")
 	}
 	asyncRegistry.Lock()
 	defer asyncRegistry.Unlock()

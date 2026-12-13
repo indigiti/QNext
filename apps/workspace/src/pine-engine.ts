@@ -56,14 +56,14 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
       const pending = preparing.get(id)?.get(source);
       if (pending) return pending;
       const promise = Promise.resolve().then(async () => {
-      const prepared = await engine.prepare(source, id);
-      const explicit = /^[ \t]*\/\/[ \t]*@qnext-confirmed-mtf-recompute[ \t]*\r?$/m.test(source);
-      const legacyTrinity = prepared.meta.title?.trim().toLowerCase() === 'trinity midpoint atr ribbon'
-        && /\brequest\s*\.\s*security\s*\(/.test(source);
-      if (explicit || legacyTrinity) {
-        optedIn.add(prepared);
-      }
-      return prepared;
+        const prepared = await engine.prepare(source, id);
+        const explicit = /^[ \t]*\/\/[ \t]*@qnext-confirmed-mtf-recompute[ \t]*\r?$/m.test(source);
+        const legacyTrinity = prepared.meta.title?.trim().toLowerCase() === 'trinity midpoint atr ribbon'
+          && /\brequest\s*\.\s*security\s*\(/.test(source);
+        if (explicit || legacyTrinity) {
+          optedIn.add(prepared);
+        }
+        return prepared;
       });
       // Bound retained source references and clear success/failure alike.
       if (pendingCount < 16) {
@@ -93,6 +93,12 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
       let lastCompleteSnapshot: Array<number | undefined> | undefined;
       return {
         ...session,
+        update(inputs) {
+          // A new input revision invalidates completion dedupe, even
+          // if the price snapshot has not changed.
+          lastComplete = lastCompleteSnapshot = undefined;
+          session.update(inputs);
+        },
         notifyBars(reason) {
           if (reason === 'backfill') {
             lastScheduled = snapshotKey(req, lastScheduled);

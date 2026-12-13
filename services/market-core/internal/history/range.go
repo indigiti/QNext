@@ -50,14 +50,33 @@ func (s *Store) LoadRange(instrumentID, timeframe string, from, to time.Time) ([
 		}
 		// Both disk and current-day snapshots are ordered by open time.
 		// Copy only the selected bars; callers cannot mutate the cache.
-		start := sort.Search(len(bars), func(i int) bool {
-			return !bars[i].OpenTime.Before(from)
-		})
-		end := sort.Search(len(bars), func(i int) bool {
-			return !bars[i].OpenTime.Before(to)
-		})
+		start, end := rangeWindow(bars, from, to)
 		result = append(result, bars[start:end]...)
 		day = next
 	}
 	return result, nil
+}
+
+// rangeWindow retains the normal half-open interval and immutable snapshot
+// contract. Recent chart reads usually end at the newest candle, so avoid
+// searching the whole snapshot twice for a small trailing window.
+func rangeWindow(bars []domain.Bar, from, to time.Time) (int, int) {
+	end := len(bars)
+	if end > 0 && !bars[end-1].OpenTime.Before(to) {
+		end = sort.Search(end, func(i int) bool {
+			return !bars[i].OpenTime.Before(to)
+		})
+	}
+	start := end
+	const recent = 8
+	floor := max(0, end-recent)
+	for start > floor && !bars[start-1].OpenTime.Before(from) {
+		start--
+	}
+	if start == floor && start > 0 && !bars[start-1].OpenTime.Before(from) {
+		start = sort.Search(start, func(i int) bool {
+			return !bars[i].OpenTime.Before(from)
+		})
+	}
+	return start, end
 }

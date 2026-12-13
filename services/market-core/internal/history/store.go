@@ -563,3 +563,11 @@ func timeFromMilli(value int64) time.Time {
 	}
 	return time.UnixMilli(value).UTC()
 }
+
+func (s *Store) PermanentHistoryActive() bool {
+	return s != nil && s.permanentHistory
+}
+
+func (s *Store) IndependentAdmissionActive() bool {
+	return s != nil && s.admission != nil
+}
