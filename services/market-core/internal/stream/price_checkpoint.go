@@ -101,7 +101,10 @@ func readPriceCheckpoint(path string) (priceCheckpoint, error) {
 	if hex.EncodeToString(sum[:]) != envelope.Digest {
 		return state, errors.New("checkpoint checksum mismatch")
 	}
-	return state, json.Unmarshal(envelope.Payload, &state)
+	if err := json.Unmarshal(envelope.Payload, &state); err != nil {
+		return priceCheckpoint{}, err
+	}
+	return state, nil
 }
 
 func savePriceCheckpoint(path string, payload []byte) error {
