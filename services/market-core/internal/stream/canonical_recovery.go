@@ -136,11 +136,24 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		bars = append(bars, bar)
 	}
 	sort.Slice(bars, func(i, j int) bool {
-		if bars[i].OpenTime.Equal(bars[j].OpenTime) {
+		if bars[i].Timeframe != bars[j].Timeframe {
 			return bars[i].Timeframe < bars[j].Timeframe
 		}
 		return bars[i].OpenTime.Before(bars[j].OpenTime)
 	})
+	// Each lane is chronological. Batch only records in the same UTC
+	// partition; recovery must remain durable before the bridge is installed.
+	pending := make([]domain.Bar, 0, history.MaxRecoveryBatch)
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if err := store.AppendRecoveryBatch(pending); err != nil {
+			return err
+		}
+		pending = pending[:0]
+		return nil
+	}
 	for i, bar := range bars {
 		old, exists := persisted[bar.Key()]
 		closeAt := bar.CloseTime
@@ -161,11 +174,21 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 			}
 			// Recovery is off the live tick path; make recovered finals durable
 			// before publishing the latest state or subscribing to the feed.
-			if err := store.AppendBar(bar); err != nil {
-				return err
+			if len(pending) > 0 {
+				first := pending[0]
+				if len(pending) == history.MaxRecoveryBatch || first.Timeframe != bar.Timeframe ||
+					!first.OpenTime.UTC().Truncate(24*time.Hour).Equal(bar.OpenTime.UTC().Truncate(24*time.Hour)) {
+					if err := flush(); err != nil {
+						return err
+					}
+				}
 			}
+			pending = append(pending, bar)
 		}
 		bars[i] = bar
+	}
+	if err := flush(); err != nil {
+		return err
 	}
 	// All validation and required writes succeeded. Install the candidate
 	// while holding volumeMu; no forming bar was published during preflight.

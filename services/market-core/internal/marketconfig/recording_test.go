@@ -35,3 +35,26 @@ func TestRecordingExclusionsPreserveCanonicalLanes(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalRecordingProfilePreservesSelections(t *testing.T) {
+	cfg := validConfig()
+	cfg.Timeframes = []string{"1m", "15s"}
+	cfg.ChartTimeframes = []string{"15s"}
+	cfg.OneSecondDisabled = []string{"QNEXT:NIFTY-SYN+"}
+	profile, err := cfg.WithCanonicalRecordingProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(profile.Timeframes, []string{"1m", "15s", "1s", "5s"}) ||
+		!reflect.DeepEqual(profile.EffectiveChartTimeframes(), cfg.EffectiveChartTimeframes()) ||
+		!reflect.DeepEqual(cfg.Timeframes, []string{"1m", "15s"}) {
+		t.Fatal("canonical profile changed chart selections or original configuration")
+	}
+	if profile.OneSecondSelection()["QNEXT:NIFTY-SYN+"] || !profile.OneSecondSelection()["NSE:NIFTY50"] {
+		t.Fatal("canonical profile changed explicit 1s exclusion")
+	}
+	again, err := profile.WithCanonicalRecordingProfile()
+	if err != nil || !reflect.DeepEqual(again.Timeframes, profile.Timeframes) {
+		t.Fatal("canonical profile is not idempotent")
+	}
+}
