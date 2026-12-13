@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import datetime as dt
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -111,6 +112,19 @@ def eligible_days(root, now, h, managed=False, online=False):
     return sorted(result)
 
 
+def bounded_archive_digest(archive, h, limit):
+    digest = hashlib.sha256()
+    size = 0
+    with h["regular_open"](archive) as packed:
+        with gzip.GzipFile(fileobj=packed) as decoded:
+            while chunk := decoded.read(min(1024 * 1024, limit + 1 - size)):
+                size += len(chunk)
+                if size > limit:
+                    return None
+                digest.update(chunk)
+    return digest.hexdigest(), size
+
+
 def compress_day(source, h, before_remove=None):
     before = source.lstat()
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 0 < before.st_size <= MAX_BYTES:
@@ -127,7 +141,7 @@ def compress_day(source, h, before_remove=None):
             archived = archive.lstat()
             if not stat.S_ISREG(archived.st_mode) or archived.st_nlink != 1 or not 0 < archived.st_size <= MAX_BYTES:
                 raise ValueError("unsafe existing compressed history")
-            if h["archive_digest"](archive) != expected:
+            if bounded_archive_digest(archive, h, expected[1]) != expected:
                 return {"state": "CORRECTION_OVERLAY_RETAINED"}
         else:
             fd, name = tempfile.mkstemp(prefix=".candle-gzip-", dir=source.parent)
@@ -196,7 +210,7 @@ def sweep(root, now, h, cursor="", managed=False, online=False):
             h["eligible"](source, date, now)
             if source.resolve(strict=True) != source or os.path.lexists(str(source) + ".ref"):
                 raise ValueError("compression partition changed")
-            if online and (dt.datetime.now(dt.timezone.utc).date() - date).days < 30:
+            if online and (now.date() - date).days < 30:
                 raise ValueError("compression partition is not cold")
             free = os.statvfs(source.parent)
             if free.f_bavail * free.f_frsize < source.stat().st_size + 1024**3:
