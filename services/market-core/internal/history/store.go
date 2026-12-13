@@ -34,20 +34,21 @@ const (
 const historyLockStripes = 64
 
 type Store struct {
-	root               string
-	locks              [historyLockStripes]sync.Mutex
-	cache              *currentDayCache
-	closed             closedRangeCache
-	indexed            bool
-	indexBuild         sync.Mutex
-	retiredResolve     HistoricalSourceResolver
-	retiredReconstruct HistoricalReconstructor
-	rollingExpiry      bool
-	permanentHistory   bool
-	migrationAudit     *canonicalWriteAudit
-	omission           *canonicalOmission
-	admission          LiveAdmission
-	admissionMu        sync.Mutex
+	root                string
+	locks               [historyLockStripes]sync.Mutex
+	cache               *currentDayCache
+	closed              closedRangeCache
+	indexed             bool
+	indexBuild          sync.Mutex
+	retiredResolve      HistoricalSourceResolver
+	retiredReconstruct  HistoricalReconstructor
+	rollingExpiry       bool
+	permanentHistory    bool
+	migrationAudit      *canonicalWriteAudit
+	omission            *canonicalOmission
+	admission           LiveAdmission
+	admissionMu         sync.Mutex
+	admissionWatermarks map[string]admissionWatermark
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -136,6 +137,9 @@ func (s *Store) AppendBar(bar domain.Bar) error {
 	if s.admission != nil {
 		s.admissionMu.Lock()
 		defer s.admissionMu.Unlock()
+		if err := s.admission.VerifyCanonical(); err != nil {
+			return err
+		}
 	}
 	if s.root == "" {
 		return errors.New("history root is required")
@@ -160,6 +164,9 @@ func (s *Store) AppendRecoveryBatch(bars []domain.Bar) error {
 	if s.admission != nil {
 		s.admissionMu.Lock()
 		defer s.admissionMu.Unlock()
+		if err := s.admission.VerifyCanonical(); err != nil {
+			return err
+		}
 	}
 	if len(bars) > MaxRecoveryBatch {
 		return errors.New("history recovery batch exceeds bound")

@@ -10,10 +10,15 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 )
 
+type admissionWatermark struct {
+	info os.FileInfo
+	high time.Time
+}
+
 // CommitAdmissionBar is the durable, idempotent apply contract for a recovery
-// journal. Use only with exclusive history authority: all other producers
-// and maintenance must be stopped. The caller owns that lifecycle lock.
-// This is intentionally not an automatic live writer or an omission path.
+// journal. Before startup, all other writers and maintenance must be stopped.
+// During explicitly enabled live admission, the Store serializes ordinary
+// synchronous writers and replay. External writers remain prohibited.
 func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 	if s == nil || s.root == "" || s.omission != nil {
 		return errors.New("durable admission replay requires an ordinary history store")
@@ -21,6 +26,9 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 	if s.admission != nil {
 		s.admissionMu.Lock()
 		defer s.admissionMu.Unlock()
+		if err := s.admission.VerifyCanonical(); err != nil {
+			return err
+		}
 	}
 	if err := validateBar(bar); err != nil {
 		return err
@@ -59,50 +67,93 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 			return errors.New("unsafe admission replay directory")
 		}
 	}
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
 		return errors.New("unsafe admission replay file")
 	} else if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	// Bound decoded bytes and retain only this candle. Reading the durable
-	// file rather than the optimistic cache is essential after a crash.
-	budget := int64(128 * 1024 * 1024)
-	latest, err := s.scanDayDiskWindow(path, bar.OpenTime.UTC().Truncate(time.Millisecond),
-		bar.OpenTime.UTC().Truncate(time.Millisecond).Add(time.Millisecond), &budget)
-	if err != nil {
-		return err
-	}
-	for key, existing := range latest {
-		if key != bar.Key() {
-			return errors.New("conflicting admission replay identity")
+	at := bar.OpenTime.UTC().Truncate(time.Millisecond)
+	known, cached := s.admissionWatermarks[path]
+	cached = cached && sameDerivedFile(known.info, info)
+	high := known.high
+	// A proven high-water mark plus an unchanged inode/size/mtime lets new
+	// chronological finals avoid a full day scan. Older corrections and
+	// externally modified files always use the exact durable record scan.
+	var existing domain.Bar
+	var found bool
+	if !cached || !at.After(high) {
+		from, to := at, at.Add(time.Millisecond)
+		full := s.admission != nil && !cached
+		if full {
+			from, to = time.Time{}, time.Time{}
+			high = time.Time{}
 		}
-		if existing.Revision > bar.Revision {
-			// Never undo a durable newer correction.
-			return syncAdmissionPath(root, path)
+		budget := int64(128 * 1024 * 1024)
+		latest, err := s.scanDayDiskWindow(path, from, to, &budget)
+		if err != nil {
+			return err
 		}
-		if existing.Revision == bar.Revision {
-			want, have := fromBar(bar), fromBar(existing)
-			// Old callers may leave creation/correction times unspecified.
-			// The persisted timestamps then belong to the first commit.
-			if bar.CreatedAt.IsZero() {
-				want.CreatedAtMS = have.CreatedAtMS
+		for key, candidate := range latest {
+			if candidate.InstrumentID != bar.InstrumentID || candidate.Timeframe != bar.Timeframe {
+				return errors.New("conflicting admission replay identity")
 			}
-			if bar.CorrectedAt.IsZero() {
-				want.CorrectedAtMS = have.CorrectedAtMS
+			if full && candidate.OpenTime.After(high) {
+				high = candidate.OpenTime
 			}
-			if want != have {
-				return fmt.Errorf("conflicting equal-revision admission record: %s", key)
+			if key == bar.Key() {
+				existing, found = candidate, true
 			}
-			return syncAdmissionPath(root, path)
+		}
+		after, err := os.Lstat(path)
+		if err != nil && !os.IsNotExist(err) || !sameDerivedFile(info, after) {
+			return errors.New("admission partition changed during verification")
 		}
 	}
-	if err := s.appendBarDisk(bar); err != nil {
-		return err
+	appendRecord := !found || existing.Revision < bar.Revision
+	if found && existing.Revision == bar.Revision {
+		want, have := fromBar(bar), fromBar(existing)
+		if bar.CreatedAt.IsZero() {
+			want.CreatedAtMS = have.CreatedAtMS
+		}
+		if bar.CorrectedAt.IsZero() {
+			want.CorrectedAtMS = have.CorrectedAtMS
+		}
+		if want != have {
+			return fmt.Errorf("conflicting equal-revision admission record: %s", bar.Key())
+		}
 	}
-	if err := syncAdmissionPath(root, path); err != nil {
-		return err
+	if appendRecord {
+		if err := s.appendBarDisk(bar); err != nil {
+			return err
+		}
 	}
-	s.observeAcceptedBar(bar)
+	// The append itself fsyncs the file. An unchanged, previously synced
+	// partition needs no repeat ancestor sync on every chronological bar.
+	if !cached {
+		if err := syncAdmissionPath(root, path); err != nil {
+			return err
+		}
+	}
+	if s.admission != nil {
+		if err := s.admission.VerifyCanonical(); err != nil {
+			return err
+		}
+		after, err := os.Lstat(path)
+		if err != nil || !after.Mode().IsRegular() || (cached && !os.SameFile(info, after)) {
+			return errors.New("admission partition identity changed")
+		}
+		if at.After(high) {
+			high = at
+		}
+		if len(s.admissionWatermarks) >= 64 {
+			clear(s.admissionWatermarks)
+		}
+		s.admissionWatermarks[path] = admissionWatermark{info: after, high: high}
+	}
+	if appendRecord {
+		s.observeAcceptedBar(bar)
+	}
 	return nil
 }
 

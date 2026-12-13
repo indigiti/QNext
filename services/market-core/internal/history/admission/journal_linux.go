@@ -208,6 +208,10 @@ func (j *Journal) bindCanonicalRoot() error {
 
 // The primary mount may disappear while the independent device is accepting
 // bars. Check identity before applying, not before independent admission.
+func (j *Journal) VerifyCanonical() error {
+	return j.verifyCanonicalRoot()
+}
+
 func (j *Journal) verifyCanonicalRoot() error {
 	_, info, err := directory(j.canonicalRoot)
 	if err != nil || !os.SameFile(info, j.canonicalInfo) {

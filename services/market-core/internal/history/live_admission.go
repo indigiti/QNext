@@ -12,6 +12,7 @@ type LiveAdmission interface {
 	Admit(domain.Bar) error
 	ReplayOneStrict(func(domain.Bar) error) (bool, error)
 	Pending() int
+	VerifyCanonical() error
 	Close() error
 }
 
@@ -34,6 +35,7 @@ func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
 			return errors.New("pending admission replay did not advance")
 		}
 	}
+	s.admissionWatermarks = make(map[string]admissionWatermark)
 	s.admission = inbox
 	return nil
 }
