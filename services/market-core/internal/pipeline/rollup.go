@@ -65,7 +65,15 @@ func (r *rollupEngine) Apply(oneMinute domain.Bar, timeframe string) ([]domain.B
 			final.Final = true
 			updates = append(updates, final)
 		}
-		state = nil
+		// Reuse bounded intraday maps; release larger calendar buckets.
+		expected := expectedMinuteCount(open, closeAt, timeframe, oneMinute.InstrumentID, r.policy)
+		if state.expected <= 240 && expected <= 240 && len(state.minutes) <= 240 {
+			children := state.minutes
+			clear(children)
+			*state = rollupState{open: open, close: closeAt, expected: expected, minutes: children}
+		} else {
+			state = nil
+		}
 	}
 
 	if state == nil {

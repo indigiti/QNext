@@ -675,20 +675,23 @@ func (s *subscriberState) enqueue(event BarEvent) enqueueResult {
 }
 
 // Queue consumption advances the slice window. Compact only when its tail
-// is exhausted, reusing the original bounded backing array rather than
-// allocating a new array on every long-running subscription.
+// is exhausted; grow bounded storage only when compaction cannot make room.
 func (s *subscriberState) appendQueued(event BarEvent) {
-	// A replay-only or immediately cancelled subscription need not reserve
-	// the full live backlog. Allocate once on its first live event.
-	if s.queueStorage == nil {
-		s.queueStorage = make([]BarEvent, 0, s.maxProtected)
-		s.queue = s.queueStorage
-	}
 	wasEmpty := len(s.queue) == 0
-	if len(s.queue) == cap(s.queue) && len(s.queue) < cap(s.queueStorage) {
-		copy(s.queueStorage[:len(s.queue)], s.queue)
-		clear(s.queueStorage[len(s.queue):cap(s.queueStorage)])
-		s.queue = s.queueStorage[:len(s.queue)]
+	if len(s.queue) == cap(s.queue) {
+		if len(s.queue) < cap(s.queueStorage) {
+			copy(s.queueStorage[:len(s.queue)], s.queue)
+			clear(s.queueStorage[len(s.queue):cap(s.queueStorage)])
+			s.queue = s.queueStorage[:len(s.queue)]
+		} else {
+			// Fast consumers rarely need the full protected burst. Grow
+			// geometrically only as actual backlog demands it.
+			capacity := min(s.maxProtected, max(8, cap(s.queueStorage)*2))
+			storage := make([]BarEvent, len(s.queue), capacity)
+			copy(storage, s.queue)
+			s.queueStorage = storage[:0]
+			s.queue = storage
+		}
 	}
 	s.queue = append(s.queue, event)
 	// enqueue and next share the same mutex. A consumer only waits after

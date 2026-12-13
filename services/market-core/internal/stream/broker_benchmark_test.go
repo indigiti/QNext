@@ -181,3 +181,14 @@ func TestBrokerResumeAcrossReplayGrowthAndWrap(t *testing.T) {
 		t.Fatal("expired replay sequence must require resync")
 	}
 }
+
+func BenchmarkSubscriberFirstEvent(b *testing.B) {
+	event := BarEvent{Seq: 1, Bar: domain.Bar{Final: true}}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		s := newSubscriberState(128)
+		if s.enqueue(event).overflow {
+			b.Fatal("first event overflow")
+		}
+	}
+}
