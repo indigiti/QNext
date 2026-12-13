@@ -92,13 +92,21 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     alerts.length ? alerts.length + ' recent observed integrity alert(s)' : auditComplete ?
       'Monitor present; volume parity unverified' : 'Monitor unavailable or incomplete');
 
+  const storage = feed?.storage_runtime;
+  add('retention', 'Permanent history policy', storage?.permanent_history_active === true ? 'live' : storage?.permanent_history_active === false ? 'fault' : 'unknown',
+    storage?.permanent_history_active ? 'Protection loaded; 1s/5s/1m disk coverage separate' : 'Permanent protection not confirmed');
+  add('omission', 'Canonical persistence', storage?.dependency_active && valid(storage.omitted_records) && storage.omitted_records > 0 ? 'live' :
+    storage?.dependency_requested && !storage.dependency_active ? 'fault' : 'unknown',
+    storage?.dependency_active ? (storage.omitted_records ?? '—') + ' omitted · ' + (storage.held_records ?? '—') + ' retained since startup' : 'Proof writer inactive or unverified');
+  add('recovery', 'Independent recovery', storage?.independent_active ? 'unknown' : storage?.independent_requested ? 'fault' : 'unknown',
+    storage?.independent_active ? 'Journal active; independent failure test required' : 'Independent device not active or unverified');
   const persistence = feed?.telemetry?.runtime?.history?.persistence;
   const completeQueue = valid(persistence?.pending) && valid(persistence?.queued) && valid(persistence?.capacity) &&
     persistence.capacity > 0 && valid(persistence?.flush_lag_ms);
   if (!completeQueue || !persistence) {
     add('queue', 'History persistence queue', 'unknown', 'Queue counters unavailable');
   } else {
-    const issue = (persistence.pending! > 0 && Boolean(persistence.last_error)) ||
+    const issue = ((persistence.pending! > 0 || persistence.independent_admission) && Boolean(persistence.last_error)) ||
       persistence.flush_lag_ms! >= 30_000 || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
     add('queue', 'History persistence queue', issue ? 'degraded' : 'live',
       persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag');

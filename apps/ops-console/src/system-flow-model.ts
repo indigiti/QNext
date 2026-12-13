@@ -7,7 +7,12 @@ type Research = { canonical_pipeline_requested?: string; canonical_pipeline_acti
 type Synthetic = { canonical_candle_pipeline?: boolean; canonical_activation_blocker?: string; recovery_snapshots?: number; recovery_at?: string; snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
 type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
+export type StorageRuntime = {
+  permanent_history_active?: boolean; dependency_requested?: boolean; dependency_active?: boolean;
+  omitted_records?: number; held_records?: number; independent_requested?: boolean; independent_active?: boolean;
+};
 export type FlowFeed = {
+  storage_runtime?: StorageRuntime;
   live_configured?: boolean;
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
   live_integrity?: { enabled?: boolean; state?: string; audit_dropped?: number; persist_errors?: number; recent?: { instrument_id?: string; kind?: string; at_ms?: number }[]; series_evidence?: Record<string, { final_events?: number; last_final_open_ms?: number }> };

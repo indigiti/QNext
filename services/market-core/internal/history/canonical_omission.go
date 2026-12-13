@@ -401,14 +401,18 @@ func (p *canonicalOmission) hydrateSource(s *Store, path string, first domain.Ba
 }
 
 func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *durableSourceLane, bars []domain.Bar) error {
-	for i, bar := range bars {
-		// Check duplicates within a single recovery batch too.
-		for _, prior := range bars[:i] {
-			if prior.OpenTime.Equal(bar.OpenTime) && prior.Revision == bar.Revision &&
-				liveSourceBar(prior) != liveSourceBar(bar) {
-				return errors.New("conflicting canonical source revision in batch")
-			}
+	type revisionKey struct {
+		at  int64
+		rev uint32
+	}
+	seen := make(map[revisionKey]domain.Bar)
+	var wanted map[uint32]map[int64]uint32
+	for _, bar := range bars {
+		key := revisionKey{bar.OpenTime.UnixMilli(), bar.Revision}
+		if prior, ok := seen[key]; ok && liveSourceBar(prior) != liveSourceBar(bar) {
+			return errors.New("conflicting canonical source revision in batch")
 		}
+		seen[key] = bar
 		if !lane.blocked && bar.OpenTime.After(lane.high) {
 			continue
 		}
@@ -421,15 +425,27 @@ func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *du
 				continue
 			}
 		}
-		// Older or externally changed lanes must not overwrite an exact
-		// source revision referenced by compact history.
-		wanted := map[int64]uint32{bar.OpenTime.UnixMilli(): bar.Revision}
-		found, err := s.readDependencyRevisions(path, bar.InstrumentID, bar.Timeframe, wanted, true)
+		// Group repair batches by revision, avoiding one full file scan
+		// per older candle. Ordinary chronological finals never scan.
+		if wanted == nil {
+			wanted = make(map[uint32]map[int64]uint32)
+		}
+		group := wanted[bar.Revision]
+		if group == nil {
+			group = make(map[int64]uint32)
+			wanted[bar.Revision] = group
+		}
+		group[key.at] = key.rev
+	}
+	for rev, group := range wanted {
+		found, err := s.readDependencyRevisions(path, bars[0].InstrumentID, bars[0].Timeframe, group, true)
 		if err != nil {
 			return err
 		}
-		if prior, ok := found[bar.OpenTime.UnixMilli()]; ok && liveSourceBar(prior) != liveSourceBar(bar) {
-			return errors.New("conflicting durable canonical source revision")
+		for at, prior := range found {
+			if liveSourceBar(prior) != liveSourceBar(seen[revisionKey{at, rev}]) {
+				return errors.New("conflicting durable canonical source revision")
+			}
 		}
 	}
 	return nil

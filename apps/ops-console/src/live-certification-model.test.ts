@@ -81,3 +81,13 @@ describe('Q10 evidence panel', () => {
     expect(row('wss').state).toBe('unknown');
   });
 });
+
+it('distinguishes active storage configuration from actual omitted records and recovery certification', () => {
+  const loaded: FlowFeed = { ...feed, storage_runtime: { permanent_history_active: true, dependency_requested: true,
+    dependency_active: true, omitted_records: 0, held_records: 3, independent_requested: true, independent_active: true } };
+  expect(row('retention', { feed: loaded }).state).toBe('live');
+  expect(row('omission', { feed: loaded }).state).toBe('unknown');
+  expect(row('recovery', { feed: loaded }).state).toBe('unknown');
+  expect(row('omission', { feed: { ...loaded, storage_runtime: { ...loaded.storage_runtime, omitted_records: 2 } } }).state).toBe('live');
+  expect(row('recovery', { feed: { ...loaded, storage_runtime: { ...loaded.storage_runtime, independent_active: false } } }).state).toBe('fault');
+});
