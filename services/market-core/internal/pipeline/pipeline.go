@@ -400,7 +400,7 @@ func (p *Pipeline) observeFinal(bar domain.Bar) {
 		p.integrity.observeBar(bar)
 		return
 	}
-	if bar.Timeframe == "1s" || bar.Timeframe == "15s" || bar.Timeframe == "30s" || bar.Timeframe == "1m" {
+	if bar.Timeframe == "1s" || bar.Timeframe == "10s" || bar.Timeframe == "15s" || bar.Timeframe == "30s" || bar.Timeframe == "45s" || bar.Timeframe == "1m" {
 		p.stats.FinalizedByInterval[bar.Timeframe]++
 	}
 }
@@ -420,6 +420,29 @@ func (p *Pipeline) SubminuteSnapshot() SubminuteSnapshot {
 	}
 	out.Integrity = p.integrity.snapshot()
 	return out
+}
+
+// EnableCanonicalSecondRollups selects canonical 5s formation for 10s and
+// 45s before the pipeline starts. It does not authorize omitting disk writes:
+// those intervals retain their independent storage classification until
+// live and historical parity, corrections and recovery have been certified.
+func (p *Pipeline) EnableCanonicalSecondRollups() error {
+	for _, tf := range p.direct {
+		if (tf == "10s" || tf == "45s") && !p.hasCanonical5s {
+			return errors.New("canonical second rollups require canonical 5s")
+		}
+	}
+	kept := p.direct[:0]
+	for _, tf := range p.direct {
+		if tf == "10s" || tf == "45s" {
+			p.subminuteDerived = append(p.subminuteDerived, tf)
+			p.stats.Enabled = true
+		} else {
+			kept = append(kept, tf)
+		}
+	}
+	p.direct = kept
+	return nil
 }
 
 // EnableDerivedOnlyPersistence is for explicitly certified direct UTC feeds.

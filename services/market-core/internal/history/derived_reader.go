@@ -143,16 +143,15 @@ func (r *DerivedReader) Stats() DerivedStats {
 }
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
-	stored, err := r.store.LoadRange(id, target, from, to)
-	if r.resolve == nil || r.reconstruct == nil {
-		return stored, err
+	if from.IsZero() || to.IsZero() || !from.Before(to) || r.resolve == nil || r.reconstruct == nil {
+		return r.store.LoadRange(id, target, from, to)
 	}
 	sourceTF, supported := r.resolve(target)
 	// Indian instruments keep their existing session policy. Direct feeds
 	// use only explicitly registered UTC identities.
-	if err != nil || !supported || len(id) > 128 || (r.minuteOnlyIDs[id] && sourceTF != "1m") ||
+	if !supported || len(id) > 128 || (r.minuteOnlyIDs[id] && sourceTF != "1m") ||
 		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
-		return stored, err
+		return r.store.LoadRange(id, target, from, to)
 	}
 	from, to = from.UTC(), to.UTC()
 	day := from.Truncate(24 * time.Hour)
@@ -182,16 +181,26 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 			}
 		}
 	}
-	if len(extra) == 0 {
-		return stored, nil
+	// Read the authoritative target after reconstruction, not before it:
+	// a repair or correction may have committed during the source scan.
+	stored, err := r.store.LoadRange(id, target, from, to)
+	if err != nil || len(extra) == 0 {
+		return stored, err
 	}
-	// Persisted records win even if a target writer appeared during the read.
+	// Persisted records win at every matching timestamp.
 	seen := make(map[int64]bool, len(stored))
 	for _, bar := range stored {
 		seen[bar.OpenTime.UnixMilli()] = true
 	}
+	var checkedDay time.Time
+	var allowed bool
 	for _, bar := range extra {
-		if !seen[bar.OpenTime.UnixMilli()] {
+		barDay := bar.OpenTime.UTC().Truncate(24 * time.Hour)
+		if !barDay.Equal(checkedDay) {
+			checkedDay = barDay
+			allowed = r.canDerive(id, target, barDay)
+		}
+		if allowed && !seen[bar.OpenTime.UnixMilli()] {
 			stored = append(stored, bar)
 		}
 	}

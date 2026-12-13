@@ -44,3 +44,11 @@ The Store now reports successful physical append counts and encoded bytes by can
 Cleanup terminal status now distinguishes COMPLETE, COMPLETE_WITH_HELD and NO_ELIGIBLE_DATA. New destructive verification requires no held candidates; previously completed reports with held files are not valid authorization. Existing jobs retain their original per-file safety checks.
 
 Remaining mandatory gates: shared writer suppression/repair and correction cutover, independent 10s/45s parity, mandatory 1s profile where supported, compact restart checkpoint, calendar-history decision, revision-aware full parity and host inventory, maintenance scheduling/backup verification, physical retirement, and comparable live performance measurement. No storage deletion or new write cutover in this prerequisite change.
+
+## Canonical second formation and reader authority follow-up
+
+The opt-in `QNEXT_CANONICAL_SECOND_ROLLUP_PREVIEW=1` routes 10s and 45s formation through the existing 5s rollup in the shared Indian cash/SYN pipeline. It requires canonical 5s if either interval is configured. Existing configurations, direct feeds, SYN+ recovery, and storage omission rules are unchanged by default. Both second intervals still persist, even under derived-only persistence. Compare replay and live closed-session OHLCV and provenance before expanding or suppressing writes.
+
+The derived reader now obtains its persisted target snapshot after bounded source reconstruction and rechecks target authorization once per UTC day during the merge. A target repair committed during reconstruction therefore wins, including on a mixed cutover day; legacy target authority is retained. This is not a transactional snapshot across source and target partitions.
+
+Neither change authorizes physical retirement, journal removal or production activation. Full CS01–CS15 gates remain required.
