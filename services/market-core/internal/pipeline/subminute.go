@@ -63,7 +63,9 @@ func (r *subminuteRollupEngine) Apply(source domain.Bar, timeframe string) ([]do
 		} else if len(state.children) > 0 {
 			r.incomplete[timeframe]++
 		}
-		state = nil
+		children := state.children
+		clear(children)
+		*state = subminuteState{open: open, close: closeAt, expected: seconds / 5, children: children}
 	}
 	if state == nil {
 		state = &subminuteState{

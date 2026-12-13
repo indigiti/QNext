@@ -196,3 +196,67 @@ func BenchmarkReconstructClosedUTC5sDay(b *testing.B) {
 		}
 	}
 }
+
+func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
+	const id = "OKX:BTC-USDT-SWAP"
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	policy := candle.NewWithUTCInstruments("fixture", map[string]bool{id: true})
+	sub := newSubminuteRollupEngine(policy)
+	roll := newRollupEngine("candle-rollup-v2-incremental", policy)
+	var five []domain.Bar
+	var minute []domain.Bar
+	for i := 0; i < 49; i++ {
+		at := day.Add(time.Duration(i) * 5 * time.Second)
+		price := float64(100 + i)
+		source := domain.Bar{InstrumentID: id, Timeframe: "5s", OpenTime: at,
+			CloseTime: at.Add(5 * time.Second), Open: price, High: price + 1, Low: price - 1,
+			Close: price, Volume: float64(i+1) / 7, Final: true, Quality: domain.QualityGood, AuthorityProvider: "okx",
+			SourceSequence: uint64(i + 1)}
+		if i == 3 {
+			source.Quality = domain.QualityDegraded
+			source.Recovered = true
+		}
+		five = append(five, source)
+		bars, err := sub.Apply(source, "1m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bar := range bars {
+			if bar.Final {
+				minute = append(minute, bar)
+				out, err := roll.Apply(bar, "2m")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, final := range out {
+					if final.Final && (!final.OpenTime.Equal(day) || final.Quality != domain.QualityDegraded || !final.Recovered) {
+						t.Fatalf("rollup rollover parity: %+v", final)
+					}
+				}
+			}
+		}
+	}
+	if len(minute) != 4 {
+		t.Fatalf("expected 4 completed minutes, got %d", len(minute))
+	}
+	for i, bar := range minute {
+		want := five[i*12 : (i+1)*12]
+		var volume float64
+		for _, child := range want {
+			volume += child.Volume
+		}
+		if bar.Open != want[0].Open || bar.Close != want[11].Close || bar.Volume != volume ||
+			(i > 0 && (bar.Quality != domain.QualityGood || bar.Recovered)) {
+			t.Fatalf("subminute state retained earlier bucket: %+v", bar)
+		}
+	}
+	// Force a second minute-rollup rollover. Earlier degraded state must
+	// not contaminate the next complete interval.
+	next := minute[3]
+	next.OpenTime = day.Add(4 * time.Minute)
+	next.CloseTime = next.OpenTime.Add(time.Minute)
+	out, err := roll.Apply(next, "2m")
+	if err != nil || len(out) != 2 || !out[0].Final || out[0].Quality != domain.QualityGood || out[0].Recovered {
+		t.Fatalf("minute state retained earlier bucket: %+v %v", out, err)
+	}
+}
