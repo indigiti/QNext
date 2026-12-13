@@ -141,10 +141,10 @@ func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 }
 
 type DerivedStats struct {
-	Entries int    `json:"entries"`
-	Bars    int    `json:"bars"`
-	Hits    uint64 `json:"hits"`
-	Loads   uint64 `json:"loads"`
+	Entries  int    `json:"entries"`
+	Bars     int    `json:"bars"`
+	Hits     uint64 `json:"hits"`
+	Loads    uint64 `json:"loads"`
 	Joined   uint64 `json:"joined"`
 	Failures uint64 `json:"failures"`
 }
