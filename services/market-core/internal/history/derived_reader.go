@@ -557,18 +557,19 @@ func (r *DerivedReader) storeCached(key derivedDayKey, entry derivedDay) {
 
 // Caller holds r.mu.
 func (r *DerivedReader) expireSource(now time.Time) {
-	if now.Sub(r.source.at) >= derivedCacheTTL {
+	if now.Sub(r.source.at) >= derivedTTL(r.source.key) {
 		r.source = derivedSourceSnapshot{}
 	}
 }
 
 func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, current bool, info derivedSourceIdentity) ([]domain.Bar, error) {
-	// Current-day reads can include accepted but not yet durable finals.
-	// Preserve their existing semantics; never share them as disk evidence.
-	if current || r.store.isCurrentDay(day) {
+	// Only durable current-day sources may be shared by file identity.
+	// Legacy optimistic cache data can contain uncommitted corrections.
+	current = current || r.store.isCurrentDay(day)
+	if current && !r.requiresDurableSource(id, day) {
 		return r.loadBoundedSource(id, tf, day)
 	}
-	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02")}
+	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02"), current: current}
 	path := r.store.dayPath(id, tf, day)
 	now := time.Now()
 	r.mu.Lock()
@@ -612,9 +613,13 @@ func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domai
 	// Certified partial targets and permanent history require durable source
 	// authority. The optimistic current-day cache may contain a queued
 	// correction not represented by the physical source fingerprint.
-	if r.store.permanentHistory || r.indianPartial(id, day) ||
-		(r.utcIDs[id] && !r.utcPartialFrom.IsZero() && !day.Before(r.utcPartialFrom)) {
+	if r.requiresDurableSource(id, day) {
 		return r.store.loadDayDisk(id, tf, day, &budget)
 	}
 	return r.store.loadDay(id, tf, day, true, &budget)
+}
+
+func (r *DerivedReader) requiresDurableSource(id string, day time.Time) bool {
+	return r.store.permanentHistory || r.indianPartial(id, day) ||
+		(r.utcIDs[id] && !r.utcPartialFrom.IsZero() && !day.Before(r.utcPartialFrom))
 }
