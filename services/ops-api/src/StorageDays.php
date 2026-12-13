@@ -30,6 +30,13 @@ final class StorageDays
     {
     }
 
+    private function permanentHistory(): bool
+    {
+        $config = $this->privateRoot . '/config';
+        $marker = $config . '/canonical-candles-permanent';
+        return is_link($config) || (file_exists($config) && !is_dir($config)) || is_link($marker) || file_exists($marker);
+    }
+
     public function inventory(?string $symbol = null): array
     {
         $market = $this->activeRoot();
@@ -39,6 +46,7 @@ final class StorageDays
         } elseif (!self::validSymbol($symbol)) {
             throw new RuntimeException('Invalid storage symbol key');
         }
+        $permanent = $this->permanentHistory();
         $pins = $this->readPins();
         $days = [];
         $complete = true;
@@ -105,8 +113,8 @@ final class StorageDays
             $row['protected'] = !$this->oldEnough($date) || $row['core_candles_protected'];
             $row['state'] = $row['active_files'] > 0 && $row['quarantined_files'] > 0
                 ? 'mixed' : ($row['active_files'] > 0 ? 'active' : 'quarantined');
-            $row['removal_eligible'] = !$row['protected'] && !$row['kept'] && $row['state'] === 'active';
-            $row['manual_remove_eligible'] = !$row['kept'] && $row['state'] === 'active'
+            $row['removal_eligible'] = !$permanent && !$row['protected'] && !$row['kept'] && $row['state'] === 'active';
+            $row['manual_remove_eligible'] = !$permanent && !$row['kept'] && $row['state'] === 'active'
                 && $this->manualOldEnough($date) && count(array_intersect(self::MANUAL_FRAMES, $row['timeframes'])) > 0;
             $rows[] = $row;
         }
@@ -124,7 +132,8 @@ final class StorageDays
             'recycle_dispatch' => $this->recycleDispatch(),
             'actions_enabled' => $this->actionsEnabled,
             'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
-            'notice' => 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
+            'permanent_market_history' => $permanent,
+            'notice' => $permanent ? 'Permanent market history is protected. Blanket expiry, recycle and day quarantine are disabled. Use certified backed-up derived retirement; raw and option cleanup remain independent.' : 'Storage days use UTC date filenames. Market candle JSONL, gzip bases and archive references are managed together. External backup archives are not purged. Quarantine does not reclaim disk space. Core candles are protected from legacy quarantine. Manual Remove permanently deletes selected intraday files older than 10 UTC days, including core candles; Keep prevents removal. Calendar candles and external archives are excluded.',
         ];
     }
 
@@ -165,6 +174,7 @@ final class StorageDays
         return ['manual_remove' => $report, 'manual_pending' => $this->manualPending($report),
             'manual_actions_enabled' => $this->manualActionsEnabled ?? $this->actionsEnabled,
             'actions_enabled' => $this->actionsEnabled,
+            'permanent_market_history' => $this->permanentHistory(),
             'recycle_dispatch' => $this->recycleDispatch()];
     }
 
@@ -185,6 +195,7 @@ final class StorageDays
     {
         if (!($this->manualActionsEnabled ?? $this->actionsEnabled)) throw new RuntimeException('Manual removal is disabled by the host.');
         return $this->locked(function () use ($includeExpiredRecovery): array {
+            if ($this->permanentHistory()) throw new RuntimeException('Permanent market history blocks blanket recycle. Use separate optional dataset cleanup.');
             $previous = $this->manualReport();
             // Explicit reconfirmation may retry a blocked recycle under the same lock.
             $upgrade = $includeExpiredRecovery && ($previous['scope'] ?? '') === 'recycle'
@@ -236,6 +247,7 @@ final class StorageDays
         }
         if (!$this->manualOldEnough($date)) throw new RuntimeException('Manual removal requires history older than 10 UTC days.');
         return $this->locked(function () use ($symbol, $date, $scope): array {
+            if ($scope === 'candles' && $this->permanentHistory()) throw new RuntimeException('Permanent market history blocks candle removal.');
             $previous = $this->manualReport();
             if ($this->manualPending($previous)) {
                 throw new RuntimeException('A removal request is already pending.');
@@ -279,6 +291,7 @@ final class StorageDays
         if (!$coreStopped) throw new RuntimeException('Market Core must be confirmed stopped before historical data removal.');
         if (!$this->oldEnough($date)) throw new RuntimeException('Recent history is protected for at least 35 days.');
         return $this->locked(function () use ($symbol, $date): array {
+            if ($this->permanentHistory()) throw new RuntimeException('Permanent market history blocks day quarantine.');
             $pins = $this->readPins();
             if (isset($pins[$symbol . '|' . $date])) {
                 throw new RuntimeException('This symbol/day is marked Keep. Unpin it first.');

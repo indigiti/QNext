@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 )
@@ -22,6 +25,7 @@ const checkpointMaxBytes = 64 * 1024 * 1024
 
 type priceCheckpoint struct {
 	Version    string
+	Calendar   string
 	Instrument string
 	Cursor     research.SynPlusReplayCursor
 	Initial    uint64
@@ -43,6 +47,7 @@ type priceReplay struct {
 	lastPrice  time.Time
 	sequence   uint64
 	count      int
+	unchanged  bool
 	checkpoint []byte
 	used       bool
 }
@@ -71,7 +76,11 @@ func checkpointVersion() string {
 
 func checkpointPath(root, id string) string {
 	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(root, "recovery", "synplus", hex.EncodeToString(sum[:])+".json")
+	path := filepath.Join(root, "recovery", "synplus", hex.EncodeToString(sum[:])+".json")
+	if absolute, err := filepath.Abs(path); err == nil {
+		return absolute
+	}
+	return path
 }
 
 func readPriceCheckpoint(path string) (priceCheckpoint, error) {
@@ -167,9 +176,10 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 	// A checkpoint is a cache of price-only recurrence state, not an
 	// authority. On any incompatibility discard the complete candidate.
 	path := checkpointPath(root, id)
+	calendar := marketcalendar.PolicyFingerprint()
 	var saved *priceCheckpoint
 	if version != "" {
-		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version &&
+		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version && calendar != "" && state.Calendar == calendar &&
 			state.Instrument == id && state.Initial == initial && state.Cursor.Complete &&
 			state.Cursor.Count >= 0 && state.Cursor.Count <= 86400 &&
 			state.Sequence == initial+uint64(state.Cursor.Count) && !state.LastPrice.After(state.Cursor.Through) &&
@@ -229,12 +239,18 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 			}
 			return priceReplay{}, err
 		}
+		if marketcalendar.PolicyFingerprint() != calendar {
+			return priceReplay{}, errors.New("session calendar changed during SYN+ replay")
+		}
 		out.count = cursor.Count
-		if version != "" && cursor.Complete && cursor.Count > 0 && len(out.replayed) <= 100000 {
+		if prior != nil && cursor.Complete && cursor.Bytes == prior.Bytes && cursor.Digest == prior.Digest {
+			out.unchanged = true
+		}
+		if version != "" && !out.unchanged && cursor.Complete && cursor.Count > 0 && len(out.replayed) <= 100000 {
 			// Capture BEFORE session-close finalization, volume overlays and
 			// durable history substitution. All are repeated on every restart.
 			if state, err := canonical.MarshalPriceRecoveryState(id); err == nil {
-				payload, err := json.Marshal(priceCheckpoint{Version: version, Instrument: id, Cursor: cursor,
+				payload, err := json.Marshal(priceCheckpoint{Version: version, Calendar: calendar, Instrument: id, Cursor: cursor,
 					Initial: initial, Sequence: out.sequence, LastPrice: out.lastPrice, Pipeline: state, Bars: out.replayed})
 				if err == nil && len(payload) <= checkpointMaxBytes-1024 {
 					out.checkpoint = payload
@@ -243,4 +259,62 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 		}
 		return out, nil
 	}
+}
+
+// RunSynPlusPriceCheckpoints periodically advances a private recovery cache
+// from the durable journal. Never copy live engine state or hold its lock
+// during replay or fsync. A rejected or incomplete journal leaves the last
+// good checkpoint untouched; restart still validates all durable history.
+// Run only for the shared canonical collector, once per instrument.
+func (h *WebSocketHandler) RunSynPlusPriceCheckpoints(ctx context.Context, root, id string, interval time.Duration) {
+	if os.Getenv("QNEXT_SYN_PLUS_RECOVERY_CHECKPOINT") != "1" || interval < 5*time.Minute {
+		return
+	}
+	version := checkpointVersion()
+	if version == "" {
+		return
+	}
+	b := h.shadows[strings.ToUpper(strings.TrimSpace(id))]
+	if b == nil {
+		return
+	}
+	b.volumeMu.Lock()
+	frames := append([]string(nil), b.timeframes...)
+	active := b.canonical != nil && !b.recoveryAt.IsZero()
+	b.volumeMu.Unlock()
+	if !active {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// A journal prefix may be read while a new record is being
+			// appended. Incomplete or invalid prefixes are never published.
+			through := time.Now().UTC()
+			if !candle.New("checkpoint-session").InInstrumentSession(id, through) {
+				continue
+			}
+			if err := refreshPriceCheckpoint(root, id, frames, through, version); err != nil {
+				log.Printf("SYN+ periodic checkpoint held: %v", err)
+			}
+		}
+	}
+}
+
+func refreshPriceCheckpoint(root, id string, frames []string, through time.Time, version string) error {
+	if version == "" {
+		return nil
+	}
+	price, err := recoverPriceReplay(root, id, frames, through, 0, version)
+	if err != nil {
+		return err
+	}
+	if len(price.checkpoint) == 0 {
+		return nil
+	}
+	return savePriceCheckpoint(checkpointPath(root, id), price.checkpoint)
 }

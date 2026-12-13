@@ -125,6 +125,10 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return err
 	}
 
+	if canonicalEnabled {
+		go handler.RunSynPlusPriceCheckpoints(ctx, root, instrumentID, 15*time.Minute)
+	}
+
 	worker := research.NewSharedResearchSupervisor(func(worker *research.SharedLiveResearch) {
 		worker.ValidateDemand = func(demand map[string]upstox.SubscriptionMode) error {
 			return upstox.ValidateSharedCapacity(poolPolicy, upstox.SharedSubscriptionDemand{

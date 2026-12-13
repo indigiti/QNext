@@ -202,6 +202,9 @@ func main() {
 	}
 
 	store := history.New(storageRoot)
+	if os.Getenv("QNEXT_BOUNDED_CURRENT_DAY_CACHE") == "1" {
+		store.EnableCurrentDayCacheBudget(65536, 128)
+	}
 	store.EnablePersistentSecondIndex(os.Getenv("QNEXT_PERSISTENT_SECOND_INDEX") == "1")
 	store.EnableCanonicalWriteAudit()
 	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)

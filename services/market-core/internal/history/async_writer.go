@@ -233,7 +233,11 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 
 	// Make the finalized candle immediately visible to current-day history.
 	// Persistence remains ordered behind the queue and never drops finals.
-	w.store.observeAcceptedBar(bar)
+	if w.store.cache.maxBars > 0 && !w.store.omissionCandidate(bar) {
+		w.store.observeBarWithPin(bar, true)
+	} else {
+		w.store.observeAcceptedBar(bar)
+	}
 	w.enqueued.Add(1)
 	w.lastQueuedAtMS.Store(request.queuedAt.UnixMilli())
 	w.queue <- request
@@ -303,6 +307,9 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 	for {
 		if err := w.batchFn(bars); err != nil {
 			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(bars[0], time.Now()) {
+				for _, bar := range bars {
+					w.store.releaseQueuedBar(bar)
+				}
 				w.expired.Add(uint64(len(bars)))
 				return
 			}
@@ -314,6 +321,9 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 		w.store.refreshDiskFingerprint(bars[len(bars)-1])
 		w.durableBatches.Add(1)
 		w.batchedRecords.Add(uint64(len(bars)))
+		for _, bar := range bars {
+			w.store.releaseQueuedBar(bar)
+		}
 		w.recordWriteSuccess(uint64(len(bars)))
 		return
 	}
@@ -323,6 +333,7 @@ func (w *AsyncWriter) persist(request persistRequest) {
 	for {
 		if err := w.writeFn(request.bar); err != nil {
 			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(request.bar, time.Now()) {
+				w.store.releaseQueuedBar(request.bar)
 				w.expired.Add(1)
 				return
 			}
@@ -331,6 +342,7 @@ func (w *AsyncWriter) persist(request persistRequest) {
 			continue
 		}
 		w.store.refreshDiskFingerprint(request.bar)
+		w.store.releaseQueuedBar(request.bar)
 		w.recordWriteSuccess(1)
 		return
 	}

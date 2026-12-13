@@ -124,4 +124,19 @@ try {
     $staleRejected = str_contains($e->getMessage(), 'reload');
 }
 checkStorage($staleRejected && $policy->read() === $changed, 'Stale storage edit cannot undo newer retention settings.');
+// Permanent mode must override even an explicitly enabled destructive gate.
+touch($root . '/config/canonical-candles-permanent');
+$protected = $manualOnly->inventory($symbol);
+checkStorage($protected['permanent_market_history'] && $manualOnly->operationStatus()['permanent_market_history'], 'Permanent mode must be visible.');
+foreach ($protected['days'] as $row) {
+    checkStorage(!$row['manual_remove_eligible'] && !$row['removal_eligible'], 'Permanent days must not be eligible for removal.');
+}
+unlink($root . '/run/storage-manual-remove.json');
+foreach ([fn () => $manualOnly->queueRecycle(true), fn () => $manualOnly->queueManualRemove($symbol, $date, true),
+          fn () => $days->quarantine($symbol, $date, true)] as $action) {
+    $blocked = false;
+    try { $action(); } catch (RuntimeException $e) { $blocked = str_contains($e->getMessage(), 'Permanent'); }
+    checkStorage($blocked, 'Permanent policy must reject destructive candle operations.');
+}
+checkStorage($manualOnly->queueManualRemove('raw', $date, true, 'raw')['state'] === 'QUEUED', 'Optional raw cleanup remains independent.');
 echo "storage-days OK\n";

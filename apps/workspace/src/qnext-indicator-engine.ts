@@ -108,6 +108,17 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
     let emitted: AdaptiveEmaCalculation | undefined;
+    let rendered: {
+      emaPoints: LineLikeSeries['points'];
+      pricePoints: LineLikeSeries['points'];
+      times: number[];
+      colors: string[];
+      barColors: NonNullable<IndicatorModel['barColors']>;
+      colorCounts: number[];
+      upColor: string;
+      downColor: string;
+      colorBars: boolean;
+    } | undefined;
     const emaId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'EMA', ordinal: 0});
     const priceId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'Price', ordinal: 1});
     const fillId = stableSeriesId({instanceId: prepared.instanceId, kind: 'fill', title: 'EMA Price Fill', ordinal: 0});
@@ -119,14 +130,21 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         const bars = req.getBars?.() ?? req.bars;
         const result = calculator.calculate(bars, settings);
         if (skipUnchanged && result === emitted) return;
-        const emaPoints: LineLikeSeries['points'] = [];
-        const pricePoints: LineLikeSeries['points'] = [];
-        const times: number[] = [];
-        const colors: string[] = [];
-        const barColors: NonNullable<IndicatorModel['barColors']> = [];
+        // Preserve immutable point objects from the proven unchanged prefix.
+        // Vela still receives a complete model; no unsupported delta API.
+        const prefix = rendered && emitted && rendered.upColor === settings.upColor &&
+          rendered.downColor === settings.downColor && rendered.colorBars === settings.colorBars
+          ? Math.min(calculator.unchangedPrefix, rendered.times.length, bars.length) : 0;
+        const emaPoints: LineLikeSeries['points'] = rendered?.emaPoints.slice(0, prefix) ?? [];
+        const pricePoints: LineLikeSeries['points'] = rendered?.pricePoints.slice(0, prefix) ?? [];
+        const times = rendered?.times.slice(0, prefix) ?? [];
+        const colors = rendered?.colors.slice(0, prefix) ?? [];
+        const barColors: NonNullable<IndicatorModel['barColors']> =
+          rendered?.barColors.slice(0, prefix > 0 ? rendered.colorCounts[prefix - 1] : 0) ?? [];
+        const colorCounts = rendered?.colorCounts.slice(0, prefix) ?? [];
         const upFill = colorWithOpacity(settings.upColor, 0.5);
         const downFill = colorWithOpacity(settings.downColor, 0.5);
-        for (let i = 0; i < bars.length; i++) {
+        for (let i = prefix; i < bars.length; i++) {
           const time = bars[i]!.time;
           const trend = result.trend[i] ?? 0;
           const color = trend > 0 ? settings.upColor : settings.downColor;
@@ -135,6 +153,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           pricePoints.push({time, value: result.source[i] ?? null});
           colors.push(trend > 0 ? upFill : downFill);
           if (settings.colorBars && trend !== 0) barColors.push({time, color});
+          colorCounts.push(barColors.length);
         }
         const emaSeries: LineLikeSeries = {
           id: emaId,
@@ -279,8 +298,14 @@ export class QNextIndicatorEngine implements ScriptingEngine {
 
         handlers.onModel(model);
         emitted = result;
+        rendered = {emaPoints, pricePoints, times, colors, barColors, colorCounts,
+          upColor: settings.upColor, downColor: settings.downColor, colorBars: settings.colorBars};
         if (req.mode === 'static') handlers.onDone?.();
       } catch (error) {
+        // The next result cannot reuse output from a failed model delivery.
+        calculator.clear();
+        emitted = undefined;
+        rendered = undefined;
         handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
       }
     };
@@ -297,6 +322,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         stopped = true;
         calculator.clear();
         emitted = undefined;
+        rendered = undefined;
         snapshot = null;
       },
       update: (next) => {
@@ -373,10 +399,13 @@ export function createAdaptiveEmaCalculator() {
   let previous: AdaptiveEmaCalculation | undefined;
   let priorBars: number[] = [];
   let priorSettings: AdaptiveEmaDefaults | undefined;
-  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; };
+  let unchangedPrefix = 0;
+  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; unchangedPrefix = 0; };
   return {
     clear,
+    get unchangedPrefix() { return unchangedPrefix; },
     calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
+      unchangedPrefix = 0;
       if (bars.length > MAX_ADAPTIVE_CACHE_BARS) {
         clear();
         return calculateAdaptiveEma(bars, settings);
@@ -402,7 +431,10 @@ export function createAdaptiveEmaCalculator() {
           start++;
         }
         if (start === bars.length && priorBars.length === bars.length * 5) {
-          if (sameThresholds) return previous;
+          if (sameThresholds) {
+            unchangedPrefix = bars.length;
+            return previous;
+          }
           const next = calculateAdaptiveEmaSuffix(bars, settings, 0, previous, true);
           previous = next;
           priorSettings = {...settings};
@@ -412,6 +444,7 @@ export function createAdaptiveEmaCalculator() {
       // Changed thresholds invalidate trend from zero; changed input data
       // still uses the original exact suffix recurrence when settings match.
       if (!sameThresholds || !sameMath) start = 0;
+      unchangedPrefix = start;
       const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
       priorBars.length = start * 5;
       for (let i = start; i < bars.length; i++) {

@@ -55,6 +55,14 @@ func TestSynPlusCheckpointSuffixAndCorruptionFallback(t *testing.T) {
 	if err != nil || !resumed.used {
 		t.Fatalf("checkpoint not resumed: %v", err)
 	}
+	// Periodic refresh uses the same private replay and atomic save path.
+	if err := refreshPriceCheckpoint(root, id, frames, through, "fixture-v1"); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := recoverPriceReplay(root, id, frames, through, 0, "fixture-v1")
+	if err != nil || !unchanged.used || !unchanged.unchanged || len(unchanged.checkpoint) != 0 {
+		t.Fatalf("unchanged checkpoint must avoid a redundant write: %v", err)
+	}
 	full, err := recoverPriceReplay(root, id, frames, through, 0, "")
 	if err != nil || resumed.count != full.count || resumed.sequence != full.sequence ||
 		!resumed.lastPrice.Equal(full.lastPrice) || !reflect.DeepEqual(resumed.replayed, full.replayed) {

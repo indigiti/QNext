@@ -26,6 +26,8 @@ type cachedSeries struct {
 	disk    diskFingerprint
 	ordered []domain.Bar // immutable after publication
 	pending []domain.Bar // bounded chronological suffix since the last snapshot
+	pins    int
+	touched uint64
 }
 
 type currentDayCache struct {
@@ -34,6 +36,11 @@ type currentDayCache struct {
 	now       func() time.Time
 	activeDay string
 	series    map[string]*cachedSeries
+	maxBars   int
+	maxSeries int
+	resident  int
+	clock     uint64
+	evictions uint64
 
 	hits               atomic.Uint64
 	misses             atomic.Uint64
@@ -47,6 +54,9 @@ type CacheStats struct {
 	Day                    string `json:"day,omitempty"`
 	Streams                int    `json:"streams"`
 	Bars                   int    `json:"bars"`
+	MaxBars                int    `json:"max_bars,omitempty"`
+	MaxSeries              int    `json:"max_series,omitempty"`
+	Evictions              uint64 `json:"evictions"`
 	Hits                   uint64 `json:"hits"`
 	Misses                 uint64 `json:"misses"`
 	DiskLoads              uint64 `json:"disk_loads"`
@@ -71,7 +81,53 @@ func (s *Store) isCurrentDay(day time.Time) bool {
 	return now.Year() == day.Year() && now.YearDay() == day.YearDay()
 }
 
+// Configure before any producer or reader starts. This is a resident-cache
+// budget, not a process RSS cap. In-flight durable writes and hydration are
+// pinned and may temporarily exceed it rather than lose accepted candles.
+func (s *Store) EnableCurrentDayCacheBudget(maxBars, maxSeries int) {
+	if maxBars > 0 && maxSeries > 0 {
+		s.cache.maxBars, s.cache.maxSeries = maxBars, maxSeries
+	}
+}
+
+func (c *currentDayCache) touch(series *cachedSeries) {
+	c.clock++
+	series.touched = c.clock
+}
+
+func (c *currentDayCache) merge(series *cachedSeries, bar domain.Bar) {
+	before := len(series.bars)
+	series.merge(bar)
+	c.resident += len(series.bars) - before
+	c.touch(series)
+}
+
+func (c *currentDayCache) trim() {
+	if c.maxBars == 0 {
+		return
+	}
+	for c.resident > c.maxBars || len(c.series) > c.maxSeries {
+		var oldest *cachedSeries
+		var victim string
+		for key, series := range c.series {
+			if series.pins == 0 && (oldest == nil || series.touched < oldest.touched) {
+				victim, oldest = key, series
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		c.resident -= len(oldest.bars)
+		delete(c.series, victim)
+		c.evictions++
+	}
+}
+
 func (s *Store) observeBar(bar domain.Bar) {
+	s.observeBarWithPin(bar, false)
+}
+
+func (s *Store) observeBarWithPin(bar domain.Bar, pin bool) {
 	if s == nil || s.cache == nil || !bar.Final || !s.isCurrentDay(bar.OpenTime) {
 		return
 	}
@@ -85,8 +141,30 @@ func (s *Store) observeBar(bar domain.Bar) {
 		series = &cachedSeries{bars: make(map[string]domain.Bar)}
 		s.cache.series[key] = series
 	}
-	series.merge(bar)
+	if pin {
+		series.pins++
+	}
+	s.cache.merge(series, bar)
+	s.cache.trim()
 	s.cache.mu.Unlock()
+}
+
+// A queued final can be evicted only after durable persistence or an
+// explicitly authorized expiry. Never evict while hydration is merging.
+func (s *Store) releaseQueuedBar(bar domain.Bar) {
+	if s.cache.maxBars == 0 || s.omissionCandidate(bar) {
+		return
+	}
+	c := s.cache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.activeDay != bar.OpenTime.UTC().Format("2006-01-02") {
+		return
+	}
+	if series := c.series[cacheSeriesKey(bar.InstrumentID, bar.Timeframe)]; series != nil && series.pins > 0 {
+		series.pins--
+	}
+	c.trim()
 }
 
 // Bound the number of hydration locks while allowing unrelated series to
@@ -132,6 +210,28 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, bu
 		s.cache.externalRefreshes.Add(1)
 	}
 
+	// Pin a hydration slot before disk access; concurrent writes must
+	// merge into the same resident series until the snapshot is published.
+	if s.cache.maxBars > 0 {
+		s.cache.mu.Lock()
+		s.cache.ensureDayLocked(dayKey)
+		series := s.cache.series[seriesKey]
+		if series == nil {
+			series = &cachedSeries{bars: make(map[string]domain.Bar)}
+			s.cache.series[seriesKey] = series
+		}
+		series.pins++
+		s.cache.trim()
+		s.cache.mu.Unlock()
+		defer func() {
+			s.cache.mu.Lock()
+			if s.cache.activeDay == dayKey && s.cache.series[seriesKey] == series {
+				series.pins--
+				s.cache.trim()
+			}
+			s.cache.mu.Unlock()
+		}()
+	}
 	started := time.Now()
 	// Capture the file fingerprint before scanning. If another process appends
 	// while the scan is in progress, the next request will see a newer size or
@@ -154,7 +254,7 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, bu
 		s.cache.series[seriesKey] = series
 	}
 	for _, bar := range diskBars {
-		series.merge(bar)
+		s.cache.merge(series, bar)
 	}
 	series.loaded = true
 	series.disk = fingerprint
@@ -181,6 +281,7 @@ func (s *Store) cachedBarsFresh(
 		s.cache.mu.Unlock()
 		return nil, false, false, nil
 	}
+	s.cache.touch(series)
 	// RAM-owned series can publish their immutable snapshot under the
 	// lock already held. SYN+ remains subject to external disk freshness.
 	if !externallyWrittenSeries(instrumentID) {
@@ -253,6 +354,7 @@ func (s *Store) cachedBars(day, key string) ([]domain.Bar, bool) {
 	if series == nil || !series.loaded {
 		return nil, false
 	}
+	s.cache.touch(series)
 	return series.snapshot(), true
 }
 
@@ -261,6 +363,7 @@ func (c *currentDayCache) ensureDayLocked(day string) {
 		return
 	}
 	c.activeDay = day
+	c.resident = 0
 	c.series = make(map[string]*cachedSeries)
 }
 
@@ -315,7 +418,8 @@ func (s *Store) CacheStats() CacheStats {
 		return CacheStats{}
 	}
 	s.cache.mu.Lock()
-	stats := CacheStats{Day: s.cache.activeDay, Streams: len(s.cache.series)}
+	stats := CacheStats{Day: s.cache.activeDay, Streams: len(s.cache.series),
+		MaxBars: s.cache.maxBars, MaxSeries: s.cache.maxSeries, Evictions: s.cache.evictions}
 	for _, series := range s.cache.series {
 		stats.Bars += len(series.bars)
 	}
