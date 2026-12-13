@@ -89,7 +89,7 @@ def main():
                     assert submitted["expected_version"] == "minute-fixture"
                     assert submitted["enabled"] is True and submitted["symbols"] == [
                         {"symbol": "RELIANCE", "name": "Reliance Industries", "provider_key": "NSE_EQ|INE002A01018"},
-                        {"symbol": "RELIANCE", "name": "Reliance BSE", "provider_key": "BSE_EQ|INE002A01018"}
+                        {"symbol": "RELIANCE", "name": "Reliance BSE", "provider_key": "BSE_EQ|INE002A01018", "disabled": True}
                     ]
                     saved_minute[:] = submitted["symbols"]
                     data = {"version": "minute-saved", "enabled": True, "symbols": submitted["symbols"],
@@ -251,11 +251,15 @@ def main():
                 expect(panel.locator('[data-search-rows]')).to_contain_text("BSE_EQ")
                 panel.get_by_role("button", name="Add to 1m").click()
                 expect(panel.locator('[data-minute="rows"]')).to_contain_text("BSE:RELIANCE")
+                bse = panel.locator('[data-minute="rows"] tr').filter(has_text="BSE:RELIANCE")
+                bse.get_by_role("button", name="Disable", exact=True).click()
+                expect(bse.get_by_role("button", name="Enable", exact=True)).to_be_visible()
                 panel.locator('[data-minute="enabled"]').check()
                 panel.locator('[data-minute="save"]').click()
                 expect(panel.locator('[data-minute="status"]')).to_contain_text("Watchlist saved")
                 expect(page.locator("#universal-directory-rows")).to_contain_text("BSE:RELIANCE")
                 expect(page.locator("#universal-directory-rows")).to_contain_text("Saved ON")
+                expect(page.locator("#universal-directory-rows tr").filter(has_text="BSE:RELIANCE")).to_contain_text("Saved OFF")
                 assert ("/minute-watchlist", "PUT") in calls
                 assert calls.count(("/service/restart", "POST")) == 1
                 browser.close()

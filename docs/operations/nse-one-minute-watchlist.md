@@ -107,3 +107,7 @@ API quotas, exchange corporate actions and storage footprint demand a
 separate scoped symbol-catalog and retention design.
 
 BSE historical watchlist acceptance uses the same 1m provider readback and exchange-specific calendar; BSE live tick subscriptions are not enabled. The existing nse_1m configuration and telemetry keys are retained for compatibility.
+
+## Individual symbol controls
+
+Each saved NSE/BSE watchlist row can be enabled or disabled without removing its configuration or stored history. The optional `disabled: true` property excludes that row from both startup registration and polling. Missing/false preserves legacy behavior. The global watchlist OFF and explicit host OFF still override individual settings. The combined 12-row configuration limit and duplicate checks include disabled rows. Save and explicitly restart to apply; the directory displays desired settings separately from observed registration. No live equity subscriptions or retention changes.

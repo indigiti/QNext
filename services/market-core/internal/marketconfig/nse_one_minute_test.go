@@ -1,6 +1,7 @@
 package marketconfig
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -63,5 +64,35 @@ func TestIndianMinuteWatchlistExchangeIsolation(t *testing.T) {
 		if key == c.NSEOneMinute[1].ProviderKey || key == c.NSEOneMinute[2].ProviderKey {
 			t.Fatal("historical BSE keys leaked into live subscription")
 		}
+	}
+}
+
+func TestMinuteSelectionPreservesDisabledAndLegacyRows(t *testing.T) {
+	var c Config
+	if err := json.Unmarshal([]byte(`{"timeframes":["1m"],"nse_1m_enabled":true,"nse_1m_symbols":[{"symbol":"RELIANCE","name":"NSE Reliance","provider_key":"NSE_EQ|INE002A01018"},{"symbol":"RELIANCE","name":"BSE Reliance","provider_key":"BSE_EQ|INE002A01018","disabled":true}]}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	active := c.ActiveMinuteSymbols("")
+	if len(active) != 1 || active[0].InstrumentID() != "NSE:RELIANCE" || len(c.NSEOneMinute) != 2 {
+		t.Fatal("disabled symbol lost or selected")
+	}
+	if len(c.ActiveMinuteSymbols("0")) != 0 {
+		t.Fatal("host OFF did not override saved selection")
+	}
+	active[0].Disabled = true
+	if c.NSEOneMinute[0].Disabled {
+		t.Fatal("selection mutated saved configuration")
+	}
+	c.NSEOneMinute[0].Disabled = true
+	if len(c.ActiveMinuteSymbols("1")) != 0 {
+		t.Fatal("all-disabled list must not activate polling")
+	}
+	*c.NSEMinuteEnabled = false
+	c.NSEOneMinute[1].Disabled = false
+	if len(c.ActiveMinuteSymbols("1")) != 0 {
+		t.Fatal("global OFF must override individual ON")
 	}
 }

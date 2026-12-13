@@ -758,7 +758,14 @@ foreach ([
 $bseStock = ['symbol' => 'RELIANCE', 'name' => 'Reliance BSE', 'provider_key' => 'BSE_EQ|INE002A01018'];
 $both = $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [$stock, $bseStock]]);
 expect($both['symbols'] === [$stock, $bseStock], 'Same ticker on two exchanges has separate history identity');
-$savedMinute = $both;
+$disabledBse = $bseStock + ['disabled' => true];
+$savedMinute = $flatController->saveMinuteWatchlist(['expected_version' => $both['version'], 'enabled' => true, 'symbols' => [$stock, $disabledBse]]);
+expect($savedMinute['symbols'] === [$stock, $disabledBse], 'individual disable preserves symbol');
+$rejected = false;
+try {
+    $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => true, 'symbols' => [$stock + ['disabled' => 'true']]]);
+} catch (RuntimeException $error) { $rejected = true; }
+expect($rejected && $flatController->minuteWatchlist() === $savedMinute, 'non-boolean symbol state rejected');
 $offMinute = $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => false, 'symbols' => [$stock]]);
 expect($offMinute['enabled'] === false && $offMinute['symbols'] === [$stock], 'disable preserves watchlist');
 echo "QNext Ops API smoke: PASS\n";

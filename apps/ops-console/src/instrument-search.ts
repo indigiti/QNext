@@ -39,7 +39,10 @@ export function installInstrumentSearch(host: HTMLElement, api: OpsAPI): void {
       const td = document.createElement('td'), button = document.createElement('button');
       button.type = 'button'; button.textContent = 'Remove'; button.disabled = busy;
       button.onclick = () => { if (!config || busy) return; config.symbols = config.symbols.filter(s => s !== item); changed(); };
-      td.append(button); row.append(td); get('rows').append(row);
+      const toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.textContent = item.disabled ? 'Enable' : 'Disable'; toggle.disabled = busy;
+      toggle.onclick = () => { item.disabled = !item.disabled || undefined; changed(); };
+      td.append(toggle, button); row.append(td); get('rows').append(row);
     }
     body.replaceChildren();
     for (const item of results) {

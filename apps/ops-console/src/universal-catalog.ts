@@ -47,6 +47,6 @@ export function configuredSymbolRows(rows: DirectoryRow[], direct?: DirectFeedCo
   for (const item of direct?.feeds ?? []) add(item.instrument_id,
     'Saved '+(item.enabled?'ON':'OFF')+' · 1s '+(item.record_1s?'ON':'OFF'),'direct-editor','other');
   for (const item of minute?.symbols ?? []) add(item.provider_key.split('_')[0]+':'+item.symbol,
-    '1m · Saved '+(minute!.enabled===null?'host setting':minute!.enabled?'ON':'OFF'),'minute-editor','nse-minute');
+    '1m · Saved '+(item.disabled?'OFF':minute!.enabled===null?'host setting':minute!.enabled?'ON':'OFF'),'minute-editor','nse-minute');
   return [...byID.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
