@@ -18,12 +18,16 @@ import (
 
 const retiredDaySchema = "QNEXT.HISTORY.RETIRED/1"
 
+// Bound optional compact dependency evidence. Legacy references stay valid.
+const maxRetiredReferenceBytes = 1024 * 1024
+
 type retiredDayReference struct {
-	Schema         string `json:"schema"`
-	SHA256         string `json:"sha256"`
-	Bytes          int64  `json:"bytes"`
-	BarsSHA256     string `json:"bars_sha256"`
-	CanonicalExact bool   `json:"canonical_exact"`
+	Schema         string                  `json:"schema"`
+	SHA256         string                  `json:"sha256"`
+	Bytes          int64                   `json:"bytes"`
+	BarsSHA256     string                  `json:"bars_sha256"`
+	CanonicalExact bool                    `json:"canonical_exact"`
+	Dependencies   *CanonicalDependencyDay `json:"dependencies,omitempty"`
 }
 
 // ConfigureRetiredReconstruction is called once, before serving readers.
@@ -80,7 +84,7 @@ func readSmallHistoryFile(path string, max int64) ([]byte, error) {
 // read the immutable backup instead. A missing or corrupt backup is an error,
 // never a silently missing day. The caller merges later local corrections.
 func (s *Store) readRetiredDay(id, target string, day time.Time, path string) (map[string]domain.Bar, error) {
-	raw, err := readSmallHistoryFile(path+".ref", 4096)
+	raw, err := readSmallHistoryFile(path+".ref", maxRetiredReferenceBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -96,6 +100,21 @@ func (s *Store) readRetiredDay(id, target string, day time.Time, path string) (m
 	if ref.CanonicalExact && s.retiredResolve != nil && s.retiredReconstruct != nil {
 		if bars := s.reconstructRetiredDay(id, target, day, ref.BarsSHA256); bars != nil {
 			return bars, nil
+		}
+	}
+	// A certified revision manifest can recover the original target even
+	// when current source revisions differ. Any failure retains the existing
+	// independent archive fallback, including after canonical compaction.
+	if proof := ref.Dependencies; proof != nil && s.retiredResolve != nil && s.retiredReconstruct != nil &&
+		proof.Instrument == id && proof.Target == target && proof.Day == day.UTC().Format("2006-01-02") {
+		if bars, err := s.resolveCanonicalDependencyDay(*proof, s.retiredResolve, s.retiredReconstruct, false); err == nil {
+			if digest, err := HistoryBarsDigest(bars); err == nil && digest == ref.BarsSHA256 {
+				result := make(map[string]domain.Bar, len(bars))
+				for _, bar := range bars {
+					result[bar.Key()] = bar
+				}
+				return result, nil
+			}
 		}
 	}
 	raw, err = readSmallHistoryFile(filepath.Join(filepath.Dir(s.root), "config", "candle-backup-root"), 4096)

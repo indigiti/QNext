@@ -156,6 +156,12 @@ func validateDependencyChildren(id, tf string, open, closeAt time.Time, step tim
 // fail closed. No target file, live cache, or raw tick replay is required.
 func (s *Store) ResolveCanonicalDependencyDay(proof CanonicalDependencyDay, resolve HistoricalSourceResolver,
 	reconstruct HistoricalReconstructor) ([]domain.Bar, error) {
+	return s.resolveCanonicalDependencyDay(proof, resolve, reconstruct, true)
+}
+
+// Existing retired-day readers already hold the retention lock.
+func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, resolve HistoricalSourceResolver,
+	reconstruct HistoricalReconstructor, acquireRetention bool) ([]domain.Bar, error) {
 	day, err := time.Parse("2006-01-02", proof.Day)
 	if s == nil || err != nil || resolve == nil || reconstruct == nil || proof.Schema != dependencySchema ||
 		proof.Instrument == "" || proof.Calendar != marketcalendar.PolicyFingerprint() ||
@@ -188,11 +194,13 @@ func (s *Store) ResolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 	if len(wanted) > 17280 {
 		return nil, errors.New("canonical dependency exceeds source bound")
 	}
-	unlock, err := retention.LockClosed(s.root, day, time.Now())
-	if err != nil {
-		return nil, err
+	if acquireRetention {
+		unlock, err := retention.LockClosed(s.root, day, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
 	}
-	defer unlock()
 	path := s.dayPath(proof.Instrument, tf, day)
 	before, ok := derivedSourceFiles(path)
 	if !ok {

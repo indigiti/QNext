@@ -295,8 +295,18 @@ def retire(root, source, before, audit, h):
             temp = Path(name)
             try:
                 with os.fdopen(fd, "w") as output:
-                    json.dump({"schema": "QNEXT.HISTORY.RETIRED/1", "sha256": sha, "bytes": size,
-                               "bars_sha256": bars_sha, "canonical_exact": canonical_exact}, output)
+                    receipt = {"schema": "QNEXT.HISTORY.RETIRED/1", "sha256": sha, "bytes": size,
+                               "bars_sha256": bars_sha, "canonical_exact": canonical_exact}
+                    proof = audit.get("dependencies")
+                    if isinstance(proof, dict) and proof.get("schema") == "QNEXT.CANONICAL.DEPENDENCY/1":
+                        candidate = dict(receipt, dependencies=proof)
+                        # Never trade away the existing local space saving.
+                        # Keep older readers/restore tools compatible with the
+                        # base receipt even when the evidence is omitted.
+                        encoded = json.dumps(candidate, separators=(",", ":"))
+                        if len(encoded.encode("utf-8")) <= min(1024 * 1024, source.stat().st_blocks * 512 // 4):
+                            receipt = candidate
+                    json.dump(receipt, output, separators=(",", ":"))
                     output.flush()
                     os.fchmod(output.fileno(), 0o640)
                     os.fsync(output.fileno())
@@ -1043,7 +1053,7 @@ def restore_day(root, relative, h):
         local_gzip = Path(str(source) + ".gz")
         gzip_info = None
         ref_info = h["identity"](reference.lstat())
-        ref = json.loads(read_small(reference, h, 4096))
+        ref = json.loads(read_small(reference, h, 1024 * 1024))
         if not isinstance(ref, dict) or ref.get("schema") != "QNEXT.HISTORY.RETIRED/1":
             raise ValueError("invalid retired reference")
         backup = backup_path(root, source, h)
