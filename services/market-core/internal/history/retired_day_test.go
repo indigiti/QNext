@@ -18,6 +18,11 @@ import (
 
 func retiredFixture(t testing.TB) (*Store, time.Time, string, []byte, []domain.Bar) {
 	t.Helper()
+	return retiredFixtureFor(t, "5m", false)
+}
+
+func retiredFixtureFor(t testing.TB, tf string, withDependencies bool) (*Store, time.Time, string, []byte, []domain.Bar) {
+	t.Helper()
 	root := t.TempDir()
 	store := New(filepath.Join(root, "storage"))
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
@@ -26,15 +31,15 @@ func retiredFixture(t testing.TB) (*Store, time.Time, string, []byte, []domain.B
 	if err != nil {
 		t.Fatal(err)
 	}
-	bars, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source, candle.New("fixture"))
-	if err != nil || incomplete != 0 || len(bars) != 75 {
+	bars, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, tf, source, candle.New("fixture"))
+	if err != nil || incomplete != 0 || len(bars) == 0 {
 		t.Fatalf("fixture reconstruction: %v", err)
 	}
 	if err := store.appendSameFileBatch(bars); err != nil {
 		t.Fatal(err)
 	}
-	path := store.dayPath(derivedFixtureID, "5m", day)
-	original, err := store.LoadDay(derivedFixtureID, "5m", day)
+	path := store.dayPath(derivedFixtureID, tf, day)
+	original, err := store.LoadDay(derivedFixtureID, tf, day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,10 +78,19 @@ func retiredFixture(t testing.TB) (*Store, time.Time, string, []byte, []domain.B
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(packed.Bytes())
-	ref, err := json.Marshal(retiredDayReference{Schema: retiredDaySchema, SHA256: hex.EncodeToString(sum[:]),
-		Bytes: int64(packed.Len()), BarsSHA256: digest, CanonicalExact: true})
-	if err != nil {
-		t.Fatal(err)
+	receipt := retiredDayReference{Schema: retiredDaySchema, SHA256: hex.EncodeToString(sum[:]),
+		Bytes: int64(packed.Len()), BarsSHA256: digest, CanonicalExact: true}
+	if withDependencies {
+		proof, err := store.BuildCanonicalDependencyDay(derivedFixtureID, tf, day, pipeline.HistoricalSourceTimeframe,
+			pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt.Dependencies = &proof
+	}
+	ref, err := json.Marshal(receipt)
+	if err != nil || len(ref) > maxRetiredReferenceBytes {
+		t.Fatalf("reference exceeds rollback-compatible bound: %d %v", len(ref), err)
 	}
 	if err := os.WriteFile(path+".ref", ref, 0o640); err != nil {
 		t.Fatal(err)
@@ -153,5 +167,43 @@ func BenchmarkRetiredHistoryRange(b *testing.B) {
 		if err != nil || len(bars) != 75 {
 			b.Fatal("invalid archive read", err)
 		}
+	}
+}
+
+func TestRetiredDependenciesPreserveOriginalAndBackupFallback(t *testing.T) {
+	store, day, archive, packed, original := retiredFixtureFor(t, "1h", true)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correction := source[0]
+	correction.Revision++
+	correction.Volume += 7
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	store = New(store.root)
+	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.LoadDay(derivedFixtureID, "1h", day)
+	if err != nil || len(got) != len(original) {
+		t.Fatalf("revision dependency recovery: %d %v", len(got), err)
+	}
+	for i := range got {
+		if got[i] != original[i] {
+			t.Fatalf("recovered bar changed at %d", i)
+		}
+	}
+	if err := os.WriteFile(archive, packed, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(store.dayPath(derivedFixtureID, "1m", day)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.LoadDay(derivedFixtureID, "1h", day)
+	if err != nil || len(got) != len(original) || got[0] != original[0] {
+		t.Fatal("missing revision history must fall back to original archive")
 	}
 }

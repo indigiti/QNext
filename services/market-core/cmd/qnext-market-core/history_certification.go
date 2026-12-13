@@ -17,12 +17,13 @@ import (
 )
 
 type historyCertification struct {
-	Parity         pipeline.HistoricalParity `json:"report"`
-	FullSourceDay  bool                      `json:"full_source_day"`
-	RetireEligible bool                      `json:"retire_eligible"`
-	ElapsedMS      int64                     `json:"elapsed_ms"`
-	BarsSHA256     string                    `json:"bars_sha256"`
-	CanonicalExact bool                      `json:"canonical_exact"`
+	Parity         pipeline.HistoricalParity       `json:"report"`
+	FullSourceDay  bool                            `json:"full_source_day"`
+	RetireEligible bool                            `json:"retire_eligible"`
+	ElapsedMS      int64                           `json:"elapsed_ms"`
+	BarsSHA256     string                          `json:"bars_sha256"`
+	CanonicalExact bool                            `json:"canonical_exact"`
+	Dependencies   *history.CanonicalDependencyDay `json:"dependencies,omitempty"`
 }
 
 // 1s is never reconstructible from 5s. Eligibility here is exclusively
@@ -119,6 +120,21 @@ func certifyHistoryDay(store *history.Store, id, target string, day time.Time) (
 		if reconstructErr == nil && incomplete == 0 {
 			digest, digestErr := history.HistoryBarsDigest(derived)
 			result.CanonicalExact = digestErr == nil && digest == result.BarsSHA256
+		}
+		// Optional recovery acceleration, never a replacement for the
+		// independently verified archive or the existing retirement gate.
+		// Keep the original 4 KiB reference contract for rollback builds.
+		// Large manifests remain offline evidence, not retirement metadata.
+		if len(existing) <= 16 {
+			if proof, proofErr := store.BuildCanonicalDependencyDay(id, target, day, pipeline.HistoricalSourceTimeframe,
+				pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); proofErr == nil {
+				if recovered, replayErr := store.ResolveCanonicalDependencyDay(proof, pipeline.HistoricalSourceTimeframe,
+					pipeline.ReconstructClosedIntraday); replayErr == nil {
+					if digest, digestErr := history.HistoryBarsDigest(recovered); digestErr == nil && digest == result.BarsSHA256 {
+						result.Dependencies = &proof
+					}
+				}
+			}
 		}
 	}
 	result.ElapsedMS = time.Since(started).Milliseconds()

@@ -609,5 +609,12 @@ func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domai
 	}
 	defer unlock()
 	budget := int64(derivedMaxSourceBytes)
+	// Certified partial targets and permanent history require durable source
+	// authority. The optimistic current-day cache may contain a queued
+	// correction not represented by the physical source fingerprint.
+	if r.store.permanentHistory || r.indianPartial(id, day) ||
+		(r.utcIDs[id] && !r.utcPartialFrom.IsZero() && !day.Before(r.utcPartialFrom)) {
+		return r.store.loadDayDisk(id, tf, day, &budget)
+	}
 	return r.store.loadDay(id, tf, day, true, &budget)
 }

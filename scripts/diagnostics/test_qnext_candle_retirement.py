@@ -61,6 +61,23 @@ class CandleRetirementTests(unittest.TestCase):
                 self.assertFalse(reference.exists())
                 self.assertTrue(archive.exists())
 
+    def test_optional_dependencies_preserve_reference_budget_and_restore(self):
+        (self.root / "config/candle-retirement-enabled").write_text(retirement.CONFIRM)
+        archive = self.root / "backup.gz"
+        proof = {"schema": "QNEXT.CANONICAL.DEPENDENCY/1", "fixture": "small"}
+        for evidence, embedded in ((proof, True), ({**proof, "fixture": "x"*5000}, False)):
+            with patch.object(retirement, "certify", return_value={**self.audit, "dependencies": evidence}):
+                with patch.object(retirement, "backup_path", return_value=archive):
+                    result = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+                    self.assertEqual(result["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+                    reference = Path(str(self.source) + ".ref")
+                    self.assertLessEqual(reference.stat().st_size, 4096)
+                    self.assertEqual("dependencies" in json.loads(reference.read_text()), embedded)
+                    restored = retirement.restore_day(self.root, str(self.source.relative_to(self.root)), self.h)
+                    self.assertEqual(restored["state"], "RESTORED")
+                    self.assertEqual(self.source.read_bytes(), self.raw)
+                    os.utime(self.source, (self.now.timestamp()-172800,)*2)
+
     def test_compressed_retirement_preserves_exact_content_and_interrupted_restore(self):
         raw = b"".join(json.dumps({"instrument_id": "NSE:NIFTY50", "timeframe": "5m",
                                   "fixture": hashlib.sha256(str(i).encode()).hexdigest()}).encode() + b"\n"
