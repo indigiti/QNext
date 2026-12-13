@@ -32,7 +32,7 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	}
 	raw := append(header, '\n')
 	for i, target := range targets {
-		bucket, err := buildLiveDependency(target, source[i*5:(i+1)*5])
+		bucket, err := buildLiveDependency(target, source[i*5 : (i+1)*5])
 		if err != nil {
 			t.Fatal(err)
 		}

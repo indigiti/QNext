@@ -23,16 +23,17 @@ import (
 const SynPlusSnapshotSchema = "QNEXT.RESEARCH.SYNTHETIC_SNAPSHOT/1"
 
 type SynPlusConfig struct {
-	InstrumentID           string
-	Version                string
-	MinimumValidCandidates int
-	MaxLegAge              time.Duration
-	MaxLegTimeSkew         time.Duration
-	ChartTimeframes        []string
-	CompactJournalFrom     time.Time
-	OnSnapshot             func(SynPlusSnapshot)
-	OnSnapshotChecked      func(SynPlusSnapshot) error
-	OnChartError           func(error)
+	InstrumentID            string
+	Version                 string
+	MinimumValidCandidates  int
+	MaxLegAge               time.Duration
+	MaxLegTimeSkew          time.Duration
+	ChartTimeframes         []string
+	CompactJournalFrom      time.Time
+	PermanentDependencyFrom time.Time
+	OnSnapshot              func(SynPlusSnapshot)
+	OnSnapshotChecked       func(SynPlusSnapshot) error
+	OnChartError            func(error)
 }
 
 type SynPlusCandidate struct {
@@ -159,9 +160,18 @@ func newSynPlusCollector(store *JSONLStore, ownsStore bool, cfg SynPlusConfig) (
 	var chart *pipeline.Pipeline
 	if len(cfg.ChartTimeframes) > 0 {
 		var err error
+		chartStore := history.New(store.root)
+		if !cfg.PermanentDependencyFrom.IsZero() {
+			err = chartStore.EnablePermanentDependencyOmission(cfg.PermanentDependencyFrom,
+				map[string]bool{cfg.InstrumentID: true}, nil, pipeline.HistoricalSourceTimeframe,
+				pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent)
+			if err != nil && cfg.OnChartError != nil {
+				cfg.OnChartError(err)
+			}
+		}
 		chart, err = pipeline.New(
 			candle.New("candle-v2-session-aligned-shadow"),
-			history.New(store.root),
+			chartStore,
 			cfg.ChartTimeframes,
 		)
 		if err != nil {

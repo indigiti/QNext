@@ -80,15 +80,24 @@ func main() {
 	)
 	defer shadowPublisher.Close()
 
+	var dependencyFrom time.Time
+	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
+		var err error
+		dependencyFrom, err = time.Parse("2006-01-02", os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC"))
+		if err != nil {
+			log.Printf("SYN+ permanent dependency omission held: %v", err)
+		}
+	}
 	var lastSnapshotLog time.Time
 	lastQuality := ""
 	synPlus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
-		InstrumentID:           env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
-		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
-		MinimumValidCandidates: market.Synthetic.MinimumValidCandidates,
-		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
-		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
-		ChartTimeframes:        candleTimeframes,
+		InstrumentID:            env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
+		Version:                 env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
+		MinimumValidCandidates:  market.Synthetic.MinimumValidCandidates,
+		MaxLegAge:               time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
+		MaxLegTimeSkew:          time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
+		ChartTimeframes:         candleTimeframes,
+		PermanentDependencyFrom: dependencyFrom,
 		OnSnapshot: func(snapshot research.SynPlusSnapshot) {
 			now := time.Now()
 			if now.Sub(lastSnapshotLog) >= 15*time.Second {

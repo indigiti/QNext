@@ -391,9 +391,9 @@ func main() {
 	}
 	var indianDerivedFrom time.Time
 	indianOmissionRequested := os.Getenv("QNEXT_INDIAN_VERIFIED_OMISSION") == "1"
-	if store.VerifiedCanonicalOmissionStats().DurableDependencies {
-		// Route direct finals through the same durable proof writer instead
-		// of the older pre-storage omission path.
+	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
+		// A requested proof cutover must never fall back to the legacy
+		// pre-storage suppression path if its prerequisites are missing.
 		directCanonicalFrom = time.Time{}
 	} else if indianOmissionRequested {
 		log.Printf("legacy Indian omission held; use the permanent dependency certification gate")

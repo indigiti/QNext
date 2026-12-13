@@ -47,11 +47,11 @@ type durableSourceLane struct {
 }
 
 type VerifiedOmissionStats struct {
-	Enabled bool      `json:"enabled"`
-	From    time.Time `json:"from_utc,omitempty"`
-	Omitted uint64    `json:"omitted_records"`
-	Held    uint64    `json:"held_candidate_records"`
-	DurableDependencies bool `json:"durable_dependencies"`
+	Enabled             bool      `json:"enabled"`
+	From                time.Time `json:"from_utc,omitempty"`
+	Omitted             uint64    `json:"omitted_records"`
+	Held                uint64    `json:"held_candidate_records"`
+	DurableDependencies bool      `json:"durable_dependencies"`
 }
 
 // Configure before any producer starts, with the same read cutover and

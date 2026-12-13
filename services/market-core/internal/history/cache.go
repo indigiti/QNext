@@ -184,8 +184,10 @@ func (c *currentDayCache) loadLock(key string) *sync.Mutex {
 func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, budget ...*int64) ([]domain.Bar, error) {
 	// A dependency reference is authoritative even if a cache was hydrated
 	// before its publication. Read it and its physical correction overlay.
-	if _, err := os.Lstat(s.dayPath(instrumentID, timeframe, day) + ".ref"); !os.IsNotExist(err) {
-		return s.loadDayDisk(instrumentID, timeframe, day, budget...)
+	if _, supported := liveDependencySource(timeframe); supported {
+		if _, err := os.Lstat(s.dayPath(instrumentID, timeframe, day) + ".ref"); !os.IsNotExist(err) {
+			return s.loadDayDisk(instrumentID, timeframe, day, budget...)
+		}
 	}
 	dayKey := day.UTC().Format("2006-01-02")
 	seriesKey := cacheSeriesKey(instrumentID, timeframe)
