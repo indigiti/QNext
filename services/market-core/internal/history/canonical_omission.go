@@ -242,7 +242,7 @@ func (p *canonicalOmission) proves(s *Store, target domain.Bar) bool {
 	if width <= 0 || width%lane.step != 0 || width/lane.step > time.Duration(len(lane.bars)) {
 		return false
 	}
-	if !target.CloseTime.Add(-time.Nanosecond).UTC().Truncate(24*time.Hour).Equal(p.day) {
+	if !target.CloseTime.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Equal(p.day) {
 		return false
 	}
 	children := make([]domain.Bar, 0, int(width/lane.step))
