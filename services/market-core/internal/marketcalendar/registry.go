@@ -73,6 +73,7 @@ func (r *Registry) Register(definition Definition) error {
 		return errors.New("calendar already registered")
 	}
 	definition.ID = key
+	definition.ClosedDates = copyClosedDates(definition.ClosedDates)
 	r.definitions[key] = definition
 	return nil
 }
@@ -81,7 +82,20 @@ func (r *Registry) Definition(id string) (Definition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	definition, ok := r.definitions[strings.ToUpper(strings.TrimSpace(id))]
-	return EffectiveDefinition(definition), ok
+	definition = EffectiveDefinition(definition)
+	definition.ClosedDates = copyClosedDates(definition.ClosedDates)
+	return definition, ok
+}
+
+func copyClosedDates(dates map[string]string) map[string]string {
+	if dates == nil {
+		return nil
+	}
+	copied := make(map[string]string, len(dates))
+	for day, name := range dates {
+		copied[day] = name
+	}
+	return copied
 }
 
 func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Window, Definition, error) {

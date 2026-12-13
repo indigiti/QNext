@@ -233,3 +233,24 @@ func TestMonthlyRepairRequiresDistinctCanonicalMonths(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarRepairRejectsUncertifiedDatesAndPartialWeeks(t *testing.T) {
+	def := marketcalendar.NSEEquities2026()
+	ist := time.FixedZone("IST", 19800)
+	open := time.Date(2027, 1, 4, 9, 15, 0, 0, ist)
+	minutes := make([]domain.Bar, 375)
+	for i := range minutes {
+		at := open.Add(time.Duration(i) * time.Minute)
+		minutes[i] = domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "1m", OpenTime: at.UTC(),
+			CloseTime: at.Add(time.Minute).UTC(), Open: 100, High: 102, Low: 99, Close: 101, Final: true}
+	}
+	if got := aggregateDailyBars(minutes, def, open.Add(8*time.Hour)); len(got) != 0 {
+		t.Fatal("daily repair escaped certified calendar")
+	}
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, ist)
+	partial := []domain.Bar{{InstrumentID: "NSE:NIFTY50", Timeframe: "1D", OpenTime: day.UTC(),
+		CloseTime: day.AddDate(0, 0, 1).UTC(), Open: 100, High: 102, Low: 99, Close: 101, Final: true}}
+	if got := aggregateCalendarBars(partial, "1W", day.AddDate(0, 0, 8)); len(got) != 0 {
+		t.Fatal("partial week was falsely finalized")
+	}
+}

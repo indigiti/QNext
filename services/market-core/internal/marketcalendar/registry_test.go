@@ -47,3 +47,21 @@ func TestNSECalendarFailsClosedOutsideCertifiedYear(t *testing.T) {
 		t.Fatal("expected unsupported calendar range to fail")
 	}
 }
+
+func TestRegistryCalendarSnapshotsDoNotAliasCallerMaps(t *testing.T) {
+	reg := NewRegistry()
+	def := NSEEquities2026()
+	if err := reg.Register(def); err != nil {
+		t.Fatal(err)
+	}
+	delete(def.ClosedDates, "2026-12-25")
+	got, ok := reg.Definition(def.ID)
+	if !ok || got.ClosedDates["2026-12-25"] == "" {
+		t.Fatal("caller changed registered calendar")
+	}
+	delete(got.ClosedDates, "2026-12-25")
+	got, _ = reg.Definition(def.ID)
+	if got.ClosedDates["2026-12-25"] == "" {
+		t.Fatal("returned definition changed registered calendar")
+	}
+}

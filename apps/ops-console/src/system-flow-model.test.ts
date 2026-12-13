@@ -73,3 +73,13 @@ describe('live system flow evidence', () => {
     expect(state('price', feed, { ...healthy, status: 'CLOSED' })).toBe('closed');
   });
 });
+
+it('keeps journal errors visible even with a healthy candle sample and isolates direct providers', () => {
+  const current: FlowFeed = { telemetry: { ...feed.telemetry,
+    instruments: { [symbol]: { provider: 'bitunix' } },
+    runtime: { history: { persistence: { independent_admission: true, pending: 3, last_error: 'disk unavailable' } } },
+  } };
+  expect(state('wire', current)).toBe('unknown');
+  expect(state('storage', current)).toBe('fault');
+  expect(buildFlow(current, healthy, symbol, now).find(n => n.id === 'storage')?.detail).toContain('independent journal');
+});
