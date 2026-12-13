@@ -279,3 +279,36 @@ func TestHistoricalRepairForwardsIntradayScope(t *testing.T) {
 		t.Fatalf("repair status=%d called=%t body=%s", response.Code, called, response.Body.String())
 	}
 }
+
+func TestBarsEndpointPreservesDurableCorrectionAgainstStaleLive(t *testing.T) {
+	at := time.Date(2026, 9, 25, 8, 30, 0, 0, time.UTC)
+	durable := domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "15s", OpenTime: at,
+		CloseTime: at.Add(15 * time.Second), Open: 100, High: 105, Low: 99, Close: 104, Final: true, Revision: 2}
+	for _, tc := range []struct {
+		name     string
+		revision uint32
+		final    bool
+		want     float64
+	}{
+		{"stale final", 1, true, 104},
+		{"forming at same revision", 2, false, 104},
+		{"forming at newer revision", 3, false, 104},
+		{"newer final", 3, true, 101},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := durable
+			live.Revision, live.Final, live.Close = tc.revision, tc.final, 101
+			handler := New(fakeHistory{bars: []domain.Bar{durable}}, Options{LiveBars: fakeLiveBars{bar: live, ok: true}})
+			request := httptest.NewRequest(http.MethodGet,
+				"/api/v1/bars?instrument_id=NSE%3ANIFTY50&timeframe=15s&from_ms="+
+					strconv.FormatInt(at.Add(-time.Minute).UnixMilli(), 10)+"&to_ms="+strconv.FormatInt(at.Add(time.Minute).UnixMilli(), 10), nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var payload barsResponse
+			if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &payload) != nil ||
+				len(payload.Bars) != 1 || payload.Bars[0].Close != tc.want || !payload.Bars[0].Final {
+				t.Fatalf("history authority lost: %d %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/observability"
-	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 type persistRequest struct {
@@ -213,7 +212,7 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 		return err
 	}
 
-	if retention.Enabled() && retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+	if w.store.writeExpired(bar, time.Now()) {
 		return ErrHistoryExpired
 	}
 
@@ -303,7 +302,7 @@ drain:
 func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 	for {
 		if err := w.batchFn(bars); err != nil {
-			if retention.Enabled() && errors.Is(err, ErrHistoryExpired) && retention.FullyExpired(bars[0].Timeframe, bars[0].OpenTime, time.Now()) {
+			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(bars[0], time.Now()) {
 				w.expired.Add(uint64(len(bars)))
 				return
 			}
@@ -323,7 +322,7 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 func (w *AsyncWriter) persist(request persistRequest) {
 	for {
 		if err := w.writeFn(request.bar); err != nil {
-			if retention.Enabled() && errors.Is(err, ErrHistoryExpired) && retention.FullyExpired(request.bar.Timeframe, request.bar.OpenTime, time.Now()) {
+			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(request.bar, time.Now()) {
 				w.expired.Add(1)
 				return
 			}

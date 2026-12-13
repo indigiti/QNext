@@ -365,6 +365,10 @@ func main() {
 		}
 	}
 	var indianDerivedFrom time.Time
+	indianOmissionRequested := os.Getenv("QNEXT_INDIAN_VERIFIED_OMISSION") == "1"
+	if indianOmissionRequested {
+		log.Printf("Indian canonical write omission held: durable correction and restart contract not certified")
+	}
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		utcIDs := make(map[string]bool)
@@ -405,15 +409,6 @@ func main() {
 				log.Printf("Indian canonical read preview unavailable: %v", parseErr)
 			} else {
 				indianDerivedFrom = parsed
-				if os.Getenv("QNEXT_INDIAN_VERIFIED_OMISSION") == "1" {
-					// Keep externally collected SYN+ on the existing durable
-					// path until single-writer restart parity is certified.
-					delete(ids, "QNEXT:NIFTY-SYN+")
-					if err := store.EnableVerifiedCanonicalOmission(parsed, ids,
-						pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
-						log.Printf("Indian verified omission remains off: %v", err)
-					}
-				}
 			}
 		}
 		derivedHistory = reader
@@ -514,7 +509,7 @@ func main() {
 				"order_flow":                   capturedFlow.Stats(),
 				"live_integrity":               integrityStatus,
 				"nse_1m":                       nseMinuteStatus(nseMinuteSync),
-				"canonical_migration_audit":    map[string]any{"writes": store.CanonicalWriteAudit(), "indian_read_preview_from_utc": indianDerivedFrom, "indian_write_cutover": store.VerifiedCanonicalOmissionStats().Enabled, "verified_omission": store.VerifiedCanonicalOmissionStats()},
+				"canonical_migration_audit":    map[string]any{"writes": store.CanonicalWriteAudit(), "indian_read_preview_from_utc": indianDerivedFrom, "indian_write_cutover": store.VerifiedCanonicalOmissionStats().Enabled, "indian_write_omission_requested": indianOmissionRequested, "verified_omission": store.VerifiedCanonicalOmissionStats()},
 				"direct_canonical_persistence": map[string]any{"enabled": !directCanonicalFrom.IsZero(), "cutover_utc": directCanonicalFrom, "read_cutover_utc": directDerivedFrom},
 				"direct_feeds":                 map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},
 				"okx_xauusd":                   map[string]any{"available": true, "requested": okxRequested, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},

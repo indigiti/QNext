@@ -1,0 +1,29 @@
+# EA01–EA15 coordinated completion program
+
+Baseline: a2488af43752f91ea04c2b41ae013ef8c553f29b (release #264).
+
+## Stage 1 — integrity, durability and recovery (EA01, EA02, EA03, EA07, EA08, EA09)
+
+First increment: explicit reconstruction failure and bounded source-change retry; safety hold on new Indian omission. Preserve all history and existing read cutovers. Subsequent mandatory gates: durable per-bucket dependency inventory, correction/quality fallback, independent canonical retention across every Go/PHP/Python writer and cleanup worker, checkpoint schema and atomic SYN+ recovery, restart-safe omission with mixed partitions, bounded disk-failure isolation without acknowledging undurable records. Test process crash, partial disk writes, late/corrected source, missing and corrupt checkpoint, mixed-day read, retention and restore. No write cutover or deletion before these gates pass.
+
+## Stage 2 — resource efficiency (EA04, EA05, EA06, EA11, EA12)
+
+First increment: avoid redundant disk fingerprint refresh on locally owned series. Remaining gates: per-instrument persistence coordination, shared revision-consistent source snapshots and multi-timeframe reconstruction, global cache budget with pending durable write protection, incremental native/Pine calculation and Vela delivery, exchange-calendar parity. Preserve indicator math, Vela, live replay and source provenance. Benchmark identical workloads with exact closed-signal parity, including 1500/12000 bars and 1/2/4 panes.
+
+## Stage 3 — operational and release certification (EA10, EA13, EA14, EA15)
+
+Measure comparable host CPU/RSS/I/O, live chart load/paint, memory growth, recovery and provider-capacity headroom. Validate configuration-driven symbol admission, all Admin routes and polling lifecycle, auth/access controls, backups and restoration, full regression and release artifact identity. Require seven-day soak evidence and explicit operator authorization for any storage retirement. Keep current Go/PHP/Vela architecture and SYN/SYN+ formula.
+
+## Completion rules
+
+CI success is not runtime certification. A stage is complete only after all its listed implementation and acceptance gates pass, with a recorded exact source commit and evidence. Missing host access or measurements are INCONCLUSIVE. Proposed improvement targets are not achieved metrics. Do not claim all EA or CS work is complete from this first increment. Do not activate canonical-only writes or delete existing data based on this document.
+
+## Stage 1 second increment
+
+EA03: add explicit host policy marker config/canonical-candles-permanent. Presence overrides old blanket market-candle expiry for Go synchronous/async/recovery writers, the isolated durable admission prototype, and the Python automatic/manual/bulk expiry worker; it also disables 1s cold retirement. The marker is applied only with all writers/maintenance stopped, after installing a compatible release; restart all services and verify the effective policy. Never remove the marker on a running host. Existing rolling retention remains available when absent. In permanent mode, unverified derived and calendar history is also held against blanket expiry; only certified backed-up derived retirement is allowed. No marker is created by deployment. The old Indian omission preview remains held and incompatible with permanent mode until its reader/dependency contract is replaced.
+
+EA07: stream the validated SYN+ source journal into private candidate pipeline state instead of retaining the full snapshot slice. Preserve duplicate validation, cutoff, quality, exact OHLC, volume and preflight-before-write behavior. Restart refuses conflicting explicit synthetic versions. This reduces retained snapshot memory, but is not a durable checkpoint or bounded suffix replay; those remain mandatory.
+
+EA09: async admission and retry use the same Store expiration rule as synchronous recovery, including legacy rolling-expiry markers, so a permanently expired queue item is not retried forever. Independent device-backed durable failure isolation is still unactivated and requires deployment verification. No production data removed.
+
+EA02 authority fix: chart history no longer replaces a durable higher-revision candle with a stale broker snapshot or reopens an already-finalized candle using a forming update. Tests cover lower/equal/higher revision and finality. Durable canonical dependency tracking and correction fallback remain open.

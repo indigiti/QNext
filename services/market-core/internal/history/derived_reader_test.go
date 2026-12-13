@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -201,7 +202,10 @@ func TestDerivedReaderCurrentPrefix(t *testing.T) {
 		if err := store.appendSameFileBatch(source); err != nil {
 			t.Fatal(err)
 		}
-		bars := reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+		bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if omit >= 0 {
 			if len(bars) != 0 {
 				t.Fatal("gap in prefix accepted")
@@ -547,5 +551,69 @@ func TestDerivedReaderPreservesTargetWrittenDuringReconstruction(t *testing.T) {
 				t.Fatalf("concurrent persisted correction lost: count=%d err=%v", len(bars), err)
 			}
 		})
+	}
+}
+
+func TestDerivedReaderReportsFailedSourceRatherThanEmptySuccess(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	path := store.dayPath(derivedFixtureID, "1m", day)
+	if err := os.WriteFile(path, []byte("invalid-json\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+	if len(bars) != 0 || !errors.Is(err, domain.ErrDerivedHistoryUnavailable) || reader.Stats().Failures != 1 {
+		t.Fatalf("corrupt canonical source returned successful history: %d %v", len(bars), err)
+	}
+}
+
+func TestDerivedReaderReportsAdmissionTimeout(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	started, release := make(chan struct{}), make(chan struct{})
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			close(started)
+			<-release
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	done := make(chan error, 1)
+	go func() {
+		_, err := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+		done <- err
+	}()
+	<-started
+	bars, err := reader.LoadRange(derivedFixtureID, "3m", day, day.Add(24*time.Hour))
+	close(release)
+	if buildErr := <-done; buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	if len(bars) != 0 || !errors.Is(err, domain.ErrDerivedHistoryUnavailable) || reader.Stats().Failures != 1 {
+		t.Fatalf("busy reader reported empty success: %d %v", len(bars), err)
+	}
+}
+
+func TestDerivedReaderRetriesChangedSourceOnce(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	calls := 0
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			calls++
+			bar := source[0]
+			bar.Revision++
+			bar.Volume++
+			if err := store.AppendBar(bar); err != nil {
+				return nil, 0, err
+			}
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, day.Add(24*time.Hour))
+	if calls != 2 || len(bars) != 0 || !errors.Is(err, domain.ErrDerivedHistoryUnavailable) {
+		t.Fatalf("unstable source did not fail after one retry: %d %d %v", calls, len(bars), err)
 	}
 }

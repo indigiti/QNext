@@ -32,10 +32,6 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	if b == nil || store == nil || through.IsZero() {
 		return errors.New("canonical SYN+ recovery requires configured market, history and cutoff")
 	}
-	snapshots, err := research.ReadSynPlusDay(root, b.instrumentID, through)
-	if err != nil {
-		return recoveryPreflight(err)
-	}
 	day := through.UTC().Truncate(24 * time.Hour)
 	entries, err := volumeledger.New(root).Read(b.volumeSourceID, day, through.Add(time.Millisecond))
 	if err != nil {
@@ -64,7 +60,7 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 			}
 		}
 	}
-	for _, snapshot := range snapshots {
+	snapshotCount, err := research.ReplaySynPlusDay(root, b.instrumentID, through, func(snapshot research.SynPlusSnapshot) error {
 		at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()
 		sequence++
 		tick := domain.Tick{
@@ -75,14 +71,18 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		}
 		engine.ObserveSourceExpiry(tick)
 		if !engine.InInstrumentSession(b.instrumentID, at) {
-			continue
+			return nil
 		}
 		bars, err := canonical.ApplyTick(tick)
 		if err != nil {
-			return recoveryPreflight(err)
+			return err
 		}
 		remember(bars)
 		lastPriceAt = at
+		return nil
+	})
+	if err != nil {
+		return recoveryPreflight(err)
 	}
 	if !lastPriceAt.IsZero() {
 		_, end := engine.InstrumentSessionBounds(b.instrumentID, lastPriceAt)
@@ -222,14 +222,15 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	}
 	b.recoveryAt = through.UTC()
 	b.recoveryWatermark = b.lastPriceAt
-	b.recoverySnapshots = len(snapshots)
+	b.recoverySnapshots = snapshotCount
 	return nil
 }
 
 func sameRecoveredPrice(a, b domain.Bar) bool {
 	return a.OpenTime.Equal(b.OpenTime) && a.CloseTime.Equal(b.CloseTime) &&
 		a.Open == b.Open && a.High == b.High && a.Low == b.Low && a.Close == b.Close &&
-		(a.SourceExpiry == "" || a.SourceExpiry == b.SourceExpiry)
+		(a.SourceExpiry == "" || a.SourceExpiry == b.SourceExpiry) &&
+		(a.SyntheticVersion == "" || a.SyntheticVersion == b.SyntheticVersion)
 }
 
 // ActivateCanonicalSynPlus is called before provider subscriptions start.

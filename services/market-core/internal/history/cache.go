@@ -226,7 +226,9 @@ func (s *Store) dayFingerprint(instrumentID, timeframe string, at time.Time) (di
 // durably appended a final. It primarily benefits SYN+ when the collector ever
 // reads its own chart cache; ordinary Market Core Index/SYN series stay RAM-led.
 func (s *Store) refreshDiskFingerprint(bar domain.Bar) {
-	if s == nil || s.cache == nil || !bar.Final || !s.isCurrentDay(bar.OpenTime) {
+	// Only externally written series consult disk fingerprints on warm reads.
+	// Avoid a filesystem stat and a cache lock on every locally owned final.
+	if s == nil || s.cache == nil || !bar.Final || !externallyWrittenSeries(bar.InstrumentID) || !s.isCurrentDay(bar.OpenTime) {
 		return
 	}
 	fingerprint, err := s.dayFingerprint(bar.InstrumentID, bar.Timeframe, bar.OpenTime)

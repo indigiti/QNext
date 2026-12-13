@@ -198,6 +198,24 @@ class CandleRetirementTests(unittest.TestCase):
         self.assertEqual(retirement.expiry_sweep(self.root, self.now, self.h)["state"], "EXPIRY_HELD")
 
 
+    def test_permanent_history_blocks_automatic_manual_and_bulk_expiry(self):
+        marker = self.root / "config/canonical-candles-permanent"
+        marker.touch()
+        (self.root / "config/candle-expiry-30d-enabled").write_text(retirement.EXPIRY_CONFIRM)
+        (self.root / "config/candle-1s-retirement-enabled").write_text(retirement.ONE_SECOND_CONFIRM)
+        self.assertFalse(retirement.expiry_enabled(self.root, self.h))
+        self.assertIsNone(retirement.one_second_days(self.root, self.h))
+        for kwargs in ({}, {"selected": ("NSE_NIFTY50", "2026-10-01")},
+                       {"bulk_cutoff": self.now.date(), "include_calendar": True}):
+            report = retirement.expiry_sweep(self.root, self.now, self.h, **kwargs)
+            self.assertEqual(report["state"], "EXPIRY_HELD")
+            self.assertEqual(report["deleted_files"], 0)
+            self.assertTrue(self.source.exists())
+        marker.unlink()
+        marker.symlink_to(self.root / "missing")
+        self.assertTrue(retirement.permanent_market_history(self.root))
+        self.assertEqual(retirement.expiry_sweep(self.root, self.now, self.h)["state"], "EXPIRY_HELD")
+
     def test_manual_remove_protected_core_without_automatic_expiry(self):
         day = (self.now.date() - dt.timedelta(days=11)).isoformat()
         symbol = "NSE_NIFTY50"

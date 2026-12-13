@@ -1,6 +1,7 @@
 package history
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -33,6 +34,18 @@ type derivedDay struct {
 	at   time.Time
 }
 
+// Result fields are published before closing done. Waiters can distinguish
+// an empty successful reconstruction from a failed or timed-out builder.
+type derivedBuild struct {
+	key  derivedDayKey
+	done chan struct{}
+	info derivedSourceIdentity
+	bars []domain.Bar
+	err  error
+}
+
+var errDerivedSourceChanged = errors.New("canonical source changed during reconstruction")
+
 type HistoricalSourceResolver func(string) (string, bool)
 
 type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) ([]domain.Bar, int, error)
@@ -51,13 +64,13 @@ type DerivedReader struct {
 	indianPartialFrom time.Time
 	indianPartialIDs  map[string]bool
 	mu                sync.Mutex
-	buildKey          derivedDayKey
-	buildDone         chan struct{}
+	build             *derivedBuild
 	cache             map[derivedDayKey]derivedDay
 	cachedBars        int
 	hits              atomic.Uint64
 	loads             atomic.Uint64
 	joined            atomic.Uint64
+	failures          atomic.Uint64
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
@@ -128,18 +141,19 @@ func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 }
 
 type DerivedStats struct {
-	Entries int    `json:"entries"`
-	Bars    int    `json:"bars"`
-	Hits    uint64 `json:"hits"`
-	Loads   uint64 `json:"loads"`
-	Joined  uint64 `json:"joined"`
+	Entries  int    `json:"entries"`
+	Bars     int    `json:"bars"`
+	Hits     uint64 `json:"hits"`
+	Loads    uint64 `json:"loads"`
+	Joined   uint64 `json:"joined"`
+	Failures uint64 `json:"failures"`
 }
 
 func (r *DerivedReader) Stats() DerivedStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.expireCached(time.Now())
-	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load()}
+	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load(), Failures: r.failures.Load()}
 }
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
@@ -174,7 +188,16 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 		if !r.canDerive(id, target, day) {
 			continue
 		}
-		bars := r.loadDerivedDay(id, sourceTF, target, day, day.Equal(today))
+		bars, err := r.loadDerivedDay(id, sourceTF, target, day, day.Equal(today))
+		// A concurrent durable append can invalidate a scan. Retry exactly
+		// once; persistent failure must not return a successful partial range.
+		if errors.Is(err, errDerivedSourceChanged) {
+			bars, err = r.loadDerivedDay(id, sourceTF, target, day, day.Equal(today))
+		}
+		if err != nil {
+			r.failures.Add(1)
+			return nil, fmt.Errorf("%w: %s %s %s: %v", domain.ErrDerivedHistoryUnavailable, id, target, day.Format("2006-01-02"), err)
+		}
 		for _, bar := range bars {
 			if !bar.OpenTime.Before(from) && bar.OpenTime.Before(to) {
 				extra = append(extra, bar)
@@ -305,35 +328,37 @@ func (r *DerivedReader) cached(key derivedDayKey, info derivedSourceIdentity, no
 	return entry.bars, true
 }
 
-func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time, current bool) []domain.Bar {
+func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Time, current bool) (bars []domain.Bar, err error) {
 	path := r.store.dayPath(id, sourceTF, day)
 	info, ok := derivedSourceFiles(path)
 	if !ok {
-		return nil
+		if partitionMissing(path) {
+			return nil, nil
+		}
+		return nil, errors.New("canonical source partition is unreadable or exceeds its identity budget")
 	}
 	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current}
 	now := time.Now()
 	if bars, ok := r.cached(key, info, now); ok {
 		if r.canDerive(id, target, day) {
-			return bars
+			return bars, nil
 		}
-		return nil
+		return nil, nil
 	}
-	// Retain the one-builder resource bound. A distinct concurrent chart
-	// request can wait for the slot instead of immediately losing its
-	// entire derived day. All waiters share one bounded deadline.
-	var done chan struct{}
+	// Preserve one active builder and a bounded admission wait. Same-key
+	// readers receive the completed result, including its error or empty state.
+	var build *derivedBuild
 	var timer *time.Timer
 	for {
 		r.mu.Lock()
-		if r.buildDone == nil {
-			done = make(chan struct{})
-			r.buildKey, r.buildDone = key, done
+		if r.build == nil {
+			build = &derivedBuild{key: key, done: make(chan struct{}), info: info}
+			r.build = build
 			r.mu.Unlock()
 			break
 		}
-		waiting := r.buildDone
-		same := r.buildKey == key
+		waiting := r.build
+		same := waiting.key == key
 		r.mu.Unlock()
 		if same {
 			r.joined.Add(1)
@@ -343,46 +368,50 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			defer timer.Stop()
 		}
 		select {
-		case <-waiting:
+		case <-waiting.done:
+			if !r.canDerive(id, target, day) {
+				return nil, nil
+			}
 			after, stable := derivedSourceFiles(path)
-			if !stable || !r.canDerive(id, target, day) {
-				return nil
+			if !stable {
+				return nil, errDerivedSourceChanged
 			}
-			if bars, ok := r.cached(key, after, time.Now()); ok {
-				return bars
+			if same && waiting.info.equal(after) {
+				return waiting.bars, waiting.err
 			}
-			// A joined but unsuccessful reconstruction should not repeat
-			// the same expensive scan. A distinct request may claim the slot.
-			if same {
-				return nil
+			if cached, ok := r.cached(key, after, time.Now()); ok {
+				return cached, nil
 			}
 			info = after
 		case <-timer.C:
-			return nil
+			return nil, errors.New("derived reconstruction admission timed out")
 		}
-		// Even if a sequence of short builds completes, respect the deadline.
 		select {
 		case <-timer.C:
-			return nil
+			return nil, errors.New("derived reconstruction admission timed out")
 		default:
 		}
 	}
 	defer func() {
 		r.mu.Lock()
-		r.buildDone = nil
-		close(done)
+		build.bars, build.err = bars, err
+		r.build = nil
+		close(build.done)
 		r.mu.Unlock()
 	}()
 	// A prior builder may have finished between the first cache check and
 	// acquisition. Reuse only if the underlying source identity still matches.
 	if current, stable := derivedSourceFiles(path); stable && info.equal(current) {
 		if bars, ok := r.cached(key, current, time.Now()); ok && r.canDerive(id, target, day) {
-			return bars
+			return bars, nil
 		}
 	}
 	source, err := r.loadBoundedSource(id, sourceTF, day)
-	if err != nil || len(source) == 0 {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if len(source) == 0 {
+		return nil, nil
 	}
 	policy := candle.New("history-derived-read")
 	if r.utcIDs[id] {
@@ -403,7 +432,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
 		len(source) > int(end.Sub(start)/step) || (!sparse && !current && len(source) != int(end.Sub(start)/step)) ||
 		!start.UTC().Truncate(24*time.Hour).Equal(day) {
-		return nil
+		return nil, nil
 	}
 	for i, bar := range source {
 		if !bar.Final || (!sparse && !bar.OpenTime.Equal(start.Add(time.Duration(i)*step))) ||
@@ -411,11 +440,11 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 				(i > 0 && !bar.OpenTime.After(source[i-1].OpenTime)))) ||
 			!bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(current && bar.CloseTime.After(now)) {
-			return nil
+			return nil, nil
 		}
 		if !sparse && ((bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
 			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY")) {
-			return nil
+			return nil, nil
 		}
 	}
 	if sparse {
@@ -439,7 +468,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		source = filtered
 		if len(source) == 0 {
-			return nil
+			return nil, nil
 		}
 	}
 	// A live prefix may end partway through one target bucket. Exclude
@@ -448,7 +477,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		last := source[len(source)-1]
 		open, closeAt, bucketErr := policy.BucketForInstrument(id, last.OpenTime, target)
 		if bucketErr != nil {
-			return nil
+			return nil, nil
 		}
 		if last.CloseTime.Before(closeAt) {
 			n := sort.Search(len(source), func(i int) bool {
@@ -457,20 +486,25 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			source = source[:n]
 		}
 		if len(source) == 0 {
-			return nil
+			return nil, nil
 		}
 	}
 	bars, incomplete, err := r.reconstruct(id, target, source, policy)
+	if err != nil {
+		return nil, err
+	}
 	after, stable := derivedSourceFiles(path)
-	if err != nil || (!sparse && incomplete != 0) || len(bars) == 0 || !stable ||
-		!info.equal(after) || !r.canDerive(id, target, day) {
-		return nil
+	if !stable || !info.equal(after) {
+		return nil, errDerivedSourceChanged
+	}
+	if (!sparse && incomplete != 0) || len(bars) == 0 || !r.canDerive(id, target, day) {
+		return nil, nil
 	}
 	r.mu.Lock()
 	r.storeCached(key, derivedDay{info: after, bars: bars, at: time.Now()})
 	r.mu.Unlock()
 	r.loads.Add(1)
-	return bars
+	return bars, nil
 }
 
 // Caller owns r.mu. Account for replacement and invalidation as well as eviction.

@@ -4,10 +4,28 @@ package retention
 
 import (
 	"os"
+	"path/filepath"
 	"time"
 )
 
 const Protocol = "QNEXT_ONLINE_RETENTION_V1"
+
+// PermanentMarketHistory is a startup policy. A present marker (including
+// an invalid marker) fails closed against age-based candle destruction.
+// Operators change it only with all writers and cleanup workers stopped.
+func PermanentMarketHistory(storageRoot string) bool {
+	if storageRoot == "" {
+		return false
+	}
+	config := filepath.Join(filepath.Dir(filepath.Clean(storageRoot)), "config")
+	if info, err := os.Lstat(config); err == nil && !info.IsDir() {
+		return true
+	} else if err != nil && !os.IsNotExist(err) {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(config, "canonical-candles-permanent"))
+	return !os.IsNotExist(err)
+}
 
 func Enabled() bool {
 	return os.Getenv(Protocol) == "1"
