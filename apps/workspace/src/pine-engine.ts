@@ -89,16 +89,28 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
       // secondary Pine context. Input changes still trigger a run immediately.
       const session = engine.execute({ ...req, mode: 'static' }, handlers);
       let lastScheduled = snapshotKey(req);
+      let lastComplete: Array<number | undefined> | undefined;
+      let lastCompleteSnapshot: Array<number | undefined> | undefined;
       return {
         ...session,
         notifyBars(reason) {
           if (reason === 'backfill') {
             lastScheduled = snapshotKey(req, lastScheduled);
+            lastComplete = lastCompleteSnapshot = undefined;
             session.notifyBars(reason);
             return;
           }
           const current = snapshotKey(req, lastScheduled);
-          if (reason !== 'complete' && current === lastScheduled) return;
+          if (reason === 'complete') {
+            // Repeated final notifications must not launch another full MTF
+            // rebuild. Include the final bar payload, not just its timestamp.
+            const bars = req.getBars?.() ?? req.bars;
+            const last = bars[bars.length - 1];
+            const final = [last?.time, last?.open, last?.high, last?.low, last?.close, last?.volume];
+            if (current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
+            lastComplete = final;
+            lastCompleteSnapshot = current;
+          } else if (current === lastScheduled) return;
           lastScheduled = current;
           session.notifyBars(reason);
         },

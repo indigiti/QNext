@@ -18,7 +18,7 @@ export type FlowFeed = {
     system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
-      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string } };
+      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string; independent_admission?: boolean } };
       broker?: { details?: Stream[]; websocket_connections?: number; websocket_opened?: number; websocket_write_errors?: number; dropped_forming?: number };
       http_bars?: { started?: number; completed?: number; in_flight?: number; client_errors?: number; server_errors?: number };
     };
@@ -50,7 +50,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const inactive = closed || preSession;
   const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
   const selectedProvider = selected?.provider;
-  const isOtherProvider = selectedProvider === 'okx' || selectedProvider === 'dhan';
+  const isOtherProvider = Boolean(selectedProvider && selectedProvider !== 'upstox');
   const decodeFault = w?.stage === 'DECODE_FAILED' || w?.stage === 'NORMALIZE_FAILED';
   const captureFault = w?.stage === 'CAPTURE_FAILED';
   const deliveryFault = w?.stage === 'DELIVERY_FAILED';
@@ -81,7 +81,8 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const formation = t?.runtime?.subminute?.integrity?.latest?.[symbol];
   const formationState: FlowState = !formation ? 'unknown' : closed ? 'closed' :
     ['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded';
-  const persistState: FlowState = !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
+  const persistence = t?.runtime?.history?.persistence;
+  const persistState: FlowState = persistence?.last_error ? 'fault' : (persistence?.flush_lag_ms ?? 0) >= 30000 ? 'degraded' : !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
     health.status === 'WAITING' ? 'waiting' : health.missing > 0 || health.degraded > 0 ? 'degraded' :
     health.expected > 0 && health.present === health.expected ? freshness(health.last_5s_ms, now, false, 30_000) : 'unknown';
   const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');
@@ -96,7 +97,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
       (w?.subscriptions ?? '—') + (w?.pool ? '/' + (w.desired_keys ?? '—') + ' applied / desired keys' : ' initial / reconciled keys') + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
-    n('storage', 'Canonical persistence', persistState, health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample', 'market'),
+    n('storage', 'Canonical persistence', persistState, (health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
     n('chart', 'Browser chart', 'unknown', 'Chart receipt not instrumented; broker publish is not delivery proof', 'diagnostics'),
   ];

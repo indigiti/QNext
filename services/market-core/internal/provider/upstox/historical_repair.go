@@ -822,7 +822,8 @@ func aggregateDailyBars(
 			continue
 		}
 		local := group[0].OpenTime.In(location)
-		if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
+		if key < definition.SupportedFrom || key >= definition.SupportedTo ||
+			local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
 			continue
 		}
 		if _, closed := definition.ClosedDates[key]; closed {
@@ -979,11 +980,15 @@ func aggregateCalendarBars(
 			continue
 		}
 		sort.Slice(group.bars, func(i, j int) bool { return group.bars[i].OpenTime.Before(group.bars[j].OpenTime) })
-		if strings.HasSuffix(timeframe, "M") {
-			months, _ := strconv.Atoi(strings.TrimSuffix(timeframe, "M"))
-			if !completeHistoricalMonths(group.bars, group.open, months, location) {
-				continue
-			}
+		// Provider weekly history remains independently authoritative. Daily
+		// reconstruction needs an explicit exchange calendar and complete
+		// session coverage; never emit a partial week from this monthly lane.
+		if timeframe == "1W" {
+			continue
+		}
+		months, _ := strconv.Atoi(strings.TrimSuffix(timeframe, "M"))
+		if !completeHistoricalMonths(group.bars, group.open, months, location) {
+			continue
 		}
 		result = append(result, aggregateBarGroup(group.bars, timeframe, group.open, group.close))
 	}

@@ -90,6 +90,10 @@ func Load(path string) ([]Spec, error) {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("direct feed configuration must be a regular file")
+	}
 	// Limit input even when an operator accidentally supplies a large file.
 	const maxBytes = 64 << 10
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
@@ -164,10 +168,12 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	if binding.HistoryTimeframes != nil && !binding.SupportsHistory("1m") {
 		return Binding{}, errors.New("direct binding requires minute history")
 	}
+	seenFrames := make(map[string]bool, len(binding.HistoryTimeframes))
 	for _, tf := range binding.HistoryTimeframes {
-		if tf != "1m" && tf != "5s" {
-			return Binding{}, errors.New("unsupported direct history capability")
+		if seenFrames[tf] || (tf != "1m" && tf != "5s") {
+			return Binding{}, errors.New("unsupported or duplicate direct history capability")
 		}
+		seenFrames[tf] = true
 	}
 	cal, ok := calendars.Definition(binding.Instrument.CalendarID)
 	if !ok || cal.Timezone != binding.Instrument.Timezone {

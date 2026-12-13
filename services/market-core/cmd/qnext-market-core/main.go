@@ -230,6 +230,9 @@ func main() {
 			log.Printf("permanent dependency omission held: %v", err)
 		}
 	}
+	if err := configureLiveAdmission(store, storageRoot); err != nil {
+		log.Fatalf("independent live history admission held: %v", err)
+	}
 	volumeLedger := volumeledger.New(storageRoot)
 	broker := stream.NewBroker(1024, 128)
 	// Reclaim idle replay capacity outside the candle hot path. Every active

@@ -86,3 +86,9 @@ func TestLoadDirectFeedConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectFeedConfigRejectsNonRegularInput(t *testing.T) {
+	if _, err := Load(t.TempDir()); err == nil {
+		t.Fatal("directory accepted as direct configuration")
+	}
+}

@@ -41,19 +41,20 @@ type AsyncWriter struct {
 }
 
 type PersistenceStats struct {
-	Queued         int    `json:"queued"`
-	Capacity       int    `json:"capacity"`
-	Pending        uint64 `json:"pending"`
-	Enqueued       uint64 `json:"enqueued"`
-	Writes         uint64 `json:"writes"`
-	Expired        uint64 `json:"expired"`
-	DurableBatches uint64 `json:"durable_batches"`
-	BatchedRecords uint64 `json:"batched_records"`
-	Errors         uint64 `json:"errors"`
-	LastQueuedAtMS int64  `json:"last_queued_at_ms,omitempty"`
-	LastFlushAtMS  int64  `json:"last_flush_at_ms,omitempty"`
-	FlushLagMS     int64  `json:"flush_lag_ms"`
-	LastError      string `json:"last_error,omitempty"`
+	Queued               int    `json:"queued"`
+	Capacity             int    `json:"capacity"`
+	Pending              uint64 `json:"pending"`
+	Enqueued             uint64 `json:"enqueued"`
+	Writes               uint64 `json:"writes"`
+	Expired              uint64 `json:"expired"`
+	DurableBatches       uint64 `json:"durable_batches"`
+	BatchedRecords       uint64 `json:"batched_records"`
+	Errors               uint64 `json:"errors"`
+	LastQueuedAtMS       int64  `json:"last_queued_at_ms,omitempty"`
+	LastFlushAtMS        int64  `json:"last_flush_at_ms,omitempty"`
+	FlushLagMS           int64  `json:"flush_lag_ms"`
+	LastError            string `json:"last_error,omitempty"`
+	IndependentAdmission bool   `json:"independent_admission,omitempty"`
 }
 
 var asyncRegistry = struct {
@@ -142,7 +143,7 @@ func (s *Store) PersistenceReadiness() (bool, []string) {
 	}
 	stats := writer.Stats()
 	var reasons []string
-	if stats.Pending > 0 && stats.LastError != "" {
+	if (stats.Pending > 0 || stats.IndependentAdmission) && stats.LastError != "" {
 		reasons = append(reasons, "history_persistence_error")
 	}
 	if stats.Pending > 0 && stats.FlushLagMS >= 30000 {
@@ -231,6 +232,15 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 	default:
 	}
 
+	// A successful submission in independent mode survives loss of the
+	// primary disk and process. A full/failed journal never acknowledges.
+	if w.store.admission != nil {
+		if err := w.store.admission.Admit(bar); err != nil {
+			w.recordWriteError(err)
+			return err
+		}
+	}
+
 	// Make the finalized candle immediately visible to current-day history.
 	// Persistence remains ordered behind the queue and never drops finals.
 	if w.store.cache.maxBars > 0 && !w.store.omissionCandidate(bar) {
@@ -248,6 +258,9 @@ const maxHistoryBatch = 32
 
 func (w *AsyncWriter) run() {
 	defer close(w.done)
+	if w.store != nil && w.store.admission != nil {
+		defer w.store.admission.Close()
+	}
 	for {
 		select {
 		case request := <-w.queue:
@@ -266,7 +279,7 @@ func (w *AsyncWriter) run() {
 }
 
 func (w *AsyncWriter) persistAvailable(first persistRequest) {
-	if w.batchFn == nil || len(w.queue) == 0 {
+	if w.store.admission != nil || w.batchFn == nil || len(w.queue) == 0 {
 		w.persist(first)
 		return
 	}
@@ -331,8 +344,14 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 
 func (w *AsyncWriter) persist(request persistRequest) {
 	for {
-		if err := w.writeFn(request.bar); err != nil {
-			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(request.bar, time.Now()) {
+		var err error
+		if w.store.admission != nil {
+			err = w.store.replayLiveAdmission(request.bar)
+		} else {
+			err = w.writeFn(request.bar)
+		}
+		if err != nil {
+			if w.store.admission == nil && errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(request.bar, time.Now()) {
 				w.store.releaseQueuedBar(request.bar)
 				w.expired.Add(1)
 				return
@@ -439,18 +458,19 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 	lastError := w.lastError
 	w.errMu.RUnlock()
 	return PersistenceStats{
-		Queued:         len(w.queue),
-		Capacity:       cap(w.queue),
-		Pending:        pending,
-		Enqueued:       enqueued,
-		Writes:         writes,
-		Expired:        expired,
-		DurableBatches: w.durableBatches.Load(),
-		BatchedRecords: w.batchedRecords.Load(),
-		Errors:         w.errors.Load(),
-		LastQueuedAtMS: lastQueued,
-		LastFlushAtMS:  lastFlush,
-		FlushLagMS:     flushLag,
-		LastError:      lastError,
+		Queued:               len(w.queue),
+		Capacity:             cap(w.queue),
+		Pending:              pending,
+		Enqueued:             enqueued,
+		Writes:               writes,
+		Expired:              expired,
+		DurableBatches:       w.durableBatches.Load(),
+		BatchedRecords:       w.batchedRecords.Load(),
+		Errors:               w.errors.Load(),
+		LastQueuedAtMS:       lastQueued,
+		LastFlushAtMS:        lastFlush,
+		FlushLagMS:           flushLag,
+		LastError:            lastError,
+		IndependentAdmission: w.store != nil && w.store.admission != nil,
 	}
 }

@@ -433,3 +433,65 @@ func TestUnboundLegacyAdmissionPreservesPendingData(t *testing.T) {
 		t.Fatal("legacy recovery data changed")
 	}
 }
+
+func TestLiveAsyncAdmissionSurvivesPrimaryUnavailableAndRestart(t *testing.T) {
+	private := t.TempDir()
+	canonical := filepath.Join(private, "storage")
+	if err := os.Mkdir(canonical, 0750); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(private, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	j := openFixture(t, root, canonical, 4)
+	// A pending crash record must be replayed before live admission opens.
+	if err := j.Admit(fixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	j = openFixture(t, root, canonical, 4)
+	store := history.New(canonical)
+	if err := store.EnableLiveAdmission(j); err != nil || j.Pending() != 0 {
+		t.Fatal("startup replay", err)
+	}
+	moved := canonical + "-offline"
+	if err := os.Rename(canonical, moved); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := os.Stat(moved); err == nil {
+			_ = os.Rename(moved, canonical)
+		}
+	}()
+	for _, rev := range []uint32{2, 3} {
+		if err := store.AppendBarAsync(fixture(rev)); err != nil {
+			t.Fatal("independent admission during outage", err)
+		}
+	}
+	if j.Pending() != 2 {
+		t.Fatal("accepted records lost")
+	}
+	if err := os.Rename(moved, canonical); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.CloseAsync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j = openFixture(t, root, canonical, 4)
+	if j.Pending() != 0 {
+		t.Fatal("durable replay did not drain")
+	}
+	bars, err := history.New(canonical).LoadDay(fixture(1).InstrumentID, fixture(1).Timeframe, fixture(1).OpenTime)
+	if err != nil || len(bars) != 1 || bars[0].Revision != 3 {
+		t.Fatalf("latest correction missing: %v %v", bars, err)
+	}
+}

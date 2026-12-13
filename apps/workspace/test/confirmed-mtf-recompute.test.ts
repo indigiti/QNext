@@ -119,3 +119,19 @@ it('joins the backfill snapshot and preserves subsequent closed-bar revisions', 
   expect(session.notifyBars).toHaveBeenCalledTimes(3);
   active.stop();
 });
+
+it('coalesces identical completed snapshots but retains final corrections and explicit backfill', async () => {
+  const { engine, session, bars, request, handlers } = setup();
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'complete');
+  const active = engine.execute(request(prepared), handlers);
+  active.notifyBars('complete');
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  bars[0] = { ...bars[0]!, close: 2, high: 2 };
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.notifyBars('backfill');
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(4);
+  active.stop();
+});
