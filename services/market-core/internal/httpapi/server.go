@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -368,6 +369,10 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 		time.UnixMilli(toMS).UTC(),
 	)
 	if err != nil {
+		if errors.Is(err, domain.ErrDerivedHistoryUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "derived_history_unavailable"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "history_read_failed"})
 		return
 	}

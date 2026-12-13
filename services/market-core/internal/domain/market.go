@@ -1,9 +1,13 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrDerivedHistoryUnavailable distinguishes reconstruction failure from a genuine empty history range.
+var ErrDerivedHistoryUnavailable = errors.New("derived history unavailable")
 
 type Quality string
 
