@@ -304,21 +304,7 @@ export class QNextProvider {
       throw new Error(`QNext canonical bars request failed: HTTP ${response.status}`);
     }
 
-    const payload = response.payload;
-    const byTime = new Map<number, QNextCanonicalBar>();
-    for (const raw of payload.bars ?? []) {
-      const bar = normalizeCanonicalBar(raw);
-      if (
-        Number.isFinite(bar.time) &&
-        Number.isFinite(bar.open) &&
-        Number.isFinite(bar.high) &&
-        Number.isFinite(bar.low) &&
-        Number.isFinite(bar.close)
-      ) {
-        byTime.set(bar.time, bar);
-      }
-    }
-    const bars = [...byTime.values()].sort((left, right) => left.time - right.time);
+    const bars = normalizeOrderedBars(response.payload.bars ?? [], normalizeCanonicalBar);
     return limit > 0 && bars.length > limit ? bars.slice(-limit) : bars;
   }
 
@@ -893,10 +879,16 @@ export class QNextProvider {
 }
 
 export function normalizeBars(bars: QNextBar[]): QNextBar[] {
-  const ordered: QNextBar[] = [];
-  let byTime: Map<number, QNextBar> | undefined;
+  return normalizeOrderedBars(bars, normalizeBar);
+}
+
+function normalizeOrderedBars<Input, Output extends QNextBar>(
+  bars: Input[], normalize: (bar: Input) => Output,
+): Output[] {
+  const ordered: Output[] = [];
+  let byTime: Map<number, Output> | undefined;
   for (const raw of bars) {
-    const bar = normalizeBar(raw);
+    const bar = normalize(raw);
     if (!Number.isFinite(bar.time) || !Number.isFinite(bar.open) ||
         !Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.close)) continue;
     if (byTime) { byTime.set(bar.time, bar); continue; }

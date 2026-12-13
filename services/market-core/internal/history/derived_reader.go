@@ -185,9 +185,14 @@ func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, l
 		return r.LoadRange(id, target, from, to)
 	}
 	// Newest pages first: avoid reconstructing years of unused history.
-	var result []domain.Bar
+	// Second-level partitions are much larger; scan at most one per page.
+	pageDays := 7
+	if strings.HasSuffix(target, "s") {
+		pageDays = 1
+	}
+	result := make([]domain.Bar, 0, limit)
 	for end := to.UTC(); end.After(from); {
-		start := end.Add(-time.Nanosecond).Truncate(24 * time.Hour).AddDate(0, 0, -6)
+		start := end.Add(-time.Nanosecond).Truncate(24 * time.Hour).AddDate(0, 0, 1-pageDays)
 		if start.Before(from) {
 			start = from
 		}
@@ -195,15 +200,17 @@ func (r *DerivedReader) LoadRecentRange(id, target string, from, to time.Time, l
 		if err != nil {
 			return nil, err
 		}
-		need := limit - len(result)
-		if len(page) > need {
-			page = page[len(page)-need:]
+		for i := len(page) - 1; i >= 0 && len(result) < limit; i-- {
+			result = append(result, page[i])
 		}
-		result = append(page, result...)
 		if len(result) >= limit {
 			break
 		}
 		end = start
+	}
+	// Do not retain a large page backing array for a tiny result.
+	for i, j := 0, len(result)-1; i < j; i, j = i+1, j-1 {
+		result[i], result[j] = result[j], result[i]
 	}
 	return result, nil
 }

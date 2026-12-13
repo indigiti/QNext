@@ -313,3 +313,61 @@ func TestBarsEndpointPreservesDurableCorrectionAgainstStaleLive(t *testing.T) {
 		})
 	}
 }
+
+type pagedHistoryFixture struct {
+	price, source []domain.Bar
+	recentCalls   int
+	volumeRanges  [][2]time.Time
+}
+
+func (h *pagedHistoryFixture) LoadRecentRange(_, _ string, _, _ time.Time, limit int) ([]domain.Bar, error) {
+	h.recentCalls++
+	return append([]domain.Bar(nil), h.price[len(h.price)-limit:]...), nil
+}
+
+func (h *pagedHistoryFixture) LoadRange(id, _ string, from, to time.Time) ([]domain.Bar, error) {
+	if id != "NSE:NIFTY50" {
+		return nil, nil
+	}
+	h.volumeRanges = append(h.volumeRanges, [2]time.Time{from, to})
+	var result []domain.Bar
+	for _, bar := range h.source {
+		if !bar.OpenTime.Before(from) && bar.OpenTime.Before(to) {
+			result = append(result, bar)
+		}
+	}
+	return result, nil
+}
+
+func TestLimitedDerivedEndpointKeepsOldProxyVolumeAndIgnoresStaleBroker(t *testing.T) {
+	first := time.Date(2026, 10, 1, 3, 45, 0, 0, time.UTC)
+	second := first.AddDate(0, 1, 1)
+	h := &pagedHistoryFixture{}
+	for i, at := range []time.Time{first, second} {
+		bar := domain.Bar{InstrumentID: "QNEXT:NIFTY-SYN+", Timeframe: "5m", OpenTime: at,
+			CloseTime: at.Add(5*time.Minute), Open: 100, High: 102, Low: 99, Close: 101, Final: true}
+		h.price = append(h.price, bar)
+		bar.InstrumentID = "NSE:NIFTY50"
+		bar.Volume = float64(50 + i)
+		h.source = append(h.source, bar)
+	}
+	stale := h.price[0]
+	stale.OpenTime = first.Add(-time.Minute)
+	stale.CloseTime = stale.OpenTime.Add(5*time.Minute)
+	handler := New(h, Options{DerivedHistory: h, LiveBars: fakeLiveBars{bar: stale, ok: true},
+		VolumeAliases: map[string]string{"QNEXT:NIFTY-SYN+": "NSE:NIFTY50"}})
+	path := "/api/v1/bars?instrument_id=QNEXT%3ANIFTY-SYN%2B&timeframe=5m&from_ms=" +
+		strconv.FormatInt(first.Add(-time.Hour).UnixMilli(), 10) + "&to_ms=" +
+		strconv.FormatInt(second.Add(time.Hour).UnixMilli(), 10) + "&limit=2"
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+	var payload barsResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || h.recentCalls != 1 || len(h.volumeRanges) != 2 || len(payload.Bars) != 2 ||
+		payload.Bars[0].Time != first.UnixMilli() || payload.Bars[1].Time != second.UnixMilli() ||
+		payload.Bars[0].Volume != 50 || payload.Bars[1].Volume != 51 {
+		t.Fatalf("limited history/volume lost authority: %d %+v %+v", response.Code, payload, h.volumeRanges)
+	}
+}
