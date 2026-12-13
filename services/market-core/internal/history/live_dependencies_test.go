@@ -53,7 +53,6 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	// A crash after compact publication and before journal acknowledgement
 	// must not duplicate a target or lose a later physical correction.
 	replayed := targets[0]
-	replayed.CreatedAt = fromBar(replayed).toBar().CreatedAt
 	if err := store.CommitAdmissionBar(replayed); err != nil {
 		t.Fatal("replay compact base", err)
 	}
@@ -157,5 +156,65 @@ func TestPermanentLiveOmissionPublishesProofBeforeAcknowledgement(t *testing.T) 
 	got, err = store.LoadDay(derivedFixtureID, "5m", day)
 	if err != nil || len(got) != 2 || got[1] != fromBar(targets[1]).toBar() {
 		t.Fatal("restart did not recover compact finals", err)
+	}
+}
+
+func TestMaterializeLiveReferencePreservesPhysicalCorrections(t *testing.T) {
+	root := t.TempDir()
+	store := New(root)
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source, candle.New("fixture"))
+	if err != nil || len(targets) < 2 {
+		t.Fatal("fixture", err)
+	}
+	header, _ := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: derivedFixtureID,
+		Day: day.Format("2006-01-02"), Source: "1m", Target: "5m"})
+	raw := append(header, '\n')
+	for i, bar := range targets[:2] {
+		proof, err := buildLiveDependency(bar, source[i*5:(i+1)*5])
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _ := json.Marshal(proof)
+		raw = append(raw, line...)
+		raw = append(raw, '\n')
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".ref", raw, 0640); err != nil {
+		t.Fatal(err)
+	}
+	corrected := targets[0]
+	corrected.Revision++
+	corrected.Corrected = true
+	corrected.Volume += 100
+	if err := store.AppendBar(corrected); err != nil {
+		t.Fatal(err)
+	}
+	want, err := store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := store.MaterializeLiveReference(derivedFixtureID, "5m", day)
+	if err != nil || count != 1 {
+		t.Fatalf("materialization: %d %v", count, err)
+	}
+	if _, err := os.Stat(path + ".ref"); !os.IsNotExist(err) {
+		t.Fatal("live reference still active", err)
+	}
+	backup, err := os.ReadFile(path + ".ref.rollback")
+	if err != nil || string(backup) != string(raw) {
+		t.Fatal("original reference evidence lost", err)
+	}
+	got, err := New(root).LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || !reflect.DeepEqual(want, got) {
+		t.Fatalf("rollback physical parity failed: %v", err)
 	}
 }
