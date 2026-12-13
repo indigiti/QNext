@@ -179,6 +179,12 @@ func ValidHistoricalPrices(bar domain.Bar) bool {
 		bar.High >= bar.Open && bar.High >= bar.Close && bar.Low <= bar.Open && bar.Low <= bar.Close
 }
 
+// HistoricalBarsEquivalent applies the exact price, volume and lineage
+// contract used by the parity audit to a single finalized candle.
+func HistoricalBarsEquivalent(a, b domain.Bar) bool {
+	return historicalBarEqual(a, b)
+}
+
 func historicalBarEqual(a, b domain.Bar) bool {
 	return a.InstrumentID == b.InstrumentID && a.Timeframe == b.Timeframe &&
 		a.OpenTime.Equal(b.OpenTime) && a.CloseTime.Equal(b.CloseTime) &&

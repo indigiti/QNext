@@ -44,6 +44,7 @@ type Store struct {
 	retiredReconstruct HistoricalReconstructor
 	rollingExpiry      bool
 	migrationAudit     *canonicalWriteAudit
+	omission           *canonicalOmission
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -131,7 +132,7 @@ func (s *Store) AppendBar(bar domain.Bar) error {
 	if err := s.appendBarDisk(bar); err != nil {
 		return err
 	}
-	s.observeBar(bar)
+	s.observeAcceptedBar(bar)
 	return nil
 }
 
@@ -149,7 +150,7 @@ func (s *Store) AppendRecoveryBatch(bars []domain.Bar) error {
 		return err
 	}
 	for _, bar := range bars {
-		s.observeBar(bar)
+		s.observeAcceptedBar(bar)
 	}
 	return nil
 }
@@ -161,6 +162,13 @@ func (s *Store) appendBarDisk(bar domain.Bar) error {
 // appendSameFileBatch persists an ordered batch under the same file lock
 // used by normal appends. Acknowledgement follows fsync, not enqueue.
 func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
+	if len(bars) > 0 && s.omissionScoped(bars[0]) {
+		return s.appendVerifiedBatch(bars)
+	}
+	return s.appendPhysicalBatch(bars)
+}
+
+func (s *Store) appendPhysicalBatch(bars []domain.Bar) error {
 	if len(bars) == 0 {
 		return nil
 	}

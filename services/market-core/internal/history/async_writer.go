@@ -234,7 +234,7 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 
 	// Make the finalized candle immediately visible to current-day history.
 	// Persistence remains ordered behind the queue and never drops finals.
-	w.store.observeBar(bar)
+	w.store.observeAcceptedBar(bar)
 	w.enqueued.Add(1)
 	w.lastQueuedAtMS.Store(request.queuedAt.UnixMilli())
 	w.queue <- request
