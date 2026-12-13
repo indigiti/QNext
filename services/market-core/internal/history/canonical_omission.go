@@ -130,6 +130,15 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			return errors.New("history batch must target one file")
 		}
 	}
+	// Canonical 1s, independent seconds, calendar bars and protected-only
+	// batches do not need the proof mutex or filesystem identity checks.
+	needsProof := first.Timeframe == "5s" || first.Timeframe == "1m"
+	for _, bar := range bars {
+		needsProof = needsProof || s.omissionCandidate(bar)
+	}
+	if !needsProof {
+		return s.appendPhysicalBatch(bars)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	day := first.OpenTime.UTC().Truncate(24 * time.Hour)
