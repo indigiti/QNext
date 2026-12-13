@@ -326,10 +326,12 @@ def operation(root, interval, day, action, confirmed=False, now=None, before_ret
             "source_retired": action == "retire"}
 
 
-def check_offline(run):
+def check_offline(run, expected_state=b"stopped"):
+    if expected_state not in (b"stopped", b"running"):
+        raise ValueError("invalid expected runtime state")
     with regular_open(run / "desired-state") as desired:
-        if desired.read(32).strip() != b"stopped":
-            raise ValueError("QNext desired state must be stopped")
+        if desired.read(32).strip() != expected_state:
+            raise ValueError("QNext desired state changed or must be stopped")
     for name in ("market-core.pid", "data-collector.pid"):
         path = run / name
         if not path.exists() and not path.is_symlink():

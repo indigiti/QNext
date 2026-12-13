@@ -66,21 +66,34 @@ def permanent_market_history(root):
     except OSError:
         return True
 
-def activate_permanent_history(root, h, offline_confirmed):
+def activate_permanent_history(root, h, offline_confirmed, supervisor_owned=False):
     """Publish the non-destructive retention hold before either writer restarts."""
-    if not offline_confirmed:
+    if not offline_confirmed and not supervisor_owned:
         raise ValueError("offline confirmation required; stop all writers and supervisors")
     run = h["safe_directory"](root, ("run",))
     config = h["safe_directory"](root, ("config",))
     marker = config / "canonical-candles-permanent"
     value = b"PERMANENT CANONICAL HISTORY/1\n"
-    h["check_offline"](run)
+    expected = b"stopped"
+    if supervisor_owned:
+        lifecycle = h["safe_directory"](run, ("supervisor.lock",))
+        owner = read_small(lifecycle / "pid", h, 32).strip()
+        if owner != str(os.getppid()).encode():
+            raise ValueError("permanent recording requires the lifecycle lock owner")
+        expected = read_small(run / "desired-state", h, 32).strip()
+
+    def verify_stopped():
+        if supervisor_owned and read_small(lifecycle / "pid", h, 32).strip() != owner:
+            raise ValueError("supervisor lifecycle ownership changed")
+        h["check_offline"](run, expected)
+
+    verify_stopped()
     with os.fdopen(os.open(run / "storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640), "r+") as lock:
         info = os.fstat(lock.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("unsafe storage maintenance lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        h["check_offline"](run)
+        verify_stopped()
         if os.path.lexists(marker):
             if marker.is_symlink() or not marker.is_file():
                 raise ValueError("unsafe permanent-history marker; retention remains held")
@@ -94,7 +107,7 @@ def activate_permanent_history(root, h, offline_confirmed):
                 output.flush()
                 os.fchmod(output.fileno(), 0o640)
                 os.fsync(output.fileno())
-            h["check_offline"](run)
+            verify_stopped()
             h["publish_no_replace"](temp, marker)
         finally:
             temp.unlink(missing_ok=True)
@@ -1175,7 +1188,9 @@ def main():
     root = root.resolve(strict=True)
     h = helpers()
     if str(binary) == "--activate-permanent":
-        print(json.dumps(activate_permanent_history(root, h, sys.argv[3:] == ["--offline-confirmed"])))
+        print(json.dumps(activate_permanent_history(
+            root, h, sys.argv[3:] == ["--offline-confirmed"],
+            supervisor_owned=sys.argv[3:] == ["--supervisor-owned"])))
         return
     if str(binary) == "--restore-day":
         print(json.dumps(restore_day(root, sys.argv[3], h)))
