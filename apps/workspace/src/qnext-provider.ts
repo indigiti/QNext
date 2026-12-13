@@ -914,16 +914,13 @@ function normalizeCanonicalBar(
     authority_provider?: string;
   },
 ): QNextCanonicalBar {
-  const normalized = normalizeBar(bar);
-  return {
-    ...normalized,
-    final: bar.final === true,
-    quality: typeof bar.quality === 'string' ? bar.quality.trim().toUpperCase() : '',
-    ...(bar.revision === undefined ? {} : { revision: Number(bar.revision) }),
-    ...(typeof bar.authority_provider === 'string'
-      ? { authority_provider: bar.authority_provider }
-      : {}),
-  };
+  // normalizeBar creates a fresh owned object. Extend it directly rather
+  // than allocating a second copy of every canonical candle.
+  const normalized = normalizeBar(bar) as QNextCanonicalBar;
+  normalized.final = bar.final === true;
+  normalized.quality = typeof bar.quality === 'string' ? bar.quality.trim().toUpperCase() : '';
+  if (typeof bar.authority_provider === 'string') normalized.authority_provider = bar.authority_provider;
+  return normalized;
 }
 
 function normalizeBar(bar: QNextBar): QNextBar {

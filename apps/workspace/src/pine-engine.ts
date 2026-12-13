@@ -23,7 +23,11 @@ export function createQNextPineEngine(mode: QNextPineMode = 'worker', trace?: Ve
  */
 export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
-  const preparing = new Map<string, {source: string; promise: Promise<PreparedScript>}>();
+  // Different revisions of the same indicator may prepare concurrently.
+  // Key by both instance and exact source so a newer draft cannot evict an
+  // older in-flight preparation and cause duplicate compilation.
+  const preparing = new Map<string, Map<string, Promise<PreparedScript>>>();
+  let pendingCount = 0;
   // A same-timestamp correction to the previous bar or a changed history
   // window must not be swallowed by the ordinary forming-bar tick dedupe.
   // O(1) per tick: do not hash or copy the full history in the UI thread.
@@ -49,8 +53,8 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
     language: engine.language,
     capabilities: engine.capabilities,
     prepare(source, id) {
-      const pending = preparing.get(id);
-      if (pending?.source === source) return pending.promise;
+      const pending = preparing.get(id)?.get(source);
+      if (pending) return pending;
       const promise = Promise.resolve().then(async () => {
       const prepared = await engine.prepare(source, id);
       const explicit = /^[ \t]*\/\/[ \t]*@qnext-confirmed-mtf-recompute[ \t]*\r?$/m.test(source);
@@ -62,9 +66,17 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
       return prepared;
       });
       // Bound retained source references and clear success/failure alike.
-      if (preparing.size < 16 || preparing.has(id)) {
-        preparing.set(id, {source, promise});
-        const clear = () => { if (preparing.get(id)?.promise === promise) preparing.delete(id); };
+      if (pendingCount < 16) {
+        const versions = preparing.get(id) ?? new Map<string, Promise<PreparedScript>>();
+        preparing.set(id, versions);
+        versions.set(source, promise);
+        pendingCount++;
+        const clear = () => {
+          if (versions.get(source) !== promise) return;
+          versions.delete(source);
+          pendingCount--;
+          if (versions.size === 0) preparing.delete(id);
+        };
         void promise.then(clear, clear);
       }
       return promise;

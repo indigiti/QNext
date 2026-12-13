@@ -37,3 +37,23 @@ it('coalesces only in-flight preparation for the same exact source and instance'
   await engine.prepare('source-a','one');
   expect(prepare).toHaveBeenCalledTimes(4);
 });
+
+it('joins exact concurrent source revisions of one indicator and clears rejected preparations', async () => {
+  const underlying = new PineEngine();
+  const prepare = vi.spyOn(underlying, 'prepare').mockImplementation(async source => {
+    if (source === 'bad') throw new Error('fixture failure');
+    return {meta:{title:source}} as never;
+  });
+  const engine = withConfirmedMtfRecompute(underlying);
+  const a = engine.prepare('source-a', 'one');
+  const b = engine.prepare('source-b', 'one');
+  expect(engine.prepare('source-a', 'one')).toBe(a);
+  expect(engine.prepare('source-b', 'one')).toBe(b);
+  await Promise.all([a,b]);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  const failure = engine.prepare('bad', 'one');
+  expect(engine.prepare('bad', 'one')).toBe(failure);
+  await expect(failure).rejects.toThrow('fixture failure');
+  await expect(engine.prepare('bad', 'one')).rejects.toThrow('fixture failure');
+  expect(prepare).toHaveBeenCalledTimes(4);
+});
