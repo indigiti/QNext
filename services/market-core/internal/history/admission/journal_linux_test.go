@@ -341,3 +341,26 @@ func TestAdmissionRemainsAvailableDuringBlockedPrimaryCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestStrictAdmissionReplayNeverImplicitlyExpires(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	t.Setenv("QNEXT_ONLINE_RETENTION_V1", "0")
+	j := openFixture(t, root, canonical, 2)
+	bar := fixture(1)
+	bar.OpenTime = time.Now().UTC().AddDate(0, 0, -90).Truncate(5 * time.Second)
+	bar.CloseTime = bar.OpenTime.Add(5 * time.Second)
+	if err := j.Admit(bar); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QNEXT_ONLINE_RETENTION_V1", "1")
+	held := errors.New("expired record requires operator review")
+	ok, err := j.ReplayOneStrict(func(got domain.Bar) error {
+		if got.Key() != bar.Key() {
+			t.Fatal("wrong replay record")
+		}
+		return held
+	})
+	if ok || !errors.Is(err, held) || j.Pending() != 1 {
+		t.Fatalf("strict replay discarded historical record: %v %v", ok, err)
+	}
+}

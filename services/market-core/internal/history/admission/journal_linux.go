@@ -294,6 +294,16 @@ func (j *Journal) Admit(bar domain.Bar) error {
 // exclusive authority. It must not call back into this journal. Failure
 // retains the record. A crash after apply but before removal can replay it.
 func (j *Journal) ReplayOne(apply func(domain.Bar) error) (bool, error) {
+	return j.replayOne(apply, false)
+}
+
+// ReplayOneStrict never expires an admitted record implicitly. Offline
+// recovery must either commit it durably or retain it for explicit review.
+func (j *Journal) ReplayOneStrict(apply func(domain.Bar) error) (bool, error) {
+	return j.replayOne(apply, true)
+}
+
+func (j *Journal) replayOne(apply func(domain.Bar) error, strict bool) (bool, error) {
 	// Only one canonical replay can run at once, but a failed or blocked
 	// primary device must not hold the independent device's admission lock.
 	j.replayMu.Lock()
@@ -321,7 +331,7 @@ func (j *Journal) ReplayOne(apply func(domain.Bar) error) (bool, error) {
 	j.mu.Unlock()
 	// An expired admitted record is intentionally retired, not replayed into
 	// a deleted partition. All retained records still require durable apply.
-	if j.permanentHistory || !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+	if strict || j.permanentHistory || !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
 		if err := apply(bar); err != nil {
 			return false, err
 		}
