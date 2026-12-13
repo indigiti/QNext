@@ -93,15 +93,20 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			log.Printf("SYN+ automatic activation blocked by recovery preflight; retaining existing chart path (see synthetic status)")
 		}
 	}
+	var dependencyFrom time.Time
+	if stats := chartStore.VerifiedCanonicalOmissionStats(); stats.DurableDependencies {
+		dependencyFrom = stats.From
+	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
-		InstrumentID:           instrumentID,
-		Version:                env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
-		MinimumValidCandidates: market.Synthetic.MinimumValidCandidates,
-		MaxLegAge:              time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
-		MaxLegTimeSkew:         time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
-		ChartTimeframes:        chartTimeframes,
-		CompactJournalFrom:     compactJournalFrom,
+		InstrumentID:            instrumentID,
+		Version:                 env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
+		MinimumValidCandidates:  market.Synthetic.MinimumValidCandidates,
+		MaxLegAge:               time.Duration(market.Synthetic.MaxLegAgeMS) * time.Millisecond,
+		MaxLegTimeSkew:          time.Duration(market.Synthetic.MaxLegTimeSkewMS) * time.Millisecond,
+		ChartTimeframes:         chartTimeframes,
+		CompactJournalFrom:      compactJournalFrom,
+		PermanentDependencyFrom: dependencyFrom,
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {

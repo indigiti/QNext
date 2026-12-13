@@ -3,6 +3,7 @@ package history
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,9 @@ type canonicalOmission struct {
 	resolve     HistoricalSourceResolver
 	reconstruct HistoricalReconstructor
 	equal       func(domain.Bar, domain.Bar) bool
+	permanent   bool
+	utcIDs      map[string]bool
+	refs        map[omissionLane]liveReferenceLane
 
 	mu      sync.Mutex
 	day     time.Time
@@ -39,13 +43,15 @@ type durableSourceLane struct {
 	info    derivedSourceIdentity
 	bars    []domain.Bar
 	step    time.Duration
+	synced  bool
 }
 
 type VerifiedOmissionStats struct {
-	Enabled bool      `json:"enabled"`
-	From    time.Time `json:"from_utc,omitempty"`
-	Omitted uint64    `json:"omitted_records"`
-	Held    uint64    `json:"held_candidate_records"`
+	Enabled             bool      `json:"enabled"`
+	From                time.Time `json:"from_utc,omitempty"`
+	Omitted             uint64    `json:"omitted_records"`
+	Held                uint64    `json:"held_candidate_records"`
+	DurableDependencies bool      `json:"durable_dependencies"`
 }
 
 // Configure before any producer starts, with the same read cutover and
@@ -80,12 +86,46 @@ func (s *Store) EnableVerifiedCanonicalOmission(from time.Time, ids map[string]b
 	return nil
 }
 
+// EnablePermanentDependencyOmission is an explicit migration gate. It
+// requires permanent source retention, a matching reconstruction contract
+// and exclusively managed writers. Unproven targets remain physical.
+func (s *Store) EnablePermanentDependencyOmission(from time.Time, ids, utcIDs map[string]bool,
+	resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor, equal func(domain.Bar, domain.Bar) bool) error {
+	if s == nil || !s.permanentHistory || s.omission != nil || from.IsZero() ||
+		!from.Equal(from.UTC().Truncate(24*time.Hour)) || resolve == nil || reconstruct == nil || equal == nil {
+		return errors.New("permanent dependency omission requires permanent retention and explicit UTC cutover")
+	}
+	raw, err := readSmallHistoryFile(filepath.Join(filepath.Dir(s.root), "config", "canonical-candles-permanent"), 128)
+	if err != nil || strings.TrimSpace(string(raw)) != "PERMANENT CANONICAL HISTORY/1" {
+		return errors.New("permanent dependency omission requires the verified activation marker")
+	}
+	selected, continuous := make(map[string]bool), make(map[string]bool)
+	paths := make(map[string]bool)
+	for id, enabled := range ids {
+		if !enabled {
+			continue
+		}
+		component := safeComponent(id)
+		if id == "" || len(id) > 128 || paths[component] ||
+			(!utcIDs[id] && !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:"))) {
+			return errors.New("invalid or colliding canonical dependency identity")
+		}
+		paths[component], selected[id], continuous[id] = true, true, utcIDs[id]
+	}
+	if len(selected) == 0 || len(selected) > 32 {
+		return errors.New("permanent dependency omission requires 1 to 32 configured identities")
+	}
+	s.omission = &canonicalOmission{from: from.UTC(), ids: selected, utcIDs: continuous, resolve: resolve,
+		reconstruct: reconstruct, equal: equal, permanent: true}
+	return nil
+}
+
 func (s *Store) VerifiedCanonicalOmissionStats() VerifiedOmissionStats {
 	if s.omission == nil {
 		return VerifiedOmissionStats{}
 	}
 	p := s.omission
-	return VerifiedOmissionStats{Enabled: true, From: p.from, Omitted: p.omitted.Load(), Held: p.held.Load()}
+	return VerifiedOmissionStats{Enabled: true, From: p.from, Omitted: p.omitted.Load(), Held: p.held.Load(), DurableDependencies: p.permanent}
 }
 
 func (s *Store) omissionScoped(bar domain.Bar) bool {
@@ -94,7 +134,13 @@ func (s *Store) omissionScoped(bar domain.Bar) bool {
 }
 
 func (s *Store) omissionCandidate(bar domain.Bar) bool {
-	return s.omissionScoped(bar) && domain.ClassifyCandleStorage(bar) == domain.StorageDerivedCandidate
+	if !s.omissionScoped(bar) {
+		return false
+	}
+	class := domain.ClassifyCandleStorage(bar)
+	return class == domain.StorageDerivedCandidate || (s.omission.permanent &&
+		class == domain.StorageIndependentSeconds && bar.Final && bar.Revision == 0 && !bar.Corrected &&
+		(bar.Quality == domain.QualityGood || bar.Quality == domain.QualityRecovered))
 }
 
 // Potentially omitted finals must not enter the authoritative target cache
@@ -132,7 +178,8 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	}
 	// Canonical 1s, independent seconds, calendar bars and protected-only
 	// batches do not need the proof mutex or filesystem identity checks.
-	needsProof := first.Timeframe == "5s" || first.Timeframe == "1m"
+	_, targetSupported := p.resolve(first.Timeframe)
+	needsProof := first.Timeframe == "5s" || first.Timeframe == "1m" || (p.permanent && targetSupported)
 	for _, bar := range bars {
 		needsProof = needsProof || s.omissionCandidate(bar)
 	}
@@ -142,9 +189,13 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	day := first.OpenTime.UTC().Truncate(24 * time.Hour)
+	if !s.isCurrentDay(first.OpenTime) || day.Before(p.day) {
+		return s.appendPhysicalBatch(bars)
+	}
 	if !day.Equal(p.day) {
 		p.day = day
 		p.sources = make(map[omissionLane]*durableSourceLane)
+		p.refs = make(map[omissionLane]liveReferenceLane)
 	}
 
 	// An existing or externally modified source partition is not exclusively
@@ -175,20 +226,44 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	// existing durable history. That conservative target guard preserves
 	// mixed-day authority without scanning disk on each derived final.
 	allProven := lane == nil && partitionMissing(path)
+	if p.permanent && lane == nil {
+		allProven = p.liveReferenceEligible(path, first)
+	}
 	var candidates uint64
+	var proofs []CanonicalDependency
 	for _, bar := range bars {
 		if s.omissionCandidate(bar) {
 			candidates++
-			if allProven && !p.proves(s, bar) {
-				allProven = false
+			if allProven {
+				children := p.provenChildren(s, bar)
+				if len(children) == 0 {
+					allProven = false
+				} else if p.permanent {
+					proof, err := buildLiveDependency(bar, children)
+					if err != nil {
+						allProven = false
+					} else {
+						proofs = append(proofs, proof)
+					}
+				}
 			}
 		} else {
 			allProven = false
 		}
 	}
 	if allProven && candidates == uint64(len(bars)) {
-		p.omitted.Add(candidates)
-		return nil
+		if !p.permanent {
+			p.omitted.Add(candidates)
+			return nil
+		}
+		written, err := p.appendLiveReference(s, path, bars, proofs)
+		if err != nil {
+			return err
+		}
+		if written {
+			p.omitted.Add(candidates)
+			return nil
+		}
 	}
 
 	if err := s.appendPhysicalBatch(bars); err != nil {
@@ -224,26 +299,26 @@ func (l *durableSourceLane) slot(at time.Time) int {
 	return int((n%int64(len(l.bars)) + int64(len(l.bars))) % int64(len(l.bars)))
 }
 
-func (p *canonicalOmission) proves(s *Store, target domain.Bar) bool {
+func (p *canonicalOmission) provenChildren(s *Store, target domain.Bar) []domain.Bar {
 	tf, supported := p.resolve(target.Timeframe)
 	if !supported {
-		return false
+		return nil
 	}
 	lane := p.sources[omissionLane{target.InstrumentID, tf}]
 	if lane == nil || lane.blocked || len(lane.bars) == 0 {
-		return false
+		return nil
 	}
 	info, ok := derivedSourceFiles(s.dayPath(target.InstrumentID, tf, target.OpenTime))
 	if !ok || !lane.info.equal(info) {
 		lane.blocked, lane.bars = true, nil
-		return false
+		return nil
 	}
 	width := target.CloseTime.Sub(target.OpenTime)
 	if width <= 0 || width%lane.step != 0 || width/lane.step > time.Duration(len(lane.bars)) {
-		return false
+		return nil
 	}
 	if !target.CloseTime.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Equal(p.day) {
-		return false
+		return nil
 	}
 	children := make([]domain.Bar, 0, int(width/lane.step))
 	for at := target.OpenTime; at.Before(target.CloseTime); at = at.Add(lane.step) {
@@ -251,11 +326,18 @@ func (p *canonicalOmission) proves(s *Store, target domain.Bar) bool {
 		if !bar.OpenTime.Equal(at) || !bar.CloseTime.Equal(at.Add(lane.step)) ||
 			bar.InstrumentID != target.InstrumentID || bar.Timeframe != tf || !bar.Final ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
-			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") {
-			return false
+			(!p.permanent && bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") {
+			return nil
 		}
 		children = append(children, bar)
 	}
-	derived, incomplete, err := p.reconstruct(target.InstrumentID, target.Timeframe, children, candle.New("verified-omission"))
-	return err == nil && incomplete == 0 && len(derived) == 1 && p.equal(target, derived[0])
+	policy := candle.New("verified-omission")
+	if p.utcIDs[target.InstrumentID] {
+		policy = candle.NewWithUTCInstruments("verified-omission", p.utcIDs)
+	}
+	derived, incomplete, err := p.reconstruct(target.InstrumentID, target.Timeframe, children, policy)
+	if err != nil || incomplete != 0 || len(derived) != 1 || !p.equal(target, derived[0]) {
+		return nil
+	}
+	return children
 }

@@ -205,6 +205,31 @@ func main() {
 	store.EnablePersistentSecondIndex(os.Getenv("QNEXT_PERSISTENT_SECOND_INDEX") == "1")
 	store.EnableCanonicalWriteAudit()
 	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
+		from, err := time.Parse("2006-01-02", os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC"))
+		ids, utcIDs := make(map[string]bool), make(map[string]bool)
+		if config != nil {
+			for _, market := range config.EffectiveMarkets() {
+				ids[market.Underlying.InstrumentID] = true
+				ids[market.Synthetic.InstrumentID] = true
+				if strings.EqualFold(market.Symbol, "NIFTY") {
+					ids["QNEXT:NIFTY-SYN+"] = true
+				}
+			}
+		}
+		for _, state := range directStates {
+			if state.Active {
+				ids[state.Spec.InstrumentID], utcIDs[state.Spec.InstrumentID] = true, true
+			}
+		}
+		if err == nil {
+			err = store.EnablePermanentDependencyOmission(from, ids, utcIDs, pipeline.HistoricalSourceTimeframe,
+				pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent)
+		}
+		if err != nil {
+			log.Printf("permanent dependency omission held: %v", err)
+		}
+	}
 	volumeLedger := volumeledger.New(storageRoot)
 	broker := stream.NewBroker(1024, 128)
 	// Reclaim idle replay capacity outside the candle hot path. Every active
@@ -366,8 +391,12 @@ func main() {
 	}
 	var indianDerivedFrom time.Time
 	indianOmissionRequested := os.Getenv("QNEXT_INDIAN_VERIFIED_OMISSION") == "1"
-	if indianOmissionRequested {
-		log.Printf("Indian canonical write omission held: durable correction and restart contract not certified")
+	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
+		// A requested proof cutover must never fall back to the legacy
+		// pre-storage suppression path if its prerequisites are missing.
+		directCanonicalFrom = time.Time{}
+	} else if indianOmissionRequested {
+		log.Printf("legacy Indian omission held; use the permanent dependency certification gate")
 	}
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
