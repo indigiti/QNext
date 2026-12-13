@@ -2,6 +2,8 @@ package marketcalendar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +97,17 @@ func PolicyVersion() string {
 		return config.Version
 	}
 	return "builtin-dec07-2026"
+}
+
+// PolicyFingerprint binds recovery evidence to the complete immutable
+// calendar configuration rather than an operator-selected version label.
+func PolicyFingerprint() string {
+	raw, err := json.Marshal(activePolicy.Load())
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // LoadOptionalPolicy loads a private runtime policy; a missing file keeps the

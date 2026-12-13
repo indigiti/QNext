@@ -16,6 +16,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 )
@@ -24,6 +25,7 @@ const checkpointMaxBytes = 64 * 1024 * 1024
 
 type priceCheckpoint struct {
 	Version    string
+	Calendar   string
 	Instrument string
 	Cursor     research.SynPlusReplayCursor
 	Initial    uint64
@@ -174,9 +176,10 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 	// A checkpoint is a cache of price-only recurrence state, not an
 	// authority. On any incompatibility discard the complete candidate.
 	path := checkpointPath(root, id)
+	calendar := marketcalendar.PolicyFingerprint()
 	var saved *priceCheckpoint
 	if version != "" {
-		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version &&
+		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version && calendar != "" && state.Calendar == calendar &&
 			state.Instrument == id && state.Initial == initial && state.Cursor.Complete &&
 			state.Cursor.Count >= 0 && state.Cursor.Count <= 86400 &&
 			state.Sequence == initial+uint64(state.Cursor.Count) && !state.LastPrice.After(state.Cursor.Through) &&
@@ -236,6 +239,9 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 			}
 			return priceReplay{}, err
 		}
+		if marketcalendar.PolicyFingerprint() != calendar {
+			return priceReplay{}, errors.New("session calendar changed during SYN+ replay")
+		}
 		out.count = cursor.Count
 		if prior != nil && cursor.Complete && cursor.Bytes == prior.Bytes && cursor.Digest == prior.Digest {
 			out.unchanged = true
@@ -244,7 +250,7 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 			// Capture BEFORE session-close finalization, volume overlays and
 			// durable history substitution. All are repeated on every restart.
 			if state, err := canonical.MarshalPriceRecoveryState(id); err == nil {
-				payload, err := json.Marshal(priceCheckpoint{Version: version, Instrument: id, Cursor: cursor,
+				payload, err := json.Marshal(priceCheckpoint{Version: version, Calendar: calendar, Instrument: id, Cursor: cursor,
 					Initial: initial, Sequence: out.sequence, LastPrice: out.lastPrice, Pipeline: state, Bars: out.replayed})
 				if err == nil && len(payload) <= checkpointMaxBytes-1024 {
 					out.checkpoint = payload

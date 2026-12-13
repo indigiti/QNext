@@ -12,6 +12,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
@@ -26,6 +27,7 @@ const (
 type derivedDayKey struct {
 	id, timeframe, day string
 	current            bool
+	calendar           string
 }
 
 type derivedDay struct {
@@ -355,7 +357,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		return nil, errors.New("canonical source partition is unreadable or exceeds its identity budget")
 	}
-	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current}
+	key := derivedDayKey{id: id, timeframe: target, day: day.Format("2006-01-02"), current: current, calendar: marketcalendar.PolicyVersion()}
 	now := time.Now()
 	if bars, ok := r.cached(key, info, now); ok {
 		if r.canDerive(id, target, day) {
@@ -512,7 +514,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil, err
 	}
 	after, stable := derivedSourceFiles(path)
-	if !stable || !info.equal(after) {
+	if !stable || !info.equal(after) || key.calendar != marketcalendar.PolicyVersion() {
 		return nil, errDerivedSourceChanged
 	}
 	if (!sparse && incomplete != 0) || len(bars) == 0 || !r.canDerive(id, target, day) {
