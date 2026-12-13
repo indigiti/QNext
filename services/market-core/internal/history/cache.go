@@ -76,9 +76,18 @@ func (s *Store) isCurrentDay(day time.Time) bool {
 	if s == nil || s.cache == nil || day.IsZero() {
 		return false
 	}
-	now := s.cache.now().UTC()
-	day = day.UTC()
-	return now.Year() == day.Year() && now.YearDay() == day.YearDay()
+	return utcDayNumber(s.cache.now()) == utcDayNumber(day)
+}
+
+// Unix seconds give the UTC partition number without repeated calendar
+// decomposition on every warm read. Floor negative epochs as well.
+func utcDayNumber(at time.Time) int64 {
+	sec := at.Unix()
+	day := sec / 86400
+	if sec < 0 && sec%86400 != 0 {
+		day--
+	}
+	return day
 }
 
 // Configure before any producer or reader starts. This is a resident-cache

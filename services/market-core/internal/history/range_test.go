@@ -58,3 +58,42 @@ func TestCurrentDayRangeSnapshotRevisionAndIsolation(t *testing.T) {
 		t.Fatal("cache did not expose the corrected revision")
 	}
 }
+
+func TestRangeWindowMatchesHalfOpenBounds(t *testing.T) {
+	base := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	bars := make([]domain.Bar, 32)
+	for i := range bars {
+		bars[i].OpenTime = base.Add(time.Duration(i) * 5 * time.Second)
+	}
+	for _, count := range []int{0, 1, 7, 8, 9, 32} {
+		for a := -2; a <= 34; a++ {
+			for b := a + 1; b <= 35; b++ {
+				from := base.Add(time.Duration(a) * 5 * time.Second)
+				to := base.Add(time.Duration(b) * 5 * time.Second)
+				start, end := rangeWindow(bars[:count], from, to)
+				wantStart, wantEnd := 0, 0
+				for _, bar := range bars[:count] {
+					if bar.OpenTime.Before(from) {
+						wantStart++
+					}
+					if bar.OpenTime.Before(to) {
+						wantEnd++
+					}
+				}
+				if start != wantStart || end != wantEnd {
+					t.Fatalf("count=%d from=%d to=%d: got %d:%d want %d:%d", count, a, b, start, end, wantStart, wantEnd)
+				}
+			}
+		}
+	}
+}
+
+func TestUTCDayNumberAcrossEpochAndMidnight(t *testing.T) {
+	for _, sec := range []int64{-86401, -86400, -1, 0, 1, 86399, 86400, 1790000000} {
+		at := time.Unix(sec, 0)
+		want := at.UTC().Truncate(24*time.Hour).Unix() / 86400
+		if got := utcDayNumber(at); got != want {
+			t.Fatalf("epoch %d: got %d want %d", sec, got, want)
+		}
+	}
+}
