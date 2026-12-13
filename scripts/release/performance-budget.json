@@ -15,13 +15,13 @@
     },
     "market-core": {
       "baseline_bytes": 8339723,
-      "max_bytes": 9225000,
-      "budget_reason": "PR #273 measured 9,212,171 bytes for BSE historical watchlist and direct canonical persistence/read-cutover functionality. Bounded 25 KB component allowance; exact release verification required. Overall release cap and performance benchmark thresholds unchanged."
+      "max_bytes": 9265000,
+      "budget_reason": "PR #273 measured 9,212,171 bytes for BSE historical watchlist and direct canonical persistence/read-cutover functionality. Bounded 25 KB component allowance; exact release verification required. Overall release cap and performance benchmark thresholds unchanged. PR #307 measured 9,253,131 bytes for durable live dependency reconstruction and writer integration. Reallocate 40,000 bytes from unused collector component allowance; aggregate component allowances, overall release cap and runtime benchmark thresholds remain unchanged."
     },
     "data-collector": {
       "baseline_bytes": 6545678,
-      "max_bytes": 7217500,
-      "budget_reason": "Reallocate unused component headroom to market-core and Admin for PR #273; aggregate component allowances and overall runtime cap unchanged. PR #275 reallocates 6000 bytes to Admin; measured collector 6643982 bytes."
+      "max_bytes": 7177500,
+      "budget_reason": "Reallocate unused component headroom to market-core and Admin for PR #273; aggregate component allowances and overall runtime cap unchanged. PR #275 reallocates 6000 bytes to Admin; measured collector 6643982 bytes. PR #307 measured 6,795,534 bytes; transfer 40,000 bytes of unused allowance to Market Core."
     },
     "intelligence": {
       "baseline_bytes": 208227,
