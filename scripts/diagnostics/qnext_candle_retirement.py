@@ -304,7 +304,7 @@ def retire(root, source, before, audit, h):
                         # Keep older readers/restore tools compatible with the
                         # base receipt even when the evidence is omitted.
                         encoded = json.dumps(candidate, separators=(",", ":"))
-                        if len(encoded.encode("utf-8")) <= min(1024 * 1024, source.stat().st_blocks * 512 // 4):
+                        if len(encoded.encode("utf-8")) <= min(4096, source.stat().st_blocks * 512 // 4):
                             receipt = candidate
                     json.dump(receipt, output, separators=(",", ":"))
                     output.flush()
@@ -1053,7 +1053,7 @@ def restore_day(root, relative, h):
         local_gzip = Path(str(source) + ".gz")
         gzip_info = None
         ref_info = h["identity"](reference.lstat())
-        ref = json.loads(read_small(reference, h, 1024 * 1024))
+        ref = json.loads(read_small(reference, h, 4096))
         if not isinstance(ref, dict) or ref.get("schema") != "QNEXT.HISTORY.RETIRED/1":
             raise ValueError("invalid retired reference")
         backup = backup_path(root, source, h)

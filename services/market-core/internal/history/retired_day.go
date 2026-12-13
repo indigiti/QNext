@@ -19,7 +19,7 @@ import (
 const retiredDaySchema = "QNEXT.HISTORY.RETIRED/1"
 
 // Bound optional compact dependency evidence. Legacy references stay valid.
-const maxRetiredReferenceBytes = 1024 * 1024
+const maxRetiredReferenceBytes = 4096
 
 type retiredDayReference struct {
 	Schema         string                  `json:"schema"`
