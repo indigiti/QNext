@@ -42,22 +42,22 @@ type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) 
 // reconstructs only complete finalized buckets from a contiguous source prefix.
 // All other readers (including recovery and parity audits) use Store directly.
 type DerivedReader struct {
-	store          *Store
-	resolve        HistoricalSourceResolver
-	reconstruct    HistoricalReconstructor
-	utcIDs         map[string]bool // explicitly registered direct-market session policy
-	minuteOnlyIDs  map[string]bool // historical NSE/BSE watchlist, never live tick formation
+	store             *Store
+	resolve           HistoricalSourceResolver
+	reconstruct       HistoricalReconstructor
+	utcIDs            map[string]bool // explicitly registered direct-market session policy
+	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
 	utcPartialFrom    time.Time       // authorized cutover, configured before serving
 	indianPartialFrom time.Time
 	indianPartialIDs  map[string]bool
-	mu             sync.Mutex
-	buildKey       derivedDayKey
+	mu                sync.Mutex
+	buildKey          derivedDayKey
 	buildDone      chan struct{}
-	cache          map[derivedDayKey]derivedDay
-	cachedBars     int
-	hits           atomic.Uint64
-	loads          atomic.Uint64
-	joined         atomic.Uint64
+	cache             map[derivedDayKey]derivedDay
+	cachedBars        int
+	hits              atomic.Uint64
+	loads             atomic.Uint64
+	joined            atomic.Uint64
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
