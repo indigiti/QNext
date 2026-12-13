@@ -189,7 +189,7 @@ func TestCompactSynPlusJournalRetainsRecoveryAndLiveDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer collector.Close()
-	at := day.Add(4*time.Hour)
+	at := day.Add(4 * time.Hour)
 	snapshot := SynPlusSnapshot{Schema: SynPlusSnapshotSchema, InstrumentID: "QNEXT:NIFTY-SYN+",
 		Version: "test", SnapshotAtMS: at.UnixMilli(), SourceCurrentTSMS: at.UnixMilli(),
 		Expiry: "2026-12-08", Value: 25000, Quality: "GOOD", ValidCandidates: 3,
