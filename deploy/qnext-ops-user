@@ -495,7 +495,7 @@ configure_managed_storage_profile() {
   local marker="$PRIVATE_ROOT/config/canonical-candles-permanent"
   local default_omission=0
   if [[ -f "$marker" && ! -L "$marker" && ! -L "$PRIVATE_ROOT/config" ]] &&
-     [[ "$(cat "$marker")" == "PERMANENT CANONICAL HISTORY/1" ]] &&
+     [[ "$(head -c 129 "$marker")" == "PERMANENT CANONICAL HISTORY/1" ]] &&
      [[ "$QNEXT_SHARED_UPSTOX" == "1" && "${QNEXT_DIRECT_CANONICAL_ONLY:-0}" != "1" ]]; then
     default_omission=1
   fi
@@ -1038,6 +1038,13 @@ reconcile() {
           fi
         fi
       fi
+      # Lossless compression only on cold (>29 UTC days) intraday partitions.
+      # Exact running binaries and the shared retention lock protect readers
+      # and late repairs; active chart/crypto days are never moved.
+      if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]] &&
+         runtime_binary_current && { ! collector_running || collector_binary_current; }; then
+        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" --managed --online >/dev/null 2>&1 || true
+      fi
       if [[ -f "$PRIVATE_ROOT/config/research-post-close-certified" && -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
         # Certified optional option files only, after session, with active OFF proof.
         # Never stop continuous OKX or Indian feeds for storage cleanup.
@@ -1059,7 +1066,7 @@ reconcile() {
         nice -n 19 timeout -k 10s 120s python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" retire-backed-up-research >/dev/null 2>&1 || true
       fi
       if ! is_running && ! collector_running && [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" ]]; then
-        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" >/dev/null 2>&1 || true
+        nice -n 19 timeout -k 5s 15s python3 "$PAYLOAD_PRIVATE/deploy/qnext-candle-compression" "$PRIVATE_ROOT" --managed >/dev/null 2>&1 || true
       fi
       ;;
     *)
