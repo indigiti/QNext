@@ -331,7 +331,8 @@ def check_offline(run, expected_state=b"stopped"):
         raise ValueError("invalid expected runtime state")
     with regular_open(run / "desired-state") as desired:
         if desired.read(32).strip() != expected_state:
-            raise ValueError("QNext desired state changed or must be stopped")
+            raise ValueError("QNext desired state must be stopped" if expected_state == b"stopped"
+                             else "QNext desired state changed during activation")
     for name in ("market-core.pid", "data-collector.pid"):
         path = run / name
         if not path.exists() and not path.is_symlink():

@@ -492,6 +492,12 @@ start_service() {
   BINARY="$(resolve_binary || true)"
   load_runtime_environment || return 2
   [[ -n "$BINARY" && -f "$BINARY" ]] || { echo "QNext Market Core binary missing" >&2; return 2; }
+  # The permanent marker is relative to the actual writer storage root.
+  # Do not claim protection for a different root supplied by secrets.
+  if [[ "$(readlink -f "$QNEXT_STORAGE_ROOT")" != "$(readlink -f "$PRIVATE_ROOT/storage")" ]]; then
+    echo "Permanent recording held: runtime storage root differs from managed storage" >&2
+    return 4
+  fi
   ensure_permanent_recording || return 4
 
   # Switching transport ownership must restart both processes before either
