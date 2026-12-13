@@ -1,6 +1,10 @@
 package marketconfig
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
+)
 
 // Only existing configured underlying/SYN identities and the supported NIFTY
 // SYN+ identity can be excluded. Historical-only watchlist entries are not
@@ -67,7 +71,21 @@ func (c Config) RecordingTimeframes(id string, frames []string) []string {
 // WithCanonicalRecordingProfile explicitly adds all canonical recording
 // lanes without changing the chart selection or per-instrument 1s exclusions.
 // Historical-only watchlist instruments still use their separate minute path.
+// WithStorageRecordingProfile binds both live writers to the same startup
+// retention policy. Preserve explicit 1s exclusions and historical-only lanes.
+// The permanent marker does not authorize derived write omission.
+func (c Config) WithStorageRecordingProfile(storageRoot string, requested bool) (Config, error) {
+	if requested || retention.PermanentMarketHistory(storageRoot) {
+		return c.WithCanonicalRecordingProfile()
+	}
+	return c, nil
+}
+
 func (c Config) WithCanonicalRecordingProfile() (Config, error) {
+	// Freeze the effective chart selection before adding hidden source lanes.
+	if len(c.ChartTimeframes) == 0 {
+		c.ChartTimeframes = c.EffectiveChartTimeframes()
+	}
 	frames := make([]string, 0, len(c.Timeframes)+3)
 	frames = append(frames, c.Timeframes...)
 	for _, required := range []string{"1s", "5s", "1m"} {

@@ -56,9 +56,50 @@ def permanent_market_history(root):
     # Match the Go startup policy: presence, including a dangling symlink
     # or invalid marker, holds destructive candle cleanup.
     config = root / "config"
-    if config.is_symlink() or (config.exists() and not config.is_dir()):
+    try:
+        if not stat.S_ISDIR(config.lstat().st_mode):
+            return True
+        (config / "canonical-candles-permanent").lstat()
         return True
-    return os.path.lexists(config / "canonical-candles-permanent")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+def activate_permanent_history(root, h, offline_confirmed):
+    """Publish the non-destructive retention hold before either writer restarts."""
+    if not offline_confirmed:
+        raise ValueError("offline confirmation required; stop all writers and supervisors")
+    run = h["safe_directory"](root, ("run",))
+    config = h["safe_directory"](root, ("config",))
+    marker = config / "canonical-candles-permanent"
+    value = b"PERMANENT CANONICAL HISTORY/1\n"
+    h["check_offline"](run)
+    with os.fdopen(os.open(run / "storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640), "r+") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("unsafe storage maintenance lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        h["check_offline"](run)
+        if os.path.lexists(marker):
+            if marker.is_symlink() or not marker.is_file():
+                raise ValueError("unsafe permanent-history marker; retention remains held")
+            h["sync_directory"](config)
+            return {"state": "ALREADY_PROTECTED", "restart_required": True, "write_omission": False}
+        fd, name = tempfile.mkstemp(prefix=".canonical-permanent-", dir=config)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(value)
+                output.flush()
+                os.fchmod(output.fileno(), 0o640)
+                os.fsync(output.fileno())
+            h["check_offline"](run)
+            h["publish_no_replace"](temp, marker)
+        finally:
+            temp.unlink(missing_ok=True)
+        return {"state": "PROTECTED", "restart_required": True, "write_omission": False}
+
 
 
 def one_second_days(root, h):
@@ -1133,6 +1174,9 @@ def main():
         raise ValueError("unsafe private root")
     root = root.resolve(strict=True)
     h = helpers()
+    if str(binary) == "--activate-permanent":
+        print(json.dumps(activate_permanent_history(root, h, sys.argv[3:] == ["--offline-confirmed"])))
+        return
     if str(binary) == "--restore-day":
         print(json.dumps(restore_day(root, sys.argv[3], h)))
         return
