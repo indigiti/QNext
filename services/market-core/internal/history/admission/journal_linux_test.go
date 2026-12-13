@@ -301,3 +301,61 @@ func BenchmarkAdmissionDurableRoundTrip(b *testing.B) {
 		}
 	}
 }
+
+func TestAdmissionRemainsAvailableDuringBlockedPrimaryCommit(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 2)
+	if err := j.Admit(fixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	replayed := make(chan error, 1)
+	go func() {
+		_, err := j.ReplayOne(func(domain.Bar) error {
+			close(entered)
+			<-release
+			return errors.New("primary disk unavailable")
+		})
+		replayed <- err
+	}()
+	<-entered
+	admitted := make(chan error, 1)
+	go func() { admitted <- j.Admit(fixture(2)) }()
+	select {
+	case err := <-admitted:
+		if err != nil {
+			close(release)
+			<-replayed
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		<-replayed
+		<-admitted
+		t.Fatal("primary disk blocked independent admission")
+	}
+	if err := j.Admit(fixture(3)); !errors.Is(err, ErrFull) {
+		close(release)
+		<-replayed
+		t.Fatalf("capacity must fail closed while primary is blocked: %v", err)
+	}
+	close(release)
+	if err := <-replayed; err == nil || j.Pending() != 2 {
+		t.Fatalf("failed commit lost records: %v pending=%d", err, j.Pending())
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	j = openFixture(t, root, canonical, 2)
+	for _, revision := range []uint32{1, 2} {
+		ok, err := j.ReplayOne(func(bar domain.Bar) error {
+			if bar != fixture(revision) {
+				return fmt.Errorf("recovered record differs: %+v", bar)
+			}
+			return nil
+		})
+		if !ok || err != nil {
+			t.Fatalf("replay after device recovery: %v %v", ok, err)
+		}
+	}
+}

@@ -291,6 +291,7 @@ func TestBarsEndpointPreservesDurableCorrectionAgainstStaleLive(t *testing.T) {
 		want     float64
 	}{
 		{"stale final", 1, true, 104},
+		{"equal revision final", 2, true, 104},
 		{"forming at same revision", 2, false, 104},
 		{"forming at newer revision", 3, false, 104},
 		{"newer final", 3, true, 101},

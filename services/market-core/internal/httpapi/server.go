@@ -386,7 +386,10 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 				if bars[i].OpenTime.Equal(live.OpenTime) {
 					// A stale broker snapshot must not hide a durable repair
 					// or turn a finalized historical candle back into a forming one.
-					if live.Revision >= bars[i].Revision && (!bars[i].Final || live.Final) {
+					// Equal-revision finalized history remains authoritative.
+					// A broker snapshot can be older even at the same revision.
+					if (live.Revision > bars[i].Revision && (!bars[i].Final || live.Final)) ||
+						(live.Revision == bars[i].Revision && !bars[i].Final) {
 						bars[i] = live
 					}
 					replaced = true

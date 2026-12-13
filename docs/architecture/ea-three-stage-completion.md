@@ -27,3 +27,9 @@ EA07: stream the validated SYN+ source journal into private candidate pipeline s
 EA09: async admission and retry use the same Store expiration rule as synchronous recovery, including legacy rolling-expiry markers, so a permanently expired queue item is not retried forever. Independent device-backed durable failure isolation is still unactivated and requires deployment verification. No production data removed.
 
 EA02 authority fix: chart history no longer replaces a durable higher-revision candle with a stale broker snapshot or reopens an already-finalized candle using a forming update. Tests cover lower/equal/higher revision and finality. Durable canonical dependency tracking and correction fallback remain open.
+
+## Stage 1 third increment — correction fallback and independent admission
+
+EA02: finalized durable history wins equal-revision live overlays as well as stale revisions. Retired-day canonical reconstruction shares the bounded decoded-byte source hydration path and still falls back to the independently verified original archive on mismatch. This is safe closed-day recovery, not live canonical omission.
+
+EA09: the separate-device admission journal now serializes canonical replay independently of admission. A stalled primary disk no longer holds the independent admission lock; admission remains possible up to the existing hard durable capacity. Failed replay retains ordered records and ambiguous concurrent admission remains fail-closed. Added blocked-primary, capacity and reopen parity coverage. This component still requires host-specific failure-domain certification and live integration; no new production activation is authorized.
