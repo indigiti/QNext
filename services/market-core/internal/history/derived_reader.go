@@ -34,6 +34,15 @@ type derivedDay struct {
 	at   time.Time
 }
 
+// One shared immutable closed-day source snapshot per reader. Keeping only
+// the most recent lane avoids multiplying memory by the number of targets.
+type derivedSourceSnapshot struct {
+	key  derivedDayKey
+	info derivedSourceIdentity
+	bars []domain.Bar
+	at   time.Time
+}
+
 // Result fields are published before closing done. Waiters can distinguish
 // an empty successful reconstruction from a failed or timed-out builder.
 type derivedBuild struct {
@@ -66,6 +75,9 @@ type DerivedReader struct {
 	mu                sync.Mutex
 	build             *derivedBuild
 	cache             map[derivedDayKey]derivedDay
+	source            derivedSourceSnapshot
+	sourceHits        atomic.Uint64
+	sourceLoads       atomic.Uint64
 	cachedBars        int
 	hits              atomic.Uint64
 	loads             atomic.Uint64
@@ -141,19 +153,25 @@ func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 }
 
 type DerivedStats struct {
-	Entries  int    `json:"entries"`
-	Bars     int    `json:"bars"`
-	Hits     uint64 `json:"hits"`
-	Loads    uint64 `json:"loads"`
-	Joined   uint64 `json:"joined"`
-	Failures uint64 `json:"failures"`
+	Entries     int    `json:"entries"`
+	Bars        int    `json:"bars"`
+	Hits        uint64 `json:"hits"`
+	Loads       uint64 `json:"loads"`
+	Joined      uint64 `json:"joined"`
+	Failures    uint64 `json:"failures"`
+	SourceHits  uint64 `json:"source_hits"`
+	SourceLoads uint64 `json:"source_loads"`
+	SourceBars  int    `json:"source_bars"`
 }
 
 func (r *DerivedReader) Stats() DerivedStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.expireCached(time.Now())
-	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load(), Failures: r.failures.Load()}
+	now := time.Now()
+	r.expireCached(now)
+	r.expireSource(now)
+	return DerivedStats{Entries: len(r.cache), Bars: r.cachedBars, Hits: r.hits.Load(), Loads: r.loads.Load(), Joined: r.joined.Load(), Failures: r.failures.Load(),
+		SourceHits: r.sourceHits.Load(), SourceLoads: r.sourceLoads.Load(), SourceBars: len(r.source.bars)}
 }
 
 func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]domain.Bar, error) {
@@ -406,7 +424,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			return bars, nil
 		}
 	}
-	source, err := r.loadBoundedSource(id, sourceTF, day)
+	source, err := r.sharedBoundedSource(id, sourceTF, day, current, info)
 	if err != nil {
 		return nil, err
 	}
@@ -533,6 +551,50 @@ func (r *DerivedReader) storeCached(key derivedDayKey, entry derivedDay) {
 	}
 	r.cache[key] = entry
 	r.cachedBars += len(entry.bars)
+}
+
+// Caller holds r.mu.
+func (r *DerivedReader) expireSource(now time.Time) {
+	if now.Sub(r.source.at) >= derivedCacheTTL {
+		r.source = derivedSourceSnapshot{}
+	}
+}
+
+func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, current bool, info derivedSourceIdentity) ([]domain.Bar, error) {
+	// Current-day reads can include accepted but not yet durable finals.
+	// Preserve their existing semantics; never share them as disk evidence.
+	if current || r.store.isCurrentDay(day) {
+		return r.loadBoundedSource(id, tf, day)
+	}
+	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02")}
+	path := r.store.dayPath(id, tf, day)
+	now := time.Now()
+	r.mu.Lock()
+	r.expireSource(now)
+	entry := r.source
+	r.mu.Unlock()
+	if entry.key == key && entry.info.equal(info) {
+		if after, ok := derivedSourceFiles(path); !ok || !info.equal(after) {
+			return nil, errDerivedSourceChanged
+		}
+		r.sourceHits.Add(1)
+		// Sparse filtering is in-place. Keep the cached slice immutable.
+		return append([]domain.Bar(nil), entry.bars...), nil
+	}
+	bars, err := r.loadBoundedSource(id, tf, day)
+	if err != nil {
+		return nil, err
+	}
+	if after, ok := derivedSourceFiles(path); !ok || !info.equal(after) {
+		return nil, errDerivedSourceChanged
+	}
+	r.sourceLoads.Add(1)
+	if len(bars) > 0 && len(bars) <= 17280 {
+		r.mu.Lock()
+		r.source = derivedSourceSnapshot{key: key, info: info, bars: append([]domain.Bar(nil), bars...), at: time.Now()}
+		r.mu.Unlock()
+	}
+	return bars, nil
 }
 
 // Preserve current-day cache semantics but bound any new disk hydration,

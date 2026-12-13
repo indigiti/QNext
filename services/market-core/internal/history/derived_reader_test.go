@@ -617,3 +617,37 @@ func TestDerivedReaderRetriesChangedSourceOnce(t *testing.T) {
 		t.Fatalf("unstable source did not fail after one retry: %d %d %v", calls, len(bars), err)
 	}
 }
+
+func TestDerivedSourceSharedAcrossTargetsAndInvalidatedByCorrection(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	end := day.Add(24 * time.Hour)
+	for _, tf := range []string{"5m", "3m"} {
+		bars, err := reader.LoadRange(derivedFixtureID, tf, day, end)
+		if err != nil || len(bars) == 0 {
+			t.Fatalf("reconstruct %s: %d %v", tf, len(bars), err)
+		}
+	}
+	stats := reader.Stats()
+	if stats.SourceLoads != 1 || stats.SourceHits != 1 || stats.SourceBars != 375 {
+		t.Fatalf("expected shared canonical hydration: %+v", stats)
+	}
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source[0].Volume += 11
+	source[0].Revision++
+	if err := store.AppendBar(source[0]); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := reader.LoadRange(derivedFixtureID, "5m", day, end)
+	if err != nil || len(bars) != 75 || bars[0].Volume != 36 {
+		t.Fatalf("shared source ignored correction: %+v %v", bars, err)
+	}
+	if stats := reader.Stats(); stats.SourceLoads != 2 {
+		t.Fatalf("source correction did not invalidate cache: %+v", stats)
+	}
+}
