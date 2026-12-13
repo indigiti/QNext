@@ -226,7 +226,7 @@ func (s *Store) LoadDay(instrumentID, timeframe string, day time.Time) ([]domain
 
 // With copyCurrent=false, the returned slice is read-only. LoadRange selects
 // and copies its own window rather than cloning the complete current day.
-func (s *Store) loadDay(instrumentID, timeframe string, day time.Time, copyCurrent bool) ([]domain.Bar, error) {
+func (s *Store) loadDay(instrumentID, timeframe string, day time.Time, copyCurrent bool, budget ...*int64) ([]domain.Bar, error) {
 	if s.root == "" {
 		return nil, errors.New("history root is required")
 	}
@@ -234,32 +234,42 @@ func (s *Store) loadDay(instrumentID, timeframe string, day time.Time, copyCurre
 		return nil, errors.New("instrument and timeframe are required")
 	}
 	if s.isCurrentDay(day) {
-		bars, err := s.loadCurrentDay(instrumentID, timeframe, day)
+		bars, err := s.loadCurrentDay(instrumentID, timeframe, day, budget...)
 		if err != nil || !copyCurrent {
 			return bars, err
 		}
 		return append(make([]domain.Bar, 0, len(bars)), bars...), nil
 	}
-	return s.loadDayDisk(instrumentID, timeframe, day)
+	return s.loadDayDisk(instrumentID, timeframe, day, budget...)
 }
 
-func (s *Store) loadDayDisk(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
-	return s.loadDayDiskWindow(instrumentID, timeframe, day, time.Time{}, time.Time{})
+func (s *Store) loadDayDisk(instrumentID, timeframe string, day time.Time, budget ...*int64) ([]domain.Bar, error) {
+	return s.loadDayDiskWindow(instrumentID, timeframe, day, time.Time{}, time.Time{}, budget...)
 }
 
 // A range read can avoid retaining out-of-window records, but must still
 // decode every record and validate every archive. Retired history keeps its
 // complete checksum/reconstruction and overlay contract.
-func (s *Store) loadDayDiskWindow(instrumentID, timeframe string, day, from, to time.Time) ([]domain.Bar, error) {
+func (s *Store) loadDayDiskWindow(instrumentID, timeframe string, day, from, to time.Time, budget ...*int64) ([]domain.Bar, error) {
 	path := s.dayPath(instrumentID, timeframe, day)
-	base, err := s.readRetiredDay(instrumentID, timeframe, day, path)
-	if err != nil {
-		return nil, err
+	var base map[string]domain.Bar
+	if len(budget) > 0 {
+		// Derived chart reads may use only canonical local sources. Never
+		// recursively decode a retired archive to satisfy a derived read.
+		if _, err := os.Lstat(path + ".ref"); !os.IsNotExist(err) {
+			return nil, errors.New("derived source has retired reference")
+		}
+	} else {
+		var err error
+		base, err = s.readRetiredDay(instrumentID, timeframe, day, path)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if base != nil {
 		from, to = time.Time{}, time.Time{}
 	}
-	latest, err := s.scanDayDiskWindow(path, from, to)
+	latest, err := s.scanDayDiskWindow(path, from, to, budget...)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +293,7 @@ func (s *Store) scanDayDisk(path string) (map[string]domain.Bar, error) {
 	return s.scanDayDiskWindow(path, time.Time{}, time.Time{})
 }
 
-func (s *Store) scanDayDiskWindow(path string, from, to time.Time) (map[string]domain.Bar, error) {
+func (s *Store) scanDayDiskWindow(path string, from, to time.Time, budget ...*int64) (map[string]domain.Bar, error) {
 	// A scan remains mutually exclusive with append+fsync to its file.
 	// Unrelated files can make progress unless they share a lock stripe.
 	lock := s.diskLock(path)
@@ -315,7 +325,7 @@ func (s *Store) scanDayDiskWindow(path string, from, to time.Time) (map[string]d
 			err = lockHistoryFile(file, false)
 		}
 		if err == nil {
-			err = scanHistoryFileWindow(file, compressed, latest, from, to)
+			err = scanHistoryFileWindow(file, compressed, latest, from, to, budget...)
 		}
 		closeErr := file.Close()
 		if err != nil {
@@ -332,7 +342,7 @@ func scanHistoryFile(file io.Reader, compressed bool, latest map[string]domain.B
 	return scanHistoryFileWindow(file, compressed, latest, time.Time{}, time.Time{})
 }
 
-func scanHistoryFileWindow(file io.Reader, compressed bool, latest map[string]domain.Bar, from, to time.Time) error {
+func scanHistoryFileWindow(file io.Reader, compressed bool, latest map[string]domain.Bar, from, to time.Time, budget ...*int64) error {
 	if compressed {
 		reader, err := gzip.NewReader(file)
 		if err != nil {
@@ -341,9 +351,18 @@ func scanHistoryFileWindow(file io.Reader, compressed bool, latest map[string]do
 		defer reader.Close()
 		file = reader
 	}
+	var limited *io.LimitedReader
+	if len(budget) > 0 {
+		// One extra byte distinguishes exact-limit EOF from truncation.
+		limited = &io.LimitedReader{R: file, N: *budget[0] + 1}
+		file = limited
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
+		if limited != nil && limited.N == 0 {
+			return errors.New("decoded derived source exceeds byte limit")
+		}
 		var record barRecord
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
 			return fmt.Errorf("decode history record: %w", err)
@@ -359,6 +378,12 @@ func scanHistoryFileWindow(file io.Reader, compressed bool, latest map[string]do
 		if previous, ok := latest[key]; !ok || bar.Revision >= previous.Revision {
 			latest[key] = bar
 		}
+	}
+	if limited != nil {
+		if limited.N == 0 {
+			return errors.New("decoded derived source exceeds byte limit")
+		}
+		*budget[0] = limited.N - 1
 	}
 	return scanner.Err()
 }

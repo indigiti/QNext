@@ -11,6 +11,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 const (
@@ -204,6 +205,9 @@ func (i derivedSourceIdentity) equal(other derivedSourceIdentity) bool {
 
 func derivedSourceFiles(path string) (derivedSourceIdentity, bool) {
 	var identity derivedSourceIdentity
+	if _, err := os.Lstat(path + ".ref"); !os.IsNotExist(err) {
+		return identity, false
+	}
 	var size int64
 	for _, compressed := range []bool{false, true} {
 		name := path
@@ -337,7 +341,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 			return bars
 		}
 	}
-	source, err := r.store.LoadDay(id, sourceTF, day)
+	source, err := r.loadBoundedSource(id, sourceTF, day)
 	if err != nil || len(source) == 0 {
 		return nil
 	}
@@ -452,4 +456,17 @@ func (r *DerivedReader) storeCached(key derivedDayKey, entry derivedDay) {
 	}
 	r.cache[key] = entry
 	r.cachedBars += len(entry.bars)
+}
+
+// Preserve current-day cache semantics but bound any new disk hydration,
+// including the combined decoded gzip base and plain correction overlay.
+// The closed-partition lock remains shared with the retirement worker.
+func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domain.Bar, error) {
+	unlock, err := retention.LockClosed(r.store.root, day.UTC().Truncate(24*time.Hour), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	budget := int64(derivedMaxSourceBytes)
+	return r.store.loadDay(id, tf, day, true, &budget)
 }

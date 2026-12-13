@@ -100,7 +100,7 @@ func (c *currentDayCache) loadLock(key string) *sync.Mutex {
 	return &c.loadLocks[hash%uint32(len(c.loadLocks))]
 }
 
-func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {
+func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time, budget ...*int64) ([]domain.Bar, error) {
 	dayKey := day.UTC().Format("2006-01-02")
 	seriesKey := cacheSeriesKey(instrumentID, timeframe)
 	bars, loaded, fresh, err := s.cachedBarsFresh(dayKey, seriesKey, instrumentID, timeframe, day)
@@ -140,7 +140,7 @@ func (s *Store) loadCurrentDay(instrumentID, timeframe string, day time.Time) ([
 	if err != nil {
 		return nil, err
 	}
-	diskBars, err := s.loadDayDisk(instrumentID, timeframe, day)
+	diskBars, err := s.loadDayDisk(instrumentID, timeframe, day, budget...)
 	if err != nil {
 		return nil, err
 	}

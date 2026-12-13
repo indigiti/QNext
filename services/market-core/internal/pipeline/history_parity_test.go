@@ -143,3 +143,56 @@ func TestSessionCloseFinalDoesNotCountAsIncompleteOnNextSession(t *testing.T) {
 		t.Fatal("complete closing bucket incorrectly counted as missing")
 	}
 }
+
+func TestHistoricalReconstructionScratchResetsBetweenBuckets(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		target string
+		step   time.Duration
+		count  int
+		width  int
+	}{
+		{"5s", "15s", 5 * time.Second, 12, 3},
+		{"1m", "5m", time.Minute, 20, 5},
+	} {
+		bars := historyFixture(tc.source, tc.step, tc.count)
+		for i := range bars {
+			bars[i].Volume = float64(i+1) / 7
+		}
+		bars[tc.width].Quality = domain.QualityDegraded
+		bars[tc.width].Recovered = true
+		bars[tc.width*2].SourceExpiry = "2026-12-08"
+		got, incomplete, err := ReconstructClosedIntraday(bars[0].InstrumentID, tc.target, bars, candle.New("fixture"))
+		if err != nil || incomplete != 1 || len(got) != 3 {
+			t.Fatalf("%s: %v %d %d", tc.target, err, incomplete, len(got))
+		}
+		for i, index := range []int{0, 1, 3} {
+			want, missing, err := ReconstructClosedIntraday(bars[0].InstrumentID, tc.target, bars[index*tc.width:(index+1)*tc.width], candle.New("fixture"))
+			if err != nil || missing != 0 || len(want) != 1 || !historicalBarEqual(got[i], want[0]) {
+				t.Fatalf("%s bucket %d retained prior scratch", tc.target, index)
+			}
+		}
+	}
+}
+
+func BenchmarkReconstructClosedUTC5sDay(b *testing.B) {
+	const id = "OKX:BTC-USDT-SWAP"
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	bars := make([]domain.Bar, 17280)
+	for i := range bars {
+		at := day.Add(time.Duration(i) * 5 * time.Second)
+		price := 100 + float64(i%100)
+		bars[i] = domain.Bar{InstrumentID: id, Timeframe: "5s", OpenTime: at, CloseTime: at.Add(5 * time.Second),
+			Open: price, High: price + 1, Low: price - 1, Close: price, Volume: 0.123,
+			Quality: domain.QualityGood, Final: true, AuthorityProvider: "okx", SourceSequence: uint64(i + 1)}
+	}
+	policy := candle.NewWithUTCInstruments("fixture", map[string]bool{id: true})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got, incomplete, err := ReconstructClosedIntraday(id, "15s", bars, policy)
+		if err != nil || incomplete != 0 || len(got) != 5760 {
+			b.Fatal("full UTC day reconstruction failed")
+		}
+	}
+}
