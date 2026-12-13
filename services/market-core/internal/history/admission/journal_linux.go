@@ -122,7 +122,7 @@ func openJournal(root, canonicalRoot string, capacity int, fixtureSameDevice boo
 	}
 	j := &Journal{root: root, dir: dir, owner: owner, capacity: capacity, next: 1,
 		permanentHistory: retention.PermanentMarketHistory(canonicalRoot),
-		canonicalRoot: canonical, canonicalInfo: canonicalInfo}
+		canonicalRoot:    canonical, canonicalInfo: canonicalInfo}
 	ok := false
 	defer func() {
 		if !ok {
