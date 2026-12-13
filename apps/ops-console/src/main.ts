@@ -110,7 +110,7 @@ root.innerHTML = `
       <div>
         <p class="eyebrow">History inventory</p>
         <h2>Inspect expired data</h2>
-        <p class="muted">Keep protects dates. Where allowed, Remove deletes candles permanently. Recent retained dates require stopped maintenance. Quarantine does not free disk space.</p>
+        <p class="muted">Keep protects dates. Where allowed, Remove deletes candles permanently. Recent retained dates require stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
       </div>
       <label class="storage-symbol-picker">Symbol key
         <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
