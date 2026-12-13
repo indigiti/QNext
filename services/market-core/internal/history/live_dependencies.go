@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
@@ -67,7 +68,7 @@ func reconstructLiveDependency(id, target string, children []domain.Bar, _ *cand
 		return nil, 0, err
 	}
 	first, last := children[0], children[len(children)-1]
-	if err := validateDependencyChildren(id, tf, first.OpenTime, last.CloseTime, step, children); err != nil {
+	if err := validateDependencyChildren(id, tf, first.OpenTime, last.CloseTime, step, children, true); err != nil {
 		return nil, 0, err
 	}
 	bar := domain.Bar{
@@ -81,7 +82,14 @@ func reconstructLiveDependency(id, target string, children []domain.Bar, _ *cand
 	if tf == "5s" {
 		bar.CandleEngineVersion = "candle-rollup-v3-canonical-5s"
 	}
+	knownVolume := ""
 	for _, child := range children {
+		if child.VolumeSource != "" {
+			if knownVolume != "" && child.VolumeSource != knownVolume {
+				return nil, 0, errors.New("mixed live dependency volume units")
+			}
+			knownVolume = child.VolumeSource
+		}
 		if child.AuthorityProvider != first.AuthorityProvider || child.SyntheticVersion != first.SyntheticVersion ||
 			child.SourceExpiry != first.SourceExpiry {
 			return nil, 0, errors.New("mixed live dependency authority")
@@ -104,6 +112,15 @@ func reconstructLiveDependency(id, target string, children []domain.Bar, _ *cand
 			bar.CarryForward = bar.CarryForward || child.CarryForward
 		}
 	}
+	if first.VolumeSource != "" && first.VolumeSource != "FUTURES_PROXY" {
+		same := true
+		for _, child := range children[1:] {
+			same = same && child.VolumeSource == first.VolumeSource && child.VolumeStatus == first.VolumeStatus
+		}
+		if same {
+			bar.VolumeSource, bar.VolumeStatus = first.VolumeSource, first.VolumeStatus
+		}
+	}
 	return []domain.Bar{bar}, 0, nil
 }
 
@@ -114,7 +131,11 @@ func buildLiveDependency(target domain.Bar, children []domain.Bar) (CanonicalDep
 		target.CreatedAt = target.CloseTime
 	}
 	target = fromBar(target).toBar()
-	rebuilt, _, err := reconstructLiveDependency(target.InstrumentID, target.Timeframe, children, nil)
+	normalized := make([]domain.Bar, len(children))
+	for i, child := range children {
+		normalized[i] = liveSourceBar(child)
+	}
+	rebuilt, _, err := reconstructLiveDependency(target.InstrumentID, target.Timeframe, normalized, nil)
 	if err != nil {
 		return CanonicalDependency{}, err
 	}
@@ -224,4 +245,148 @@ func (s *Store) readLiveDependencyDay(id, target string, day time.Time, raw []by
 		latest[bar.Key()] = bar
 	}
 	return latest, nil
+}
+
+type liveReferenceLane struct {
+	info  os.FileInfo
+	close int64
+}
+
+func (p *canonicalOmission) liveReferenceEligible(path string, first domain.Bar) bool {
+	for _, name := range []string{path, path + ".gz"} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	ref, err := os.Lstat(path + ".ref")
+	prior, owned := p.refs[omissionLane{first.InstrumentID, first.Timeframe}]
+	if !owned {
+		return os.IsNotExist(err)
+	}
+	return err == nil && ref.Mode().IsRegular() && sameDerivedFile(ref, prior.info) &&
+		first.OpenTime.UnixMilli() >= prior.close
+}
+
+// Publish the initial reference atomically and sync its directory. Append
+// subsequent compact records under the same durability contract as JSONL.
+// A restart never resumes an unowned proof lane; later finals stay physical.
+func (p *canonicalOmission) appendLiveReference(s *Store, path string, bars []domain.Bar, proofs []CanonicalDependency) (bool, error) {
+	first := bars[0]
+	key := omissionLane{first.InstrumentID, first.Timeframe}
+	prior, owned := p.refs[key]
+	tf, ok := p.resolve(first.Timeframe)
+	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(path, first) {
+		return false, nil
+	}
+	var data []byte
+	if !owned {
+		header, err := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: first.InstrumentID,
+			Day: p.day.Format("2006-01-02"), Source: tf, Target: first.Timeframe})
+		if err != nil {
+			return false, err
+		}
+		data = append(header, '\n')
+	}
+	closeMS := prior.close
+	physicalBytes := 0
+	for i, proof := range proofs {
+		if proof.OpenMS < closeMS {
+			return false, nil
+		}
+		closeMS = proof.CloseMS
+		line, err := json.Marshal(proof)
+		if err != nil {
+			return false, err
+		}
+		data = append(data, line...)
+		data = append(data, '\n')
+		physical, err := json.Marshal(fromBar(bars[i]))
+		if err != nil {
+			return false, err
+		}
+		physicalBytes += len(physical) + 1
+	}
+	// Never create metadata that costs more than the candle it replaces.
+	if len(data) >= physicalBytes {
+		return false, nil
+	}
+	if owned && prior.info.Size()+int64(len(data)) > maxLiveDependencyBytes {
+		return false, nil
+	}
+	source := p.sources[omissionLane{first.InstrumentID, tf}]
+	if source == nil || source.blocked {
+		return false, nil
+	}
+	if !source.synced {
+		root, err := filepath.Abs(s.root)
+		if err != nil {
+			return false, err
+		}
+		sourcePath, err := filepath.Abs(s.dayPath(first.InstrumentID, tf, first.OpenTime))
+		if err != nil {
+			return false, err
+		}
+		if err := syncAdmissionPath(root, sourcePath); err != nil {
+			return false, err
+		}
+		source.synced = true
+	}
+	ref := path + ".ref"
+	if !owned {
+		if err := os.MkdirAll(filepath.Dir(ref), 0750); err != nil {
+			return false, err
+		}
+		temp, err := os.CreateTemp(filepath.Dir(ref), ".dependency-")
+		if err != nil {
+			return false, err
+		}
+		defer os.Remove(temp.Name())
+		n, err := temp.Write(data)
+		if err == nil && n != len(data) {
+			err = io.ErrShortWrite
+		}
+		if err == nil {
+			err = temp.Chmod(0640)
+		}
+		if err == nil {
+			err = temp.Sync()
+		}
+		if err := errors.Join(err, temp.Close()); err != nil {
+			return false, err
+		}
+		if err := os.Link(temp.Name(), ref); err != nil {
+			return false, err
+		}
+		root, err := filepath.Abs(s.root)
+		if err != nil {
+			return false, err
+		}
+		absolute, err := filepath.Abs(ref)
+		if err != nil {
+			return false, err
+		}
+		if err := syncAdmissionPath(root, absolute); err != nil {
+			return false, err
+		}
+	} else {
+		file, err := os.OpenFile(ref, os.O_RDWR|os.O_APPEND, 0640)
+		if err != nil {
+			return false, err
+		}
+		info, err := file.Stat()
+		if err != nil || !sameDerivedFile(info, prior.info) {
+			_ = file.Close()
+			return false, errors.New("live dependency reference changed before append")
+		}
+		err = errors.Join(appendHistoryRecords(file, data, file.Write), file.Close())
+		if err != nil {
+			return false, err
+		}
+	}
+	info, err := os.Lstat(ref)
+	if err != nil {
+		return false, err
+	}
+	p.refs[key] = liveReferenceLane{info: info, close: closeMS}
+	return true, nil
 }

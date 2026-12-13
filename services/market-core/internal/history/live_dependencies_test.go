@@ -90,3 +90,53 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 		t.Fatal("torn dependency reference silently accepted")
 	}
 }
+
+func TestPermanentLiveOmissionPublishesProofBeforeAcknowledgement(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	store := New(filepath.Join(root, "storage"))
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+	if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+		pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+		t.Fatal(err)
+	}
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) != 375 {
+		t.Fatal("source fixture", err)
+	}
+	targets, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[365:], candle.New("fixture"))
+	if err != nil || incomplete != 0 || len(targets) != 2 {
+		t.Fatal("target fixture", err)
+	}
+	// The first compact proof may include the header; subsequent proof
+	// records should continue the same durable lane.
+	for _, bar := range targets {
+		if err := store.AppendBar(bar); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("parity-proven target was physically duplicated", err)
+	}
+	if store.VerifiedCanonicalOmissionStats().Omitted != 2 {
+		t.Fatal("missing omission accounting")
+	}
+	got, err := store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != 2 || got[0] != fromBar(targets[0]).toBar() {
+		t.Fatal("current reader did not resolve durable proof", err)
+	}
+	store = New(store.root)
+	got, err = store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != 2 || got[1] != fromBar(targets[1]).toBar() {
+		t.Fatal("restart did not recover compact finals", err)
+	}
+}

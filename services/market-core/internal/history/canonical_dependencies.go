@@ -134,7 +134,7 @@ func (s *Store) BuildCanonicalDependencyDay(id, target string, day time.Time, re
 	return out, nil
 }
 
-func validateDependencyChildren(id, tf string, open, closeAt time.Time, step time.Duration, children []domain.Bar) error {
+func validateDependencyChildren(id, tf string, open, closeAt time.Time, step time.Duration, children []domain.Bar, allowObservedVolume ...bool) error {
 	width := closeAt.Sub(open)
 	if width <= 0 || width%step != 0 || len(children) != int(width/step) || len(children) == 0 || len(children) > 256 {
 		return errors.New("incomplete canonical dependency bucket")
@@ -143,7 +143,7 @@ func validateDependencyChildren(id, tf string, open, closeAt time.Time, step tim
 		if bar.InstrumentID != id || bar.Timeframe != tf || !bar.Final ||
 			!bar.OpenTime.Equal(open.Add(time.Duration(i)*step)) || !bar.CloseTime.Equal(bar.OpenTime.Add(step)) ||
 			(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) ||
-			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY") {
+			(bar.VolumeSource != "" && bar.VolumeSource != "FUTURES_PROXY" && !(len(allowObservedVolume) > 0 && allowObservedVolume[0])) {
 			return errors.New("invalid canonical dependency child")
 		}
 	}
@@ -224,7 +224,7 @@ func (s *Store) resolveCanonicalDependencyDay(proof CanonicalDependencyDay, reso
 			}
 			children[i] = child
 		}
-		if err := validateDependencyChildren(proof.Instrument, tf, time.UnixMilli(b.OpenMS), time.UnixMilli(b.CloseMS), step, children); err != nil {
+		if err := validateDependencyChildren(proof.Instrument, tf, time.UnixMilli(b.OpenMS), time.UnixMilli(b.CloseMS), step, children, live); err != nil {
 			return nil, err
 		}
 		digest, err := HistoryBarsDigest(children)
