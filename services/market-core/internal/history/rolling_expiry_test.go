@@ -71,7 +71,7 @@ func TestPermanentMarketHistoryProtectsAllWriteEntrypoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"candle-expiry-30d-enabled": rollingExpiryConfirmation,
+		"candle-expiry-30d-enabled":   rollingExpiryConfirmation,
 		"canonical-candles-permanent": "",
 	} {
 		if err := os.WriteFile(filepath.Join(config, name), []byte(value), 0640); err != nil {

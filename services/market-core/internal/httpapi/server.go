@@ -384,7 +384,11 @@ func (s *Server) bars(w http.ResponseWriter, r *http.Request) {
 			replaced := false
 			for i := range bars {
 				if bars[i].OpenTime.Equal(live.OpenTime) {
-					bars[i] = live
+					// A stale broker snapshot must not hide a durable repair
+					// or turn a finalized historical candle back into a forming one.
+					if live.Revision >= bars[i].Revision && (!bars[i].Final || live.Final) {
+						bars[i] = live
+					}
 					replaced = true
 					break
 				}

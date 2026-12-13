@@ -25,3 +25,5 @@ EA03: add explicit host policy marker config/canonical-candles-permanent. Presen
 EA07: stream the validated SYN+ source journal into private candidate pipeline state instead of retaining the full snapshot slice. Preserve duplicate validation, cutoff, quality, exact OHLC, volume and preflight-before-write behavior. Restart refuses conflicting explicit synthetic versions. This reduces retained snapshot memory, but is not a durable checkpoint or bounded suffix replay; those remain mandatory.
 
 EA09: async admission and retry use the same Store expiration rule as synchronous recovery, including legacy rolling-expiry markers, so a permanently expired queue item is not retried forever. Independent device-backed durable failure isolation is still unactivated and requires deployment verification. No production data removed.
+
+EA02 authority fix: chart history no longer replaces a durable higher-revision candle with a stale broker snapshot or reopens an already-finalized candle using a forming update. Tests cover lower/equal/higher revision and finality. Durable canonical dependency tracking and correction fallback remain open.
