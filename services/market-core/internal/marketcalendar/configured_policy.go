@@ -34,6 +34,13 @@ type PolicyConfig struct {
 
 var activePolicy atomic.Pointer[PolicyConfig]
 
+type policyFingerprintEntry struct {
+	policy *PolicyConfig
+	value  string
+}
+
+var policyFingerprintCache atomic.Pointer[policyFingerprintEntry]
+
 // ValidatePolicy rejects attempts to rewrite the built-in historical regimes.
 // This first version changes only the 15:xx non-expiring derivative close.
 func ValidatePolicy(config PolicyConfig) error {
@@ -102,12 +109,18 @@ func PolicyVersion() string {
 // PolicyFingerprint binds recovery evidence to the complete immutable
 // calendar configuration rather than an operator-selected version label.
 func PolicyFingerprint() string {
-	raw, err := json.Marshal(activePolicy.Load())
+	config := activePolicy.Load()
+	if cached := policyFingerprintCache.Load(); cached != nil && cached.policy == config {
+		return cached.value
+	}
+	raw, err := json.Marshal(config)
 	if err != nil {
 		return ""
 	}
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	value := hex.EncodeToString(sum[:])
+	policyFingerprintCache.Store(&policyFingerprintEntry{policy: config, value: value})
+	return value
 }
 
 // LoadOptionalPolicy loads a private runtime policy; a missing file keeps the

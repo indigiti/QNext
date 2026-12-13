@@ -11,7 +11,8 @@ import (
 )
 
 type admissionWatermark struct {
-	info os.FileInfo
+	info derivedSourceIdentity
+	ref  os.FileInfo
 	high time.Time
 }
 
@@ -20,8 +21,21 @@ type admissionWatermark struct {
 // During explicitly enabled live admission, the Store serializes ordinary
 // synchronous writers and replay. External writers remain prohibited.
 func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
-	if s == nil || s.root == "" || s.omission != nil {
-		return errors.New("durable admission replay requires an ordinary history store")
+	return s.commitAdmissionBar(bar, false)
+}
+
+// CommitAdmissionBarOffline requires the exclusive storage maintenance
+// lock and stopped producers. Avoid taking a nested shared retention lock.
+func (s *Store) CommitAdmissionBarOffline(bar domain.Bar) error {
+	return s.commitAdmissionBar(bar, true)
+}
+
+func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
+	if s == nil || s.root == "" || (s.omission != nil && !s.omission.permanent) {
+		return errors.New("durable admission replay requires permanent proof-backed or physical history")
+	}
+	if offlineLocked && (s.admission != nil || s.omission != nil) {
+		return errors.New("offline replay requires stopped ordinary store")
 	}
 	if s.admission != nil {
 		s.admissionMu.Lock()
@@ -48,12 +62,6 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 	if err != nil {
 		return err
 	}
-	// Archived or retired bases require their separate repair contract.
-	for _, suffix := range []string{".gz", ".ref"} {
-		if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) {
-			return errors.New("durable admission replay does not modify archived partitions")
-		}
-	}
 	// Reject unsafe existing directory components before creating anything.
 	for dir := filepath.Dir(path); dir != root; dir = filepath.Dir(dir) {
 		if dir == filepath.Dir(dir) {
@@ -67,19 +75,14 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 			return errors.New("unsafe admission replay directory")
 		}
 	}
-	info, err := os.Lstat(path)
-	if err == nil && !info.Mode().IsRegular() {
-		return errors.New("unsafe admission replay file")
-	} else if err != nil && !os.IsNotExist(err) {
+	info, ref, err := admissionPartitionIdentity(path)
+	if err != nil {
 		return err
 	}
 	at := bar.OpenTime.UTC().Truncate(time.Millisecond)
 	known, cached := s.admissionWatermarks[path]
-	cached = cached && sameDerivedFile(known.info, info)
+	cached = cached && known.info.equal(info) && sameDerivedFile(known.ref, ref)
 	high := known.high
-	// A proven high-water mark plus an unchanged inode/size/mtime lets new
-	// chronological finals avoid a full day scan. Older corrections and
-	// externally modified files always use the exact durable record scan.
 	var existing domain.Bar
 	var found bool
 	if !cached || !at.After(high) {
@@ -89,13 +92,31 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 			from, to = time.Time{}, time.Time{}
 			high = time.Time{}
 		}
+		// Validate compact base evidence before merging its physical
+		// correction overlay. Never acknowledge a missing or corrupt base.
+		var base map[string]domain.Bar
+		if ref != nil {
+			base, err = s.readRetiredDay(bar.InstrumentID, bar.Timeframe, at.Truncate(24*time.Hour), path)
+			if err != nil {
+				return err
+			}
+		}
 		budget := int64(128 * 1024 * 1024)
 		latest, err := s.scanDayDiskWindow(path, from, to, &budget)
 		if err != nil {
 			return err
 		}
+		if base != nil {
+			for key, candidate := range latest {
+				if old, ok := base[key]; !ok || candidate.Revision >= old.Revision {
+					base[key] = candidate
+				}
+			}
+			latest = base
+		}
 		for key, candidate := range latest {
-			if candidate.InstrumentID != bar.InstrumentID || candidate.Timeframe != bar.Timeframe {
+			if candidate.InstrumentID != bar.InstrumentID || candidate.Timeframe != bar.Timeframe ||
+				!candidate.Final || !candidate.OpenTime.UTC().Truncate(24*time.Hour).Equal(at.Truncate(24*time.Hour)) {
 				return errors.New("conflicting admission replay identity")
 			}
 			if full && candidate.OpenTime.After(high) {
@@ -105,8 +126,8 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 				existing, found = candidate, true
 			}
 		}
-		after, err := os.Lstat(path)
-		if err != nil && !os.IsNotExist(err) || !sameDerivedFile(info, after) {
+		after, afterRef, err := admissionPartitionIdentity(path)
+		if err != nil || !info.equal(after) || !sameDerivedFile(ref, afterRef) {
 			return errors.New("admission partition changed during verification")
 		}
 	}
@@ -124,24 +145,42 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 		}
 	}
 	if appendRecord {
-		if err := s.appendBarDisk(bar); err != nil {
+		var err error
+		if offlineLocked {
+			err = s.appendPhysicalBatchWithLock([]domain.Bar{bar}, true)
+		} else {
+			err = s.appendBarDisk(bar)
+		}
+		if err != nil {
 			return err
 		}
 	}
-	// The append itself fsyncs the file. An unchanged, previously synced
-	// partition needs no repeat ancestor sync on every chronological bar.
-	if !cached {
-		if err := syncAdmissionPath(root, path); err != nil {
-			return err
+	after, afterRef, err := admissionPartitionIdentity(path)
+	if err != nil || (after.plain == nil && after.compressed == nil && afterRef == nil) {
+		return errors.New("admission commit has no durable partition")
+	}
+	// A newly created overlay or reference requires ancestor fsync even
+	// if another representation of the same partition was already synced.
+	for _, item := range []struct {
+		name          string
+		before, after os.FileInfo
+	}{
+		{path, info.plain, after.plain},
+		{path + ".gz", info.compressed, after.compressed},
+		{path + ".ref", ref, afterRef},
+	} {
+		if item.before != nil && (item.after == nil || !os.SameFile(item.before, item.after)) {
+			return errors.New("admission partition identity changed")
+		}
+		if item.after != nil && (!cached || item.before == nil) {
+			if err := syncAdmissionPath(root, item.name); err != nil {
+				return err
+			}
 		}
 	}
 	if s.admission != nil {
 		if err := s.admission.VerifyCanonical(); err != nil {
 			return err
-		}
-		after, err := os.Lstat(path)
-		if err != nil || !after.Mode().IsRegular() || (cached && !os.SameFile(info, after)) {
-			return errors.New("admission partition identity changed")
 		}
 		if at.After(high) {
 			high = at
@@ -149,7 +188,7 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 		if len(s.admissionWatermarks) >= 64 {
 			clear(s.admissionWatermarks)
 		}
-		s.admissionWatermarks[path] = admissionWatermark{info: after, high: high}
+		s.admissionWatermarks[path] = admissionWatermark{info: after, ref: afterRef, high: high}
 	}
 	if appendRecord {
 		s.observeAcceptedBar(bar)
@@ -178,4 +217,25 @@ func syncAdmissionPath(root, path string) error {
 		}
 		path = parent
 	}
+}
+
+func admissionPartitionIdentity(path string) (derivedSourceIdentity, os.FileInfo, error) {
+	var identity derivedSourceIdentity
+	var ref os.FileInfo
+	for _, item := range []struct {
+		name string
+		info *os.FileInfo
+	}{
+		{path, &identity.plain}, {path + ".gz", &identity.compressed}, {path + ".ref", &ref},
+	} {
+		info, err := os.Lstat(item.name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return derivedSourceIdentity{}, nil, errors.New("unsafe admission replay partition")
+		}
+		*item.info = info
+	}
+	return identity, ref, nil
 }

@@ -1,10 +1,12 @@
 package history
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,6 +52,15 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	if err := os.WriteFile(path+".ref", raw, 0640); err != nil {
 		t.Fatal(err)
 	}
+	// A crash after compact publication and before journal acknowledgement
+	// must not duplicate a target or lose a later physical correction.
+	replayed := targets[0]
+	if err := store.CommitAdmissionBar(replayed); err != nil {
+		t.Fatal("replay compact base", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("compact replay duplicated the original candle", err)
+	}
 	// Duplicate source retries may have different persistence timestamps.
 	retry := source[0]
 	retry.CreatedAt = retry.CreatedAt.Add(time.Second)
@@ -76,8 +87,14 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	target.Revision++
 	target.Corrected = true
 	target.Volume += 100
-	if err := store.AppendBar(target); err != nil {
+	if err := store.CommitAdmissionBar(target); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.CommitAdmissionBar(target); err != nil {
+		t.Fatal("retry physical correction", err)
+	}
+	if err := store.CommitAdmissionBar(replayed); err != nil {
+		t.Fatal("older compact replay", err)
 	}
 	got, err = store.LoadDay(derivedFixtureID, "5m", day)
 	if err != nil || len(got) != len(targets) || got[0].Revision != 1 || got[0].Volume != target.Volume {
@@ -88,6 +105,9 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	}
 	if _, err := store.LoadDay(derivedFixtureID, "5m", day); err == nil {
 		t.Fatal("torn dependency reference silently accepted")
+	}
+	if err := store.CommitAdmissionBar(target); err == nil {
+		t.Fatal("corrupt compact base acknowledged")
 	}
 }
 
@@ -138,5 +158,152 @@ func TestPermanentLiveOmissionPublishesProofBeforeAcknowledgement(t *testing.T) 
 	got, err = store.LoadDay(derivedFixtureID, "5m", day)
 	if err != nil || len(got) != 2 || got[1] != fromBar(targets[1]).toBar() {
 		t.Fatal("restart did not recover compact finals", err)
+	}
+}
+
+func TestMaterializeLiveReferencePreservesPhysicalCorrections(t *testing.T) {
+	root := t.TempDir()
+	store := New(root)
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source, candle.New("fixture"))
+	if err != nil || len(targets) < 2 {
+		t.Fatal("fixture", err)
+	}
+	header, _ := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: derivedFixtureID,
+		Day: day.Format("2006-01-02"), Source: "1m", Target: "5m"})
+	raw := append(header, '\n')
+	for i, bar := range targets[:2] {
+		proof, err := buildLiveDependency(bar, source[i*5:(i+1)*5])
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _ := json.Marshal(proof)
+		raw = append(raw, line...)
+		raw = append(raw, '\n')
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".ref", raw, 0640); err != nil {
+		t.Fatal(err)
+	}
+	corrected := targets[0]
+	corrected.Revision++
+	corrected.Corrected = true
+	corrected.Volume += 100
+	if err := store.AppendBar(corrected); err != nil {
+		t.Fatal(err)
+	}
+	want, err := store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := store.MaterializeLiveReference(derivedFixtureID, "5m", day)
+	if err != nil || count != 1 {
+		t.Fatalf("materialization: %d %v", count, err)
+	}
+	if _, err := os.Stat(path + ".ref"); !os.IsNotExist(err) {
+		t.Fatal("live reference still active", err)
+	}
+	backup, err := os.ReadFile(path + ".ref.rollback")
+	if err != nil || string(backup) != string(raw) {
+		t.Fatal("original reference evidence lost", err)
+	}
+	got, err := New(root).LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || !reflect.DeepEqual(want, got) {
+		t.Fatalf("rollback physical parity failed: %v", err)
+	}
+}
+
+type fixtureLiveInbox struct {
+	mu   sync.Mutex
+	bars []domain.Bar
+}
+
+func (f *fixtureLiveInbox) Admit(bar domain.Bar) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bars = append(f.bars, bar)
+	return nil
+}
+
+func (f *fixtureLiveInbox) Pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.bars)
+}
+
+func (f *fixtureLiveInbox) ReplayOneStrict(apply func(domain.Bar) error) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bars) == 0 {
+		return false, nil
+	}
+	if err := apply(f.bars[0]); err != nil {
+		return false, err
+	}
+	f.bars = f.bars[1:]
+	return true, nil
+}
+
+func (*fixtureLiveInbox) VerifyCanonical() error { return nil }
+func (*fixtureLiveInbox) Close() error           { return nil }
+
+func TestCombinedLiveAdmissionAndCanonicalDependencyOmission(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	store := New(filepath.Join(root, "storage"))
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+	if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+		pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+		t.Fatal(err)
+	}
+	inbox := &fixtureLiveInbox{}
+	if err := store.EnableLiveAdmission(inbox); err != nil {
+		t.Fatal(err)
+	}
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[365:], candle.New("fixture"))
+	if err != nil || len(targets) != 2 {
+		t.Fatal("fixture", err)
+	}
+	for _, target := range targets {
+		if err := store.AppendBarAsync(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := store.CloseAsync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if inbox.Pending() != 0 || store.VerifiedCanonicalOmissionStats().Omitted != 2 {
+		t.Fatal("combined writer did not acknowledge compact finals")
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("combined writer duplicated compact finals")
+	}
+	reopened := New(store.root)
+	got, err := reopened.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != len(targets) {
+		t.Fatal("combined restart parity", err)
 	}
 }

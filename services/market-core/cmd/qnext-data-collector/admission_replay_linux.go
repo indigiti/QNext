@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/history"
 	"github.com/indigiti/QNext/services/market-core/internal/history/admission"
@@ -22,35 +23,12 @@ func admissionReplayCLI(args []string, out io.Writer) error {
 		return errors.New("usage: --replay-admission PRIVATE_ROOT JOURNAL_ROOT --offline-confirmed")
 	}
 	root := args[0]
-	run := filepath.Join(root, "run")
-	for _, dir := range []string{root, run, filepath.Join(root, "storage")} {
-		real, err := filepath.EvalSymlinks(dir)
-		if err != nil || real != dir || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
-			return errors.New("recovery requires real absolute private directories")
-		}
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			return errors.New("recovery directory unavailable")
-		}
-	}
-	if err := verifyAdmissionStopped(run); err != nil {
-		return err
-	}
-	// Same stable lock used by the closed-day retirement/restore workers.
-	lock, err := os.OpenFile(filepath.Join(run, "storage-days.lock"),
-		os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
+	lock, err := lockOfflineHistory(root)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-		return errors.New("unsafe storage maintenance lock")
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.New("storage maintenance already active")
-	}
-	if err := verifyAdmissionStopped(run); err != nil {
-		return err
-	}
+	run := filepath.Join(root, "run")
 	storage := filepath.Join(root, "storage")
 	journal, err := admission.Open(args[1], storage, 4096)
 	if err != nil {
@@ -65,7 +43,7 @@ func admissionReplayCLI(args []string, out io.Writer) error {
 			break
 		}
 		var ok bool
-		ok, failure = journal.ReplayOneStrict(store.CommitAdmissionBar)
+		ok, failure = journal.ReplayOneStrict(store.CommitAdmissionBarOffline)
 		if failure != nil {
 			break
 		}
@@ -84,6 +62,66 @@ func admissionReplayCLI(args []string, out io.Writer) error {
 		report["error"] = failure.Error()
 	}
 	return errors.Join(failure, json.NewEncoder(out).Encode(report))
+}
+
+func lockOfflineHistory(root string) (*os.File, error) {
+	run := filepath.Join(root, "run")
+	for _, dir := range []string{root, run, filepath.Join(root, "storage")} {
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil || real != dir || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
+			return nil, errors.New("recovery requires real absolute private directories")
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return nil, errors.New("recovery directory unavailable")
+		}
+	}
+	if err := verifyAdmissionStopped(run); err != nil {
+		return nil, err
+	}
+	// Same stable lock used by the closed-day retirement/restore workers.
+	lock, err := os.OpenFile(filepath.Join(run, "storage-days.lock"),
+		os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0640)
+	if err != nil {
+		return nil, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = lock.Close()
+		}
+	}()
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, errors.New("unsafe storage maintenance lock")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.New("storage maintenance already active")
+	}
+	if err := verifyAdmissionStopped(run); err != nil {
+		return nil, err
+	}
+	keep = true
+	return lock, nil
+}
+
+func materializeReferenceCLI(args []string, out io.Writer) error {
+	if len(args) != 5 || args[4] != "--offline-confirmed" {
+		return errors.New("usage: --materialize-live-reference PRIVATE_ROOT INSTRUMENT TIMEFRAME YYYY-MM-DD --offline-confirmed")
+	}
+	day, err := time.Parse("2006-01-02", args[3])
+	if err != nil {
+		return err
+	}
+	lock, err := lockOfflineHistory(args[0])
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	store := history.New(filepath.Join(args[0], "storage"))
+	count, err := store.MaterializeLiveReference(args[1], args[2], day)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{"state": "COMPLETE", "materialized": count, "instrument": args[1], "timeframe": args[2], "day": args[3]})
 }
 
 // Managed lifecycle checks are repeated between records. The offline flag
