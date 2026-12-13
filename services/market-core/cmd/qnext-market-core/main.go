@@ -108,12 +108,9 @@ func main() {
 		if err != nil {
 			log.Fatalf("load QNext market config: %v", err)
 		}
-		if os.Getenv("QNEXT_CANONICAL_RECORDING_PROFILE") == "1" {
-			loaded, err = loaded.WithCanonicalRecordingProfile()
-			if err != nil {
-				log.Fatalf("canonical recording profile: %v", err)
-			}
-			log.Printf("canonical recording profile enabled for configured Indian live instruments; explicit 1s exclusions retained")
+		loaded, err = loaded.WithStorageRecordingProfile(storageRoot, os.Getenv("QNEXT_CANONICAL_RECORDING_PROFILE") == "1")
+		if err != nil {
+			log.Fatalf("canonical recording profile: %v", err)
 		}
 		config = &loaded
 		policyPath := filepath.Join(filepath.Dir(configPath), "session-policy.json")

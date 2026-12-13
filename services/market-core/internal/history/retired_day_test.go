@@ -207,3 +207,41 @@ func TestRetiredDependenciesPreserveOriginalAndBackupFallback(t *testing.T) {
 		t.Fatal("missing revision history must fall back to original archive")
 	}
 }
+
+func TestRetiredArchiveRejectsDifferentPartition(t *testing.T) {
+	store, day, _, _, _ := retiredFixture(t)
+	original := store.dayPath(derivedFixtureID, "5m", day)
+	other := store.dayPath(derivedFixtureID, "3m", day)
+	raw, err := os.ReadFile(original + ".ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveRoot := filepath.Join(filepath.Dir(store.root), "backup", "market")
+	relative, err := filepath.Rel(filepath.Join(store.root, "market"), original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := os.ReadFile(filepath.Join(archiveRoot, relative+".gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err = filepath.Rel(filepath.Join(store.root, "market"), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(archiveRoot, relative+".gz")
+	for _, dir := range []string{filepath.Dir(other), filepath.Dir(archive)} {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(other+".ref", raw, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, packed, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadDay(derivedFixtureID, "3m", day); err == nil {
+		t.Fatal("verified archive from wrong timeframe was accepted")
+	}
+}

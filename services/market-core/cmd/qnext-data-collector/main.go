@@ -146,7 +146,6 @@ func main() {
 }
 
 func configuredMarket() (marketconfig.MarketConfig, []string, error) {
-	markets := marketconfig.DefaultMarkets()
 	timeframes := marketconfig.DefaultEnabledTimeframes()
 	var recording marketconfig.Config
 	if path := strings.TrimSpace(os.Getenv("QNEXT_MARKET_CONFIG")); path != "" {
@@ -154,10 +153,16 @@ func configuredMarket() (marketconfig.MarketConfig, []string, error) {
 		if err != nil {
 			return marketconfig.MarketConfig{}, nil, err
 		}
-		markets = config.EffectiveMarkets()
-		timeframes = append([]string(nil), config.Timeframes...)
 		recording = config
+	} else {
+		recording.Timeframes = timeframes
 	}
+	recording, err := recording.WithStorageRecordingProfile(env("QNEXT_STORAGE_ROOT", "./storage"), os.Getenv("QNEXT_CANONICAL_RECORDING_PROFILE") == "1")
+	if err != nil {
+		return marketconfig.MarketConfig{}, nil, err
+	}
+	markets := recording.EffectiveMarkets()
+	timeframes = recording.Timeframes
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	for _, market := range markets {
 		if strings.ToUpper(strings.TrimSpace(market.Symbol)) == target {

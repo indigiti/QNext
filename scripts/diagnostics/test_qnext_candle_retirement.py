@@ -28,6 +28,34 @@ class CandleRetirementTests(unittest.TestCase):
         self.h = retirement.helpers()
         self.audit = {"retire_eligible": True, "bars_sha256": "a"*64, "canonical_exact": False}
 
+    def test_activate_permanent_history_requires_stopped_runtime_and_is_idempotent(self):
+        marker = self.root / "config/canonical-candles-permanent"
+        with self.assertRaises(ValueError):
+            retirement.activate_permanent_history(self.root, self.h, False)
+        desired = self.root / "run/desired-state"
+        desired.write_text("running")
+        with self.assertRaises(ValueError):
+            retirement.activate_permanent_history(self.root, self.h, True)
+        desired.write_text("stopped")
+        pid = self.root / "run/market-core.pid"
+        pid.write_text(str(os.getpid()))
+        with self.assertRaises(ValueError):
+            retirement.activate_permanent_history(self.root, self.h, True)
+        pid.unlink()
+        self.assertFalse(marker.exists())
+        result = retirement.activate_permanent_history(self.root, self.h, True)
+        self.assertEqual(result["state"], "PROTECTED")
+        self.assertTrue(result["restart_required"])
+        self.assertFalse(result["write_omission"])
+        self.assertTrue(retirement.permanent_market_history(self.root))
+        self.assertEqual(marker.read_bytes(), b"PERMANENT CANONICAL HISTORY/1\n")
+        self.assertEqual(retirement.activate_permanent_history(self.root, self.h, True)["state"], "ALREADY_PROTECTED")
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_permanent_history_permission_failure_holds_cleanup(self):
+        with patch.object(Path, "lstat", side_effect=PermissionError("fixture")):
+            self.assertTrue(retirement.permanent_market_history(self.root))
+
     def test_parity_and_backup_gate_then_restore_with_overlay(self):
         with patch.object(retirement, "certify", return_value={"retire_eligible": False}):
             report = retirement.sweep(self.root, "fixture", self.now, "", self.h)

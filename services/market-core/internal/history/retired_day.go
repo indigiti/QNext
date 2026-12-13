@@ -149,8 +149,17 @@ func (s *Store) readRetiredDay(id, target string, day time.Time, path string) (m
 	}
 	hash := sha256.New()
 	latest := make(map[string]domain.Bar)
-	if err := scanHistoryFile(io.TeeReader(file, hash), true, latest); err != nil {
+	// The offline retirement worker certifies at most 32 MiB decoded.
+	// Apply the same bound on every recovery, including hostile gzip expansion.
+	budget := int64(derivedMaxSourceBytes)
+	if err := scanHistoryFileWindow(io.TeeReader(file, hash), true, latest, time.Time{}, time.Time{}, &budget); err != nil {
 		return nil, fmt.Errorf("decode retired history: %w", err)
+	}
+	for _, bar := range latest {
+		if bar.InstrumentID != id || bar.Timeframe != target || !bar.Final ||
+			!bar.OpenTime.UTC().Truncate(24*time.Hour).Equal(day.UTC().Truncate(24*time.Hour)) {
+			return nil, errors.New("retired history partition identity mismatch")
+		}
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != ref.SHA256 {
 		return nil, errors.New("retired history archive checksum mismatch")
