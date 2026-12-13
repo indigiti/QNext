@@ -361,3 +361,61 @@ func TestPermanentOmissionAdoptsVerifiedExistingSourceAndReference(t *testing.T)
 		t.Fatalf("resumed reference parity failed: %v", err)
 	}
 }
+
+func TestHistoricalDependencySourceProtectedAfterOmissionDisabled(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	store := New(filepath.Join(root, "storage"))
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[:5], candle.New("fixture"))
+	if err != nil || len(targets) != 1 {
+		t.Fatal("target fixture", err)
+	}
+	proof, err := buildLiveDependency(targets[0], source[:5])
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: derivedFixtureID,
+		Day: day.Format("2006-01-02"), Source: "1m", Target: "5m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".ref", append(append(append(header, '\n'), line...), '\n'), 0640); err != nil {
+		t.Fatal(err)
+	}
+	store = New(store.root)
+	store.cache.now = func() time.Time { return day.AddDate(0, 0, 1) }
+	bad := source[0]
+	bad.Volume++
+	if err := store.AppendBar(bad); err == nil {
+		t.Fatal("historical dependency source revision overwritten")
+	}
+	bad.Revision++
+	bad.Corrected = true
+	if err := store.AppendBar(bad); err != nil {
+		t.Fatal("new historical source revision rejected", err)
+	}
+	got, err := store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != 1 || got[0] != fromBar(targets[0]).toBar() {
+		t.Fatal("historical dependency was invalidated", err)
+	}
+}

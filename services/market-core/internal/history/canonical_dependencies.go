@@ -256,6 +256,12 @@ func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]ui
 	lock := s.diskLock(path)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.readDependencyRevisionsLocked(path, id, tf, wanted, live)
+}
+
+// Caller holds the source stripe for both verification and the subsequent
+// append; older compact dependencies must survive repairs and flag rollback.
+func (s *Store) readDependencyRevisionsLocked(path, id, tf string, wanted map[int64]uint32, live bool) (map[int64]domain.Bar, error) {
 	found := make(map[int64]domain.Bar, len(wanted))
 	budget := int64(derivedMaxSourceBytes)
 	for _, compressed := range []bool{true, false} {
@@ -326,4 +332,64 @@ func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]ui
 		}
 	}
 	return found, nil
+}
+
+// protectExistingDependencySourceLocked checks historical or unscoped source
+// writes, including after omission has been disabled. Current scoped writes
+// already use the serialized proof-lane contract. Keep exact older source
+// revisions reconstructible; a correction must use a higher revision.
+func (s *Store) protectExistingDependencySourceLocked(path string, bars []domain.Bar) error {
+	first := bars[0]
+	if !s.permanentHistory || (first.Timeframe != "5s" && first.Timeframe != "1m") || s.omissionScoped(first) {
+		return nil
+	}
+	targets := []string{"10s", "15s", "30s", "45s"}
+	if first.Timeframe == "1m" {
+		targets = []string{"2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h"}
+	}
+	protected := false
+	for _, target := range targets {
+		ref := s.dayPath(first.InstrumentID, target, first.OpenTime) + ".ref"
+		if _, err := os.Lstat(ref); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		protected = true
+		break
+	}
+	if !protected {
+		return nil
+	}
+	// A repair batch can contain several revisions of one open time.
+	// Group checks by revision so each group needs only one bounded scan.
+	grouped := make(map[uint32]map[int64]uint32)
+	payloads := make(map[uint32]map[int64]domain.Bar)
+	for _, bar := range bars {
+		if bar.InstrumentID != first.InstrumentID || bar.Timeframe != first.Timeframe {
+			return errors.New("canonical source repair identity mismatch")
+		}
+		at := bar.OpenTime.UnixMilli()
+		if grouped[bar.Revision] == nil {
+			grouped[bar.Revision] = make(map[int64]uint32)
+			payloads[bar.Revision] = make(map[int64]domain.Bar)
+		}
+		if old, ok := payloads[bar.Revision][at]; ok && liveSourceBar(old) != liveSourceBar(bar) {
+			return errors.New("conflicting historical canonical revision in batch")
+		}
+		grouped[bar.Revision][at] = bar.Revision
+		payloads[bar.Revision][at] = bar
+	}
+	for rev, wanted := range grouped {
+		found, err := s.readDependencyRevisionsLocked(path, first.InstrumentID, first.Timeframe, wanted, true)
+		if err != nil {
+			return err
+		}
+		for at, old := range found {
+			if liveSourceBar(old) != liveSourceBar(payloads[rev][at]) {
+				return errors.New("conflicting historical canonical dependency revision")
+			}
+		}
+	}
+	return nil
 }
