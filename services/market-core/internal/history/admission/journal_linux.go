@@ -55,6 +55,8 @@ type Journal struct {
 	failed           error
 	closed           bool
 	permanentHistory bool
+	canonicalRoot    string
+	canonicalInfo    os.FileInfo
 }
 
 // Open requires two existing, non-overlapping, real directories on different
@@ -119,7 +121,8 @@ func openJournal(root, canonicalRoot string, capacity int, fixtureSameDevice boo
 		return nil, err
 	}
 	j := &Journal{root: root, dir: dir, owner: owner, capacity: capacity, next: 1,
-		permanentHistory: retention.PermanentMarketHistory(canonicalRoot)}
+		permanentHistory: retention.PermanentMarketHistory(canonicalRoot),
+		canonicalRoot: canonical, canonicalInfo: canonicalInfo}
 	ok := false
 	defer func() {
 		if !ok {
@@ -166,11 +169,52 @@ func openJournal(root, canonicalRoot string, capacity int, fixtureSameDevice boo
 	if j.next == 0 {
 		return nil, errors.New("journal sequence exhausted")
 	}
+	if err := j.bindCanonicalRoot(); err != nil {
+		return nil, err
+	}
 	if err := dir.Sync(); err != nil {
 		return nil, err
 	}
 	ok = true
 	return j, nil
+}
+
+// Bind the existing stable owner inode to the canonical destination before
+// acknowledging any new records. An unbound legacy nonempty journal cannot
+// prove its destination; preserve it for explicit offline recovery.
+func (j *Journal) bindCanonicalRoot() error {
+	want := fmt.Sprintf("QNEXT.ADMISSION.ROOT/1\n%s\n%d\n", j.canonicalRoot, j.canonicalInfo.Sys().(*syscall.Stat_t).Ino)
+	raw, err := io.ReadAll(io.LimitReader(j.owner, 8193))
+	if err != nil || len(raw) > 8192 || len(want) > 8192 {
+		return errors.New("invalid journal destination binding")
+	}
+	if len(raw) != 0 {
+		if string(raw) != want {
+			return errors.New("journal canonical destination mismatch")
+		}
+		return nil
+	}
+	if len(j.pending) != 0 {
+		return errors.New("unbound legacy journal requires offline recovery")
+	}
+	n, err := j.owner.WriteAt([]byte(want), 0)
+	if err != nil {
+		return err
+	}
+	if n != len(want) {
+		return io.ErrShortWrite
+	}
+	return j.owner.Sync()
+}
+
+// The primary mount may disappear while the independent device is accepting
+// bars. Check identity before applying, not before independent admission.
+func (j *Journal) verifyCanonicalRoot() error {
+	_, info, err := directory(j.canonicalRoot)
+	if err != nil || !os.SameFile(info, j.canonicalInfo) {
+		return errors.New("journal canonical storage identity changed")
+	}
+	return nil
 }
 
 func filename(seq uint64) string { return fmt.Sprintf("%020d.json", seq) }
@@ -332,6 +376,9 @@ func (j *Journal) replayOne(apply func(domain.Bar) error, strict bool) (bool, er
 	// An expired admitted record is intentionally retired, not replayed into
 	// a deleted partition. All retained records still require durable apply.
 	if strict || j.permanentHistory || !retention.Enabled() || !retention.FullyExpired(bar.Timeframe, bar.OpenTime, time.Now()) {
+		if err := j.verifyCanonicalRoot(); err != nil {
+			return false, err
+		}
 		if err := apply(bar); err != nil {
 			return false, err
 		}

@@ -364,3 +364,72 @@ func TestStrictAdmissionReplayNeverImplicitlyExpires(t *testing.T) {
 		t.Fatalf("strict replay discarded historical record: %v %v", ok, err)
 	}
 }
+
+func TestAdmissionBindingRejectsWrongCanonicalRootAndMissingMount(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	j := openFixture(t, root, canonical, 4)
+	if err := j.Admit(fixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if wrong, err := openJournal(root, t.TempDir(), 4, true); err == nil {
+		_ = wrong.Close()
+		t.Fatal("journal accepted a different canonical destination")
+	}
+	j = openFixture(t, root, canonical, 4)
+	moved := canonical + "-moved"
+	if err := os.Rename(canonical, moved); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := os.Stat(moved); err == nil {
+			_ = os.Remove(canonical)
+			_ = os.Rename(moved, canonical)
+		}
+	}()
+	if err := os.Mkdir(canonical, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Admit(fixture(2)); err != nil {
+		t.Fatal("primary mount loss prevented independent admission", err)
+	}
+	called := false
+	ok, err := j.ReplayOneStrict(func(domain.Bar) error {
+		called = true
+		return nil
+	})
+	if ok || err == nil || called || j.Pending() != 2 {
+		t.Fatal("changed primary mount acknowledged journal data")
+	}
+	if err := os.Remove(canonical); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, canonical); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := j.ReplayOneStrict(func(domain.Bar) error { return nil }); !ok || err != nil {
+		t.Fatalf("restored primary mount did not recover: %v %v", ok, err)
+	}
+}
+
+func TestUnboundLegacyAdmissionPreservesPendingData(t *testing.T) {
+	root, canonical := t.TempDir(), t.TempDir()
+	raw, err := encode(1, fixture(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, filename(1))
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := openJournal(root, canonical, 4, true); err == nil {
+		_ = j.Close()
+		t.Fatal("legacy pending journal bound without evidence")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(raw, after) {
+		t.Fatal("legacy recovery data changed")
+	}
+}
