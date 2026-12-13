@@ -69,7 +69,7 @@ type DerivedReader struct {
 	store             *Store
 	resolve           HistoricalSourceResolver
 	reconstruct       HistoricalReconstructor
-	utcIDs            map[string]bool // explicitly registered direct-market session policy
+	utcIDs            map[string]bool   // explicitly registered direct-market session policy
 	calendarIDs       map[string]string // explicitly registered non-synthetic calendar lanes
 	calendars         *marketcalendar.Registry
 	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
