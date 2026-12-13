@@ -654,10 +654,9 @@ func aggregateMinuteBars(
 		return nil, err
 	}
 
-	sorted := append([]domain.Bar(nil), bars...)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].OpenTime.Before(sorted[j].OpenTime)
-	})
+	// Store.LoadRange already returns sorted history. Avoid copying and
+	// sorting the same canonical minutes for each of eleven target lanes.
+	sorted := orderedHistoricalBars(bars)
 
 	type bucket struct {
 		start time.Time
@@ -712,9 +711,6 @@ func aggregateMinuteBars(
 	result := make([]domain.Bar, 0, len(keys))
 	for _, key := range keys {
 		group := buckets[key]
-		sort.Slice(group.bars, func(i, j int) bool {
-			return group.bars[i].OpenTime.Before(group.bars[j].OpenTime)
-		})
 		groupStartLocal := group.start.In(location)
 		sessionClose := time.Date(
 			groupStartLocal.Year(), groupStartLocal.Month(), groupStartLocal.Day(),
@@ -725,20 +721,7 @@ func aggregateMinuteBars(
 		if closeTime.After(sessionClose) {
 			closeTime = sessionClose
 		}
-		expectedCount := int(closeTime.Sub(group.start) / time.Minute)
-		if expectedCount <= 0 || len(group.bars) != expectedCount {
-			continue
-		}
-
-		complete := true
-		for i, bar := range group.bars {
-			expected := group.start.Add(time.Duration(i) * time.Minute)
-			if !bar.OpenTime.Equal(expected) {
-				complete = false
-				break
-			}
-		}
-		if !complete || closeTime.After(now.UTC()) {
+		if !completeHistoricalMinutes(group.bars, group.start, closeTime) || closeTime.After(now.UTC()) {
 			continue
 		}
 
@@ -780,6 +763,33 @@ func aggregateMinuteBars(
 	return result, nil
 }
 
+// Read-only fast path for already sorted canonical history. Never mutate
+// caller-owned history, and retain support for unordered diagnostic inputs.
+func orderedHistoricalBars(bars []domain.Bar) []domain.Bar {
+	less := func(i, j int) bool { return bars[i].OpenTime.Before(bars[j].OpenTime) }
+	if sort.SliceIsSorted(bars, less) {
+		return bars
+	}
+	result := append([]domain.Bar(nil), bars...)
+	sort.SliceStable(result, func(i, j int) bool { return result[i].OpenTime.Before(result[j].OpenTime) })
+	return result
+}
+
+func completeHistoricalMinutes(group []domain.Bar, open, closeAt time.Time) bool {
+	width := closeAt.Sub(open)
+	if width <= 0 || width%time.Minute != 0 || len(group) == 0 || len(group) != int(width/time.Minute) {
+		return false
+	}
+	for i, bar := range group {
+		at := open.Add(time.Duration(i) * time.Minute)
+		if !bar.Final || bar.Timeframe != "1m" || bar.InstrumentID != group[0].InstrumentID ||
+			bar.InstrumentID == "" || !bar.OpenTime.Equal(at) || !bar.CloseTime.Equal(at.Add(time.Minute)) {
+			return false
+		}
+	}
+	return true
+}
+
 func aggregateDailyBars(
 	bars []domain.Bar,
 	definition marketcalendar.Definition,
@@ -790,7 +800,7 @@ func aggregateDailyBars(
 		return nil
 	}
 	byDay := make(map[string][]domain.Bar)
-	for _, bar := range bars {
+	for _, bar := range orderedHistoricalBars(bars) {
 		if !bar.Final || bar.Timeframe != "1m" {
 			continue
 		}
@@ -808,11 +818,16 @@ func aggregateDailyBars(
 	result := make([]domain.Bar, 0, len(keys))
 	for _, key := range keys {
 		group := byDay[key]
-		sort.Slice(group, func(i, j int) bool { return group[i].OpenTime.Before(group[j].OpenTime) })
 		if len(group) == 0 {
 			continue
 		}
 		local := group[0].OpenTime.In(location)
+		if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
+			continue
+		}
+		if _, closed := definition.ClosedDates[key]; closed {
+			continue
+		}
 		sessionOpen := time.Date(
 			local.Year(), local.Month(), local.Day(),
 			definition.RegularOpen.Hour, definition.RegularOpen.Minute,
@@ -823,8 +838,7 @@ func aggregateDailyBars(
 			definition.RegularCloseOn(local).Hour, definition.RegularCloseOn(local).Minute,
 			0, 0, location,
 		)
-		expected := int(sessionClose.Sub(sessionOpen) / time.Minute)
-		if len(group) != expected || sessionClose.After(now.In(location)) {
+		if !completeHistoricalMinutes(group, sessionOpen, sessionClose) || sessionClose.After(now.In(location)) {
 			continue
 		}
 
@@ -964,16 +978,32 @@ func aggregateCalendarBars(
 		if group.close.After(now.UTC()) || len(group.bars) == 0 {
 			continue
 		}
+		sort.Slice(group.bars, func(i, j int) bool { return group.bars[i].OpenTime.Before(group.bars[j].OpenTime) })
 		if strings.HasSuffix(timeframe, "M") {
 			months, _ := strconv.Atoi(strings.TrimSuffix(timeframe, "M"))
-			if len(group.bars) != months {
+			if !completeHistoricalMonths(group.bars, group.open, months, location) {
 				continue
 			}
 		}
-		sort.Slice(group.bars, func(i, j int) bool { return group.bars[i].OpenTime.Before(group.bars[j].OpenTime) })
 		result = append(result, aggregateBarGroup(group.bars, timeframe, group.open, group.close))
 	}
 	return result
+}
+
+// A matching count is not sufficient: a duplicate January can hide a
+// missing February. Require exactly the canonical month boundaries.
+func completeHistoricalMonths(group []domain.Bar, open time.Time, months int, location *time.Location) bool {
+	if months <= 0 || len(group) != months {
+		return false
+	}
+	for i, bar := range group {
+		at := open.In(location).AddDate(0, i, 0)
+		if !bar.Final || bar.Timeframe != "1M" || bar.InstrumentID != group[0].InstrumentID ||
+			bar.InstrumentID == "" || !bar.OpenTime.Equal(at) || !bar.CloseTime.Equal(at.AddDate(0, 1, 0)) {
+			return false
+		}
+	}
+	return true
 }
 
 func aggregateBarGroup(

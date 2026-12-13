@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
@@ -160,5 +161,75 @@ func TestHistoricalRepairContinuesAfterMarketSourceFailure(t *testing.T) {
 	status := repairer.Status()
 	if status.Running || status.LastError == "" || status.LastResult == nil || len(status.LastResult.Markets) != 2 {
 		t.Fatalf("partial failure status lost: %+v", status)
+	}
+}
+
+func TestDailyRepairRequiresExactSessionCoverage(t *testing.T) {
+	def := marketcalendar.NSEEquities2026()
+	ist := time.FixedZone("IST", 19800)
+	open := time.Date(2026, 9, 24, 9, 15, 0, 0, ist)
+	complete := make([]domain.Bar, 375)
+	for i := range complete {
+		at := open.Add(time.Duration(i) * time.Minute)
+		complete[i] = domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "1m", OpenTime: at.UTC(),
+			CloseTime: at.Add(time.Minute).UTC(), Open: 100, High: 102, Low: 99, Close: 101, Volume: 1, Final: true}
+	}
+	now := open.Add(8 * time.Hour)
+	if got := aggregateDailyBars(complete, def, now); len(got) != 1 || got[0].Volume != 375 {
+		t.Fatalf("valid daily repair: %+v", got)
+	}
+	for _, kind := range []string{"duplicate", "wrong_close", "mixed_identity", "holiday", "weekend"} {
+		bars := append([]domain.Bar(nil), complete...)
+		switch kind {
+		case "duplicate":
+			bars[10] = bars[9]
+		case "wrong_close":
+			bars[10].CloseTime = bars[10].CloseTime.Add(time.Second)
+		case "mixed_identity":
+			bars[10].InstrumentID = "BSE:SENSEX"
+		case "holiday", "weekend":
+			days := 8
+			if kind == "weekend" {
+				days = 2
+			}
+			for i := range bars {
+				bars[i].OpenTime = bars[i].OpenTime.AddDate(0, 0, days)
+				bars[i].CloseTime = bars[i].CloseTime.AddDate(0, 0, days)
+			}
+		}
+		if got := aggregateDailyBars(bars, def, now.AddDate(0, 0, 10)); len(got) != 0 {
+			t.Fatalf("%s produced a false daily final", kind)
+		}
+	}
+}
+
+func TestMonthlyRepairRequiresDistinctCanonicalMonths(t *testing.T) {
+	ist := time.FixedZone("IST", 19800)
+	open := time.Date(2026, 1, 1, 0, 0, 0, 0, ist)
+	months := make([]domain.Bar, 3)
+	for i := range months {
+		at := open.AddDate(0, i, 0)
+		months[i] = domain.Bar{InstrumentID: "NSE:NIFTY50", Timeframe: "1M", OpenTime: at.UTC(),
+			CloseTime: at.AddDate(0, 1, 0).UTC(), Open: 100, High: 102, Low: 99, Close: 101, Volume: 5, Final: true}
+	}
+	now := open.AddDate(0, 4, 0)
+	if got := aggregateCalendarBars(months, "3M", now); len(got) != 1 || got[0].Volume != 15 {
+		t.Fatalf("valid quarter repair: %+v", got)
+	}
+	for _, kind := range []string{"duplicate", "wrong_timeframe", "wrong_close", "mixed_identity"} {
+		bars := append([]domain.Bar(nil), months...)
+		switch kind {
+		case "duplicate":
+			bars[1] = bars[0]
+		case "wrong_timeframe":
+			bars[1].Timeframe = "1D"
+		case "wrong_close":
+			bars[1].CloseTime = bars[1].CloseTime.Add(time.Hour)
+		case "mixed_identity":
+			bars[1].InstrumentID = "BSE:SENSEX"
+		}
+		if got := aggregateCalendarBars(bars, "3M", now); len(got) != 0 {
+			t.Fatalf("%s produced false quarterly final", kind)
+		}
 	}
 }

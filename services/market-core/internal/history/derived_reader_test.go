@@ -683,3 +683,45 @@ func TestIndianPartialReconstructionUsesDurableSourceNotQueuedCorrection(t *test
 		t.Fatalf("durable correction not reflected: %v", err)
 	}
 }
+
+func TestLiveDurableSourceSharedAcrossTargetsAndCorrections(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+	derivedFixture(t, store, day, -1)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if err := reader.EnableIndianPartialTargetsFrom(day, map[string]bool{derivedFixtureID: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tf := range []string{"5m", "3m", "15m"} {
+		bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", tf, day, true)
+		if err != nil || len(bars) == 0 {
+			t.Fatalf("live reconstruct %s: %d %v", tf, len(bars), err)
+		}
+	}
+	if stats := reader.Stats(); stats.SourceLoads != 1 || stats.SourceHits != 2 || stats.SourceBars != 375 {
+		t.Fatalf("expected one durable live source hydration: %+v", stats)
+	}
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) == 0 {
+		t.Fatal("source fixture", err)
+	}
+	correction := source[0]
+	correction.Revision++
+	correction.Volume += 100
+	store.observeBar(correction)
+	bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", "10m", day, true)
+	if err != nil || len(bars) == 0 || bars[0].Volume != 50 {
+		t.Fatalf("queued revision entered shared source: %v", err)
+	}
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	bars, err = reader.loadDerivedDay(derivedFixtureID, "1m", "10m", day, true)
+	if err != nil || len(bars) == 0 || bars[0].Volume != 150 {
+		t.Fatalf("durable revision not reflected: %v", err)
+	}
+	if stats := reader.Stats(); stats.SourceLoads != 2 || stats.SourceHits != 3 {
+		t.Fatalf("live source not invalidated: %+v", stats)
+	}
+}
