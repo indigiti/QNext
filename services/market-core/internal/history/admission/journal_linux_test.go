@@ -191,27 +191,9 @@ func TestAdmissionRejectsFormingAndInterruptedPublication(t *testing.T) {
 	}
 }
 
-// commitFixture is restricted to disposable, single-writer test storage.
-// Store.AppendBar fsyncs the file; this test additionally fsyncs each known
-// parent directory. Runtime activation needs a real ownership/commit adapter.
+// Exercise the production durable commit contract in the crash fixtures.
 func commitFixture(root string, bar domain.Bar) error {
-	if err := history.New(root).AppendBar(bar); err != nil {
-		return err
-	}
-	path := filepath.Join(root, "market", "QNEXT_NIFTY-SYN+", "5s", "2026", "12")
-	for {
-		dir, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
-			return err
-		}
-		if path == root {
-			return nil
-		}
-		path = filepath.Dir(path)
-	}
+	return history.New(root).CommitAdmissionBar(bar)
 }
 
 func TestAdmissionCrashAfterCanonicalApplyChild(t *testing.T) {
