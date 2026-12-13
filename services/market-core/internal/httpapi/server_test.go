@@ -353,7 +353,7 @@ func TestLimitedDerivedEndpointKeepsOldProxyVolumeAndIgnoresStaleBroker(t *testi
 	}
 	stale := h.price[0]
 	stale.OpenTime = first.Add(-time.Minute)
-	stale.CloseTime = stale.OpenTime.Add(5*time.Minute)
+	stale.CloseTime = stale.OpenTime.Add(5 * time.Minute)
 	handler := New(h, Options{DerivedHistory: h, LiveBars: fakeLiveBars{bar: stale, ok: true},
 		VolumeAliases: map[string]string{"QNEXT:NIFTY-SYN+": "NSE:NIFTY50"}})
 	path := "/api/v1/bars?instrument_id=QNEXT%3ANIFTY-SYN%2B&timeframe=5m&from_ms=" +
