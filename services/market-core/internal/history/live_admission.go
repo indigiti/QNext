@@ -17,8 +17,8 @@ type LiveAdmission interface {
 }
 
 func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
-	if s == nil || inbox == nil || !s.permanentHistory || s.omission != nil || s.admission != nil {
-		return errors.New("live admission requires permanent physical history and exclusive startup")
+	if s == nil || inbox == nil || !s.permanentHistory || (s.omission != nil && !s.omission.permanent) || s.admission != nil {
+		return errors.New("live admission requires permanent history and exclusive startup")
 	}
 	asyncRegistry.Lock()
 	defer asyncRegistry.Unlock()

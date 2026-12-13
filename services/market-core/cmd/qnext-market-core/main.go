@@ -212,8 +212,8 @@ func main() {
 			for _, market := range config.EffectiveMarkets() {
 				ids[market.Underlying.InstrumentID] = true
 				ids[market.Synthetic.InstrumentID] = true
-				if strings.EqualFold(market.Symbol, "NIFTY") {
-					ids["QNEXT:NIFTY-SYN+"] = true
+				if strings.EqualFold(market.Symbol, env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")) {
+					ids[env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+")] = true
 				}
 			}
 		}

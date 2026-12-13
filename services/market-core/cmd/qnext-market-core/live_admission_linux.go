@@ -17,10 +17,10 @@ func configureLiveAdmission(store *history.Store, storageRoot string) error {
 		return nil
 	}
 	if os.Getenv("QNEXT_LIVE_ADMISSION_CERTIFIED") != "1" ||
-		os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" ||
 		os.Getenv("QNEXT_DIRECT_CANONICAL_ONLY") == "1" ||
-		os.Getenv("QNEXT_SHARED_UPSTOX") != "1" {
-		return errors.New("live admission requires certified independent device, shared ownership and physical persistence")
+		os.Getenv("QNEXT_SHARED_UPSTOX") != "1" ||
+		os.Getenv("QNEXT_SYN_PLUS_CANONICAL_PIPELINE") != "1" {
+		return errors.New("live admission requires certified independent device and exclusive canonical SYN+ ownership")
 	}
 	inbox, err := admission.Open(root, storageRoot, 4096)
 	if err != nil {

@@ -50,6 +50,16 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	if err := os.WriteFile(path+".ref", raw, 0640); err != nil {
 		t.Fatal(err)
 	}
+	// A crash after compact publication and before journal acknowledgement
+	// must not duplicate a target or lose a later physical correction.
+	replayed := targets[0]
+	replayed.CreatedAt = fromBar(replayed).toBar().CreatedAt
+	if err := store.CommitAdmissionBar(replayed); err != nil {
+		t.Fatal("replay compact base", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("compact replay duplicated the original candle", err)
+	}
 	// Duplicate source retries may have different persistence timestamps.
 	retry := source[0]
 	retry.CreatedAt = retry.CreatedAt.Add(time.Second)
@@ -76,8 +86,14 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	target.Revision++
 	target.Corrected = true
 	target.Volume += 100
-	if err := store.AppendBar(target); err != nil {
+	if err := store.CommitAdmissionBar(target); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.CommitAdmissionBar(target); err != nil {
+		t.Fatal("retry physical correction", err)
+	}
+	if err := store.CommitAdmissionBar(replayed); err != nil {
+		t.Fatal("older compact replay", err)
 	}
 	got, err = store.LoadDay(derivedFixtureID, "5m", day)
 	if err != nil || len(got) != len(targets) || got[0].Revision != 1 || got[0].Volume != target.Volume {
@@ -88,6 +104,9 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	}
 	if _, err := store.LoadDay(derivedFixtureID, "5m", day); err == nil {
 		t.Fatal("torn dependency reference silently accepted")
+	}
+	if err := store.CommitAdmissionBar(target); err == nil {
+		t.Fatal("corrupt compact base acknowledged")
 	}
 }
 
