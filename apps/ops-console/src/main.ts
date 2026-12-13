@@ -87,7 +87,7 @@ root.innerHTML = `
       <div>
         <p class="eyebrow">Data lifecycle</p>
         <h2>Storage &amp; cleanup</h2>
-        <p class="muted">30-day rolling history · online recycle · protected Keep dates</p>
+        <p class="muted">Retention policy · cleanup · Keep dates</p>
       </div>
       <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
       <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
@@ -110,7 +110,7 @@ root.innerHTML = `
       <div>
         <p class="eyebrow">History inventory</p>
         <h2>Inspect expired data</h2>
-        <p class="muted">Keep protects selected dates. Remove permanently deletes intraday history older than 10 UTC days, including protected core candles. Expired dates can be removed online; retained candle dates need stopped maintenance. Quarantine hides candles from charts but frees no disk space.</p>
+        <p class="muted">Keep protects dates. Where allowed, Remove deletes candles permanently. Recent retained dates require stopped maintenance. Quarantine does not free disk space.</p>
       </div>
       <label class="storage-symbol-picker">Symbol key
         <select id="storage-symbol-select" aria-label="Choose stored symbol"></select>
@@ -1181,7 +1181,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
   document.getElementById('candle-expiry-state')!.textContent =
-    maintenance.permanent_market_history === true ? 'Permanent market history protected. Blanket candle expiry and recycle are held; optional data cleanup remains separate.' : p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
+    maintenance.permanent_market_history === true ? 'Permanent history protected. Candle expiry and recycle held.' : p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
       : 'Daily automatic recycle is OFF. Manual expired-history Recycle remains available.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
@@ -1473,7 +1473,7 @@ function renderStorageReceipt(data: StorageReceipt): void {
   const dispatchLabels: Record<string, string> = {NOT_OBSERVED: 'New worker dispatch not yet observed. Check active supervisor release.', WORKER_MISSING: 'Cleanup worker missing from active release.', RUNTIME_UNAVAILABLE: 'Managed runtime unavailable.', BINARY_MISMATCH: 'Running binary differs from deployed release.', WORKER_ERROR: 'Worker exited unsuccessfully; inspect runtime diagnostics.', RUNNING: 'Worker executing.', DISPATCHED: 'Worker invoked successfully; see cleanup result.'};
   document.getElementById('recycle-dispatch-status')!.textContent = (dispatchLabels[dispatch?.state ?? 'NOT_OBSERVED'] ?? '') + (dispatch?.checked_at ? ' Last dispatch: ' + dispatch.checked_at : '') + (isRecycle && report.checked_at ? ' Last job check: ' + report.checked_at : '');
   recycle.textContent = upgradeRecycle ? 'Retry / confirm cleanup' : 'Recycle expired history';
-  recycleStatus.textContent = data.permanent_market_history === true ? 'Permanent market history is protected; blanket recycle is disabled. Use separate optional dataset cleanup.' : !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Previous request is waiting under the old cleanup flow. Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
+  recycleStatus.textContent = data.permanent_market_history === true ? 'Permanent history protected. Recycle disabled.' : !isRecycle ? 'Delete expired history online. Keep pins, overlapping calendar periods and backups remain protected.' : state === 'WAITING_FOR_STOP' || state === 'RECONFIRM_REQUIRED' ? 'Confirm again to retry online.' : (report.error || (state === 'COMPLETED' ? 'Eligible files removed. Check fresh disk usage above.' : 'Cleanup is bounded; see counters and last job check.')) + (data.manual_pending === false && ['QUEUED', 'RUNNING', 'WAITING_FOR_WRITERS'].includes(state) ? ' Request expired; confirm again.' : '');
   recycle.title = !manual ? 'Manual cleanup is disabled by the host' : storageMutationPending ? 'Submitting cleanup request' : recycle.disabled ? 'Another removal request is pending' : '';
 }
 
@@ -1500,7 +1500,7 @@ function renderStorageDays(data: StorageDayInventory): void {
   picker.innerHTML = data.symbols.map((name) => `<option value="${storageEscape(name)}">${storageEscape(name)}</option>`).join('');
   picker.value = data.symbol ?? previous;
   const notes = document.querySelector<HTMLDivElement>('#storage-days-notes')!;
-  notes.textContent = `${data.notice} Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Manual removal enabled. Expired candles can be removed online.' : 'Manual removal explicitly disabled by host.'} ${data.complete ? '' : 'Inventory scan is partial; do not assume missing dates are absent.'}`;
+  notes.textContent = `${data.notice} ${data.permanent_market_history ? 'Candle removal held.' : `Manual removal: older than ${data.manual_remove_min_age_days ?? 10} UTC days. ${manual ? 'Enabled.' : 'Disabled.'}`} ${data.complete ? '' : 'Partial inventory; missing dates may exist.'}`;
   const period = document.querySelector<HTMLSelectElement>('#storage-days-period')!.value;
   const from = document.querySelector<HTMLInputElement>('#storage-days-from')!;
   const to = document.querySelector<HTMLInputElement>('#storage-days-to')!;
