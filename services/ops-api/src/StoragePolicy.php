@@ -125,7 +125,7 @@ final class StoragePolicy
         $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
         if (in_array($value['chart_cleanup'], ['local', 'external'], true)) {
             $report = $this->readStatus('chart-cleanup.json');
-            if (($report['state'] ?? '') !== 'COMPLETE' || ($report['mode'] ?? '') !== 'verify' || ($report['run'] ?? '') !== $value['chart_cleanup_run'] || ($report['verified'] ?? 0) < 1) {
+            if (($report['state'] ?? '') !== 'COMPLETE' || ($report['held'] ?? 0) !== 0 || ($report['mode'] ?? '') !== 'verify' || ($report['run'] ?? '') !== $value['chart_cleanup_run'] || ($report['verified'] ?? 0) < 1) {
                 // Saving unrelated settings while a confirmed job is active is allowed.
                 $previous = $this->read();
                 if ($previous['chart_cleanup'] !== $value['chart_cleanup'] || $previous['chart_cleanup_run'] !== $value['chart_cleanup_run']) {

@@ -450,18 +450,12 @@ func (p *Pipeline) EnableDerivedOnlyPersistence(from time.Time, allowed ...map[s
 func (p *Pipeline) omitDerivedFinal(bar domain.Bar) bool {
 	if p.derivedOnlyFrom.IsZero() || bar.OpenTime.Before(p.derivedOnlyFrom) ||
 		(p.derivedOnlyIDs != nil && !p.derivedOnlyIDs[bar.InstrumentID]) ||
-		bar.Corrected || bar.Revision != 0 ||
-		(bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered) {
+		domain.ClassifyCandleStorage(bar) != domain.StorageDerivedCandidate {
 		return false
 	}
 	// Only these intervals are currently formed from the canonical children
 	// by this same pipeline. Retain corrections and degraded final evidence.
-	switch bar.Timeframe {
-	case "15s", "30s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h":
-		return true
-	default:
-		return false
-	}
+	return true
 }
 
 func (p *Pipeline) persistFinal(bar domain.Bar) error {

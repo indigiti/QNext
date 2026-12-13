@@ -32,3 +32,15 @@ Use actual configured canonical instrument IDs. The diagnostic reads latest-revi
 6. Publish compact configuration and integrity telemetry for the future dashboard. No UI redesign belongs in CF01.
 
 No synthetic formula, default timeframe, retention policy or live persistence behavior changes in this audit.
+
+## Coordinated CS01–CS15 migration — evidence-first prerequisites
+
+The Store now reports successful physical append counts and encoded bytes by canonical, derived candidate, protected correction/degraded, independent seconds, calendar and unknown classes. Existing direct-feed omission uses the same classification. This is observation, not a new omission authorization. The Indian live/recovery/repair writers remain unchanged until measured source parity permits a shared cutover. Report counters reset on process restart and do not measure allocated blocks or pre-existing inventory.
+
+`QNEXT_INDIAN_DERIVED_READS_FROM_UTC=YYYY-MM-DD` optionally enables read-only mixed/sparse reconstruction for explicitly configured live NSE/BSE/SYN/NIFTY-SYN+ identities. Complete buckets only, existing records win, retired references remain authoritative, no write activation. Off by default. This does not fill gaps with fabricated data.
+
+`QNEXT_SYN_PLUS_COMPACT_JOURNAL_FROM_UTC=YYYY-MM-DD` optionally omits repeated per-strike candidate arrays from the shared research journal while preserving all snapshot summary fields and the full live callback. Use a new UTC day, only after checking research consumers and restart compatibility; do not switch format within a day. Existing journals remain readable. Not a checkpoint or authorization to remove price/volume journals. Off by default.
+
+Cleanup terminal status now distinguishes COMPLETE, COMPLETE_WITH_HELD and NO_ELIGIBLE_DATA. New destructive verification requires no held candidates; previously completed reports with held files are not valid authorization. Existing jobs retain their original per-file safety checks.
+
+Remaining mandatory gates: shared writer suppression/repair and correction cutover, independent 10s/45s parity, mandatory 1s profile where supported, compact restart checkpoint, calendar-history decision, revision-aware full parity and host inventory, maintenance scheduling/backup verification, physical retirement, and comparable live performance measurement. No storage deletion or new write cutover in this prerequisite change.

@@ -43,6 +43,7 @@ type Store struct {
 	retiredResolve     HistoricalSourceResolver
 	retiredReconstruct HistoricalReconstructor
 	rollingExpiry      bool
+	migrationAudit     *canonicalWriteAudit
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -168,6 +169,7 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 	}
 	path := s.dayPath(bars[0].InstrumentID, bars[0].Timeframe, bars[0].OpenTime)
 	var data []byte
+	var auditCounts, auditBytes [domain.StorageClassCount]uint64
 	var now time.Time
 	if s.rollingExpiry || retention.Enabled() {
 		now = time.Now()
@@ -185,6 +187,11 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 		record, err := json.Marshal(fromBar(bar))
 		if err != nil {
 			return err
+		}
+		if s.migrationAudit != nil {
+			class := domain.ClassifyCandleStorage(bar)
+			auditCounts[class]++
+			auditBytes[class] += uint64(len(record) + 1)
 		}
 		if data == nil {
 			data = append(record, '\n')
@@ -212,7 +219,13 @@ func (s *Store) appendSameFileBatch(bars []domain.Bar) error {
 		return err
 	}
 	defer file.Close()
-	return appendHistoryRecords(file, data, file.Write)
+	if err := appendHistoryRecords(file, data, file.Write); err != nil {
+		return err
+	}
+	if s.migrationAudit != nil {
+		s.migrationAudit.add(auditCounts, auditBytes)
+	}
+	return nil
 }
 
 func (s *Store) LoadDay(instrumentID, timeframe string, day time.Time) ([]domain.Bar, error) {

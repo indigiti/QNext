@@ -176,3 +176,37 @@ func TestSynPlusLegCapturesOnlyImmutablePricingInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactSynPlusJournalRetainsRecoveryAndLiveDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	var observed SynPlusSnapshot
+	collector, err := NewSynPlusCollector(root, SynPlusConfig{
+		InstrumentID: "QNEXT:NIFTY-SYN+", Version: "test", CompactJournalFrom: day,
+		OnSnapshot: func(snapshot SynPlusSnapshot) { observed = snapshot },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	at := day.Add(4 * time.Hour)
+	snapshot := SynPlusSnapshot{Schema: SynPlusSnapshotSchema, InstrumentID: "QNEXT:NIFTY-SYN+",
+		Version: "test", SnapshotAtMS: at.UnixMilli(), SourceCurrentTSMS: at.UnixMilli(),
+		Expiry: "2026-12-08", Value: 25000, Quality: "GOOD", ValidCandidates: 3,
+		Candidates: []SynPlusCandidate{{Strike: 25000, Accepted: true}}}
+	if err := collector.persist(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(observed.Candidates) != 1 {
+		t.Fatal("live diagnostics removed")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "research/synthetic/1s/2026/11/2026-11-30.jsonl"))
+	if err != nil || strings.Contains(string(raw), "\"candidates\":") {
+		t.Fatalf("compact journal did not omit candidate details: %v", err)
+	}
+	recovered, err := ReadSynPlusDay(root, snapshot.InstrumentID, at)
+	if err != nil || len(recovered) != 1 || recovered[0].Value != snapshot.Value ||
+		recovered[0].Expiry != snapshot.Expiry || recovered[0].ValidCandidates != 3 {
+		t.Fatalf("recovery contract changed: %+v %v", recovered, err)
+	}
+}

@@ -29,6 +29,7 @@ type SynPlusConfig struct {
 	MaxLegAge              time.Duration
 	MaxLegTimeSkew         time.Duration
 	ChartTimeframes        []string
+	CompactJournalFrom     time.Time
 	OnSnapshot             func(SynPlusSnapshot)
 	OnSnapshotChecked      func(SynPlusSnapshot) error
 	OnChartError           func(error)
@@ -149,6 +150,10 @@ func newSynPlusCollector(store *JSONLStore, ownsStore bool, cfg SynPlusConfig) (
 	}
 	if cfg.MaxLegTimeSkew <= 0 {
 		cfg.MaxLegTimeSkew = time.Second
+	}
+
+	if !cfg.CompactJournalFrom.IsZero() && !cfg.CompactJournalFrom.Equal(cfg.CompactJournalFrom.UTC().Truncate(24*time.Hour)) {
+		return nil, errors.New("compact SYN+ journal requires a UTC day boundary")
 	}
 
 	var chart *pipeline.Pipeline
@@ -474,7 +479,13 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 	buffer := &c.encodeScratch
 	buffer.Reset()
 	defer releaseResearchBuffer(buffer)
-	if err := json.NewEncoder(buffer).Encode(snapshot); err != nil {
+	journal := snapshot
+	if !c.cfg.CompactJournalFrom.IsZero() && !time.UnixMilli(snapshot.SnapshotAtMS).Before(c.cfg.CompactJournalFrom) {
+		// Retain every summary/recovery field; candidate diagnostics remain
+		// available to live callbacks without being repeated on disk.
+		journal.Candidates = nil
+	}
+	if err := json.NewEncoder(buffer).Encode(journal); err != nil {
 		return err
 	}
 	at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()

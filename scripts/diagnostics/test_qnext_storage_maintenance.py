@@ -212,14 +212,18 @@ class MaintenanceTests(unittest.TestCase):
         p = {**maintenance.DEFAULT, "chart_cleanup": "verify", "chart_cleanup_run": "1800000000000",
              "option_sampling": "off", "raw_capture": "off"}
         maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
-        self.assertEqual(json.loads((self.root / "run/chart-cleanup.json").read_text())["held"], 1)
+        report = json.loads((self.root / "run/chart-cleanup.json").read_text())
+        self.assertEqual(report["held"], 1)
+        self.assertEqual(report["state"], "COMPLETE_WITH_HELD")
         self.assertTrue(source.exists())
         source.write_text('{"schema":"QNEXT.RESEARCH.OPTION_SNAPSHOT/1","interval":"1s","underlying_key":"NSE_INDEX|Nifty 50"}\n')
         os.utime(source, (self.now.timestamp()-172800,)*2)
         p["chart_cleanup_run"] = "1800000000001"
         with patch.object(maintenance, "audit_research_day", return_value={"state": "CANDLE_PARITY_BLOCKED"}):
             maintenance.chart_cleanup(self.root, p, self.now, self.root / "binary", self.helpers)
-        self.assertEqual(json.loads((self.root / "run/chart-cleanup.json").read_text())["held"], 1)
+        report = json.loads((self.root / "run/chart-cleanup.json").read_text())
+        self.assertEqual(report["held"], 1)
+        self.assertEqual(report["state"], "COMPLETE_WITH_HELD")
         self.assertTrue(source.exists())
 
     def test_readonly_research_preflight_pass_and_missing_lane(self):

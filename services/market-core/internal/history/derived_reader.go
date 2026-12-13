@@ -42,20 +42,22 @@ type HistoricalReconstructor func(string, string, []domain.Bar, *candle.Engine) 
 // reconstructs only complete finalized buckets from a contiguous source prefix.
 // All other readers (including recovery and parity audits) use Store directly.
 type DerivedReader struct {
-	store          *Store
-	resolve        HistoricalSourceResolver
-	reconstruct    HistoricalReconstructor
-	utcIDs         map[string]bool // explicitly registered direct-market session policy
-	minuteOnlyIDs  map[string]bool // historical NSE/BSE watchlist, never live tick formation
-	utcPartialFrom time.Time       // authorized cutover, configured before serving
-	mu             sync.Mutex
-	buildKey       derivedDayKey
-	buildDone      chan struct{}
-	cache          map[derivedDayKey]derivedDay
-	cachedBars     int
-	hits           atomic.Uint64
-	loads          atomic.Uint64
-	joined         atomic.Uint64
+	store             *Store
+	resolve           HistoricalSourceResolver
+	reconstruct       HistoricalReconstructor
+	utcIDs            map[string]bool // explicitly registered direct-market session policy
+	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
+	utcPartialFrom    time.Time       // authorized cutover, configured before serving
+	indianPartialFrom time.Time
+	indianPartialIDs  map[string]bool
+	mu                sync.Mutex
+	buildKey          derivedDayKey
+	buildDone         chan struct{}
+	cache             map[derivedDayKey]derivedDay
+	cachedBars        int
+	hits              atomic.Uint64
+	loads             atomic.Uint64
+	joined            atomic.Uint64
 }
 
 func NewDerivedReader(store *Store, resolve HistoricalSourceResolver, reconstruct HistoricalReconstructor) *DerivedReader {
@@ -83,6 +85,34 @@ func (r *DerivedReader) EnableUTCPartialTargetsFrom(from time.Time) error {
 	}
 	r.utcPartialFrom = from.UTC()
 	return nil
+}
+
+// EnableIndianPartialTargetsFrom enables a read-only migration preview for
+// explicitly configured live Indian identities. Existing stored bars win.
+// No write suppression or retirement is authorized by this method.
+func (r *DerivedReader) EnableIndianPartialTargetsFrom(from time.Time, ids map[string]bool) error {
+	if from.IsZero() || !from.Equal(from.UTC().Truncate(24*time.Hour)) {
+		return fmt.Errorf("Indian read cutover requires a UTC day boundary")
+	}
+	selected := make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if !enabled {
+			continue
+		}
+		if r.utcIDs[id] || r.minuteOnlyIDs[id] || !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:")) {
+			return fmt.Errorf("invalid Indian live read identity")
+		}
+		selected[id] = true
+	}
+	if len(selected) == 0 {
+		return fmt.Errorf("Indian read cutover requires explicit instruments")
+	}
+	r.indianPartialFrom, r.indianPartialIDs = from.UTC(), selected
+	return nil
+}
+
+func (r *DerivedReader) indianPartial(id string, day time.Time) bool {
+	return r.indianPartialIDs[id] && !r.indianPartialFrom.IsZero() && !day.Before(r.indianPartialFrom)
 }
 
 // RegisterMinuteOnlyInstruments enables independently complete minute rollups
@@ -170,7 +200,7 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 }
 
 func (r *DerivedReader) canDerive(id, target string, day time.Time) bool {
-	if !r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom) {
+	if !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
 		return r.targetAbsent(id, target, day)
 	}
 	path := r.store.dayPath(id, target, day)
@@ -359,7 +389,8 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	// Indian sessions retain their existing complete-session/prefix gate.
 	utc := r.utcIDs[id]
 	minuteOnly := r.minuteOnlyIDs[id] && sourceTF == "1m"
-	sparse := utc || minuteOnly
+	indianPartial := r.indianPartial(id, day)
+	sparse := utc || minuteOnly || indianPartial
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
 		len(source) > int(end.Sub(start)/step) || (!sparse && !current && len(source) != int(end.Sub(start)/step)) ||
 		!start.UTC().Truncate(24*time.Hour).Equal(day) {
@@ -385,6 +416,9 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		for _, bar := range source {
 			volumeOK := bar.VolumeSource == "" || (utc && strings.EqualFold(bar.AuthorityProvider, "okx") &&
 				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))
+			if indianPartial {
+				volumeOK = bar.VolumeSource == "" || bar.VolumeSource == "FUTURES_PROXY"
+			}
 			if minuteOnly {
 				volumeOK = strings.EqualFold(bar.AuthorityProvider, "upstox") &&
 					((bar.VolumeSource == "" && bar.Volume == 0) ||
