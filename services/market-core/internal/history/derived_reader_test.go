@@ -651,3 +651,35 @@ func TestDerivedSourceSharedAcrossTargetsAndInvalidatedByCorrection(t *testing.T
 		t.Fatalf("source correction did not invalidate cache: %+v", stats)
 	}
 }
+
+func TestIndianPartialReconstructionUsesDurableSourceNotQueuedCorrection(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) == 0 {
+		t.Fatal("source fixture", err)
+	}
+	correction := source[0]
+	correction.Revision++
+	correction.Volume += 100
+	correction.Corrected = true
+	// Simulate a queued final that has not reached durable storage.
+	store.observeBar(correction)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	if err := reader.EnableIndianPartialTargetsFrom(day, map[string]bool{derivedFixtureID: true}); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+	if err != nil || len(bars) != 75 || bars[0].Volume != 25 {
+		t.Fatalf("undurable correction contaminated derived history: %v", err)
+	}
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	bars, err = reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+	if err != nil || len(bars) != 75 || bars[0].Volume != 125 {
+		t.Fatalf("durable correction not reflected: %v", err)
+	}
+}
