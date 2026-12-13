@@ -18,6 +18,10 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 	if s == nil || s.root == "" || s.omission != nil {
 		return errors.New("durable admission replay requires an ordinary history store")
 	}
+	if s.admission != nil {
+		s.admissionMu.Lock()
+		defer s.admissionMu.Unlock()
+	}
 	if err := validateBar(bar); err != nil {
 		return err
 	}
@@ -92,10 +96,14 @@ func (s *Store) CommitAdmissionBar(bar domain.Bar) error {
 			return syncAdmissionPath(root, path)
 		}
 	}
-	if err := s.AppendBar(bar); err != nil {
+	if err := s.appendBarDisk(bar); err != nil {
 		return err
 	}
-	return syncAdmissionPath(root, path)
+	if err := syncAdmissionPath(root, path); err != nil {
+		return err
+	}
+	s.observeAcceptedBar(bar)
+	return nil
 }
 
 // A successful fsync on the JSONL file alone is not enough when a crash

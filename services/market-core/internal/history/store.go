@@ -46,6 +46,8 @@ type Store struct {
 	permanentHistory   bool
 	migrationAudit     *canonicalWriteAudit
 	omission           *canonicalOmission
+	admission          LiveAdmission
+	admissionMu        sync.Mutex
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -131,6 +133,10 @@ func validateBar(bar domain.Bar) error {
 }
 
 func (s *Store) AppendBar(bar domain.Bar) error {
+	if s.admission != nil {
+		s.admissionMu.Lock()
+		defer s.admissionMu.Unlock()
+	}
 	if s.root == "" {
 		return errors.New("history root is required")
 	}
@@ -151,6 +157,10 @@ const MaxRecoveryBatch = 256
 // entire bounded batch before writing; retain the existing retention and lock
 // checks and update the current-day cache only after a successful fsync.
 func (s *Store) AppendRecoveryBatch(bars []domain.Bar) error {
+	if s.admission != nil {
+		s.admissionMu.Lock()
+		defer s.admissionMu.Unlock()
+	}
 	if len(bars) > MaxRecoveryBatch {
 		return errors.New("history recovery batch exceeds bound")
 	}

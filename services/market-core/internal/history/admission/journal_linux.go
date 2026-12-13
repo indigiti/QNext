@@ -1,7 +1,6 @@
 //go:build linux
 
-// Package admission implements an isolated, bounded durable inbox prototype.
-// It is intentionally not wired to the live candle pipeline. A caller must
+// Package admission implements a bounded durable inbox. A caller must
 // establish exclusive history authority and durable replay before activation.
 package admission
 
@@ -275,7 +274,20 @@ func (j *Journal) usable() error {
 	if j.closed {
 		return errors.New("journal is closed")
 	}
-	return j.failed
+	if j.failed != nil {
+		return j.failed
+	}
+	info, err := j.dir.Stat()
+	_, current, pathErr := directory(j.root)
+	if err != nil || pathErr != nil || !os.SameFile(info, current) {
+		return errors.New("independent journal storage identity changed")
+	}
+	owner, err := j.owner.Stat()
+	currentOwner, pathErr := os.Lstat(filepath.Join(j.root, "owner.lock"))
+	if err != nil || pathErr != nil || !os.SameFile(owner, currentOwner) {
+		return errors.New("independent journal owner identity changed")
+	}
+	return nil
 }
 
 // Admit acknowledges only after file fsync, atomic publication and directory
@@ -321,12 +333,20 @@ func (j *Journal) Admit(bar domain.Bar) error {
 		j.failed = errors.New("journal publication target already exists or is inaccessible")
 		return j.failed
 	}
+	if err := j.usable(); err != nil {
+		j.failed = err
+		return err
+	}
 	if err := os.Rename(temp.Name(), target); err != nil {
 		return err
 	}
 	if err := j.dir.Sync(); err != nil {
 		j.failed = fmt.Errorf("ambiguous journal publication: %w", err)
 		return j.failed
+	}
+	if err := j.usable(); err != nil {
+		j.failed = err
+		return err
 	}
 	j.pending = append(j.pending, j.next)
 	j.next++
@@ -380,6 +400,9 @@ func (j *Journal) replayOne(apply func(domain.Bar) error, strict bool) (bool, er
 			return false, err
 		}
 		if err := apply(bar); err != nil {
+			return false, err
+		}
+		if err := j.verifyCanonicalRoot(); err != nil {
 			return false, err
 		}
 	}

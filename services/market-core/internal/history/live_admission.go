@@ -1,0 +1,56 @@
+package history
+
+import (
+	"errors"
+
+	"github.com/indigiti/QNext/services/market-core/internal/domain"
+)
+
+// LiveAdmission owns a bounded independent-device FIFO. Enable only before
+// producers start, with exclusive history authority and permanent retention.
+type LiveAdmission interface {
+	Admit(domain.Bar) error
+	ReplayOneStrict(func(domain.Bar) error) (bool, error)
+	Pending() int
+	Close() error
+}
+
+func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
+	if s == nil || inbox == nil || !s.permanentHistory || s.omission != nil || s.admission != nil {
+		return errors.New("live admission requires permanent physical history and exclusive startup")
+	}
+	asyncRegistry.Lock()
+	defer asyncRegistry.Unlock()
+	if asyncRegistry.writers[s] != nil {
+		return errors.New("live admission requires startup before producers")
+	}
+	// Drain persisted pending records before any new writer can accept.
+	for inbox.Pending() > 0 {
+		ok, err := inbox.ReplayOneStrict(s.CommitAdmissionBar)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("pending admission replay did not advance")
+		}
+	}
+	s.admission = inbox
+	return nil
+}
+
+func (s *Store) replayLiveAdmission(expected domain.Bar) error {
+	ok, err := s.admission.ReplayOneStrict(func(bar domain.Bar) error {
+		if liveSourceBar(bar) != liveSourceBar(expected) || !bar.CreatedAt.Equal(expected.CreatedAt) ||
+			!bar.CorrectedAt.Equal(expected.CorrectedAt) {
+			return errors.New("independent admission order mismatch")
+		}
+		return s.CommitAdmissionBar(bar)
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("independent admission missing queued record")
+	}
+	return nil
+}
