@@ -300,11 +300,18 @@ it('reuses only proven unchanged native plot objects and preserves prior models'
   expect(next.series[0].points[99]).not.toBe(first.series[0].points[99]);
   expect(first.series[0].points[99]).toEqual(oldLast);
   expect(next.series[0].points.map((point: {value: number}) => point.value)).toEqual(calculateAdaptiveEma(bars, settings).ema);
+  const beforeCorrection = calculateAdaptiveEma(bars, settings);
   bars[20]!.high += 2;
   session.notifyBars?.('complete');
   const corrected = handlers.onModel.mock.calls.at(-1)![0];
+  const afterCorrection = calculateAdaptiveEma(bars, settings);
   expect(corrected.series[0].points[19]).toBe(next.series[0].points[19]);
-  expect(corrected.series[0].points[20]).not.toBe(next.series[0].points[20]);
+  if (Object.is(beforeCorrection.ema[20], afterCorrection.ema[20]) &&
+      Object.is(beforeCorrection.trend[20], afterCorrection.trend[20])) {
+    expect(corrected.series[0].points[20]).toBe(next.series[0].points[20]);
+  } else {
+    expect(corrected.series[0].points[20]).not.toBe(next.series[0].points[20]);
+  }
   expect(handlers.onError).not.toHaveBeenCalled();
   session.stop();
 });
@@ -378,4 +385,35 @@ it('keeps price geometry when a high-only revision changes ATR but not the selec
     expect(first.series[1].points[990].value).toBe(bars[990]!.close);
     expect(handlers.onError).not.toHaveBeenCalled();
   } finally { session.stop(); }
+});
+
+
+it('reuses complete styled arrays on diagnostic-only revisions without hiding updated ATR', async () => {
+  const engine = new QNextIndicatorEngine();
+  const opts = {...settings, priceSource:'close'};
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:opts}), 'diagnostic-only');
+  const bars = Array.from({length:1000},(_,i)=>({time:i*5000,open:100,high:101,low:99,close:100}));
+  const handlers = {onModel:vi.fn(),onError:vi.fn()};
+  const session = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  try {
+    const first = handlers.onModel.mock.calls[0]![0];
+    const oldContext = await session.getContext!();
+    bars[990]!.high += 10;
+    session.notifyBars();
+    const revised = handlers.onModel.mock.calls.at(-1)![0];
+    expect(handlers.onModel).toHaveBeenCalledTimes(2);
+    expect(revised.series[0].points).toBe(first.series[0].points);
+    expect(revised.series[1].points).toBe(first.series[1].points);
+    expect(revised.fills[0].colors).toBe(first.fills[0].colors);
+    expect(revised.barColors).toBe(first.barColors);
+    const expected = calculateAdaptiveEma(bars, opts);
+    expect((await session.getContext!())?.plots.ATR.map(p=>p.value)).toEqual(expected.atr);
+    expect(oldContext?.plots.ATR[990]?.value).not.toBe(expected.atr[990]);
+    bars[999]!.close += .25;
+    session.notifyBars();
+    const changed = handlers.onModel.mock.calls.at(-1)![0];
+    expect(changed.series[0].points[998]).toBe(first.series[0].points[998]);
+    expect(changed.series[0].points[999]).not.toBe(first.series[0].points[999]);
+    expect(handlers.onError).not.toHaveBeenCalled();
+  } finally {session.stop();}
 });
