@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +48,30 @@ class BacktestEngineTest(unittest.TestCase):
         self.assertEqual(first.dataset_hash, second.dataset_hash)
         self.assertEqual(first.result_hash, second.result_hash)
         self.assertEqual(first.summary(), second.summary())
+
+    def test_run_identity_covers_execution_settings(self):
+        strategy = MovingAverageCross(fast=2, slow=3)
+        variants = [
+            BacktestEngine(),
+            BacktestEngine(execution_config=ExecutionConfig(fee_bps=2)),
+            BacktestEngine(execution_config=ExecutionConfig(slippage_bps=3)),
+            BacktestEngine(liquidate_on_end=False),
+            BacktestEngine(unit_size=1.000000001),
+        ]
+        self.assertEqual(len({engine.run(bars(), strategy).run_id for engine in variants}), len(variants))
+
+    def test_immutable_store_concurrent_publication(self):
+        result = BacktestEngine().run(bars(), MovingAverageCross(fast=2, slow=3))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ImmutableRunStore(tmp)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                paths = list(pool.map(store.write, [result] * 16))
+            self.assertEqual(len(set(paths)), 1)
+            original = paths[0].read_bytes()
+            with self.assertRaisesRegex(RuntimeError, "immutable run id collision"):
+                store.write(replace(result, ending_equity=result.ending_equity + 1))
+            self.assertEqual(paths[0].read_bytes(), original)
+            self.assertEqual(list(Path(tmp).glob(".run-*")), [])
 
     def test_signal_never_fills_on_same_bar(self):
         engine = BacktestEngine(unit_size=1)

@@ -52,22 +52,32 @@ export function configuredSymbolRows(rows: DirectoryRow[], direct?: DirectFeedCo
 }
 
 export function directDirectoryEvidence(feeds: NonNullable<NonNullable<import('./api').FeedStatusBody['direct_feeds']>['feeds']>): { exchanges: DirectoryRow[]; providers: DirectoryRow[] } {
-  const groups = new Map<string, { active: number; enabled: number; total: number }>();
-  for (const item of feeds) {
-    const exchange = item.spec.instrument_id.split(':')[0];
-    if (!exchange) continue;
-    const group = groups.get(exchange) ?? { active: 0, enabled: 0, total: 0 };
+  type Group = { active: number; enabled: number; total: number };
+  const exchangeGroups = new Map<string, Group>();
+  const providerGroups = new Map<string, Group>();
+  const record = (groups: Map<string, Group>, name: string, enabled: boolean, active: boolean) => {
+    if (!name) return;
+    const group = groups.get(name) ?? { active: 0, enabled: 0, total: 0 };
     group.total++;
-    if (item.spec.enabled) group.enabled++;
-    if (item.active) group.active++;
-    groups.set(exchange, group);
+    if (enabled) group.enabled++;
+    if (active) group.active++;
+    groups.set(name, group);
+  };
+  for (const item of feeds) {
+    const exchange = item.exchange || item.spec.instrument_id.split(':')[0] || '';
+    const adapter = item.spec.adapter;
+    // Configured adapter names are not exchange identities. Use runtime binding
+    // authority when present and explicit known adapter families when pending.
+    const provider = item.provider || (/^okx(?:-|$)/i.test(adapter) ? 'OKX' :
+      /^bitunix(?:-|$)/i.test(adapter) ? 'Bitunix' : adapter);
+    record(exchangeGroups, exchange.toUpperCase(), item.spec.enabled, item.active);
+    record(providerGroups, provider.toUpperCase(), item.spec.enabled, item.active);
   }
-  const exchanges: DirectoryRow[] = [], providers: DirectoryRow[] = [];
-  for (const [name, group] of groups) {
-    const row: DirectoryRow = { name, family: 'Crypto API', state: 'Configured', route: 'market', scope: 'other',
-      detail: group.active + '/' + group.enabled + ' prepared · ' + group.total + ' configured; live health separate' };
-    exchanges.push(row);
-    providers.push({ ...row, family: 'Data provider', route: 'settings' });
-  }
-  return { exchanges, providers };
+  const rows = (groups: Map<string, Group>, provider: boolean): DirectoryRow[] =>
+    Array.from(groups, ([name, group]) => ({
+      name, family: provider ? 'Data provider' : 'Crypto API', state: 'Configured',
+      route: provider ? 'settings' : 'market', scope: 'other',
+      detail: group.active + '/' + group.enabled + ' prepared · ' + group.total + ' configured; live health separate',
+    }));
+  return { exchanges: rows(exchangeGroups, false), providers: rows(providerGroups, true) };
 }

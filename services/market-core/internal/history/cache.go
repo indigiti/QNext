@@ -57,6 +57,9 @@ type CacheStats struct {
 	MaxBars                int    `json:"max_bars,omitempty"`
 	MaxSeries              int    `json:"max_series,omitempty"`
 	Evictions              uint64 `json:"evictions"`
+	PinnedSeries           int    `json:"pinned_series"`
+	PinnedBars             int    `json:"pinned_bars"`
+	BudgetExceeded         bool   `json:"budget_exceeded"`
 	Hits                   uint64 `json:"hits"`
 	Misses                 uint64 `json:"misses"`
 	DiskLoads              uint64 `json:"disk_loads"`
@@ -463,6 +466,13 @@ func (s *Store) CacheStats() CacheStats {
 	stats := CacheStats{Day: s.cache.activeDay, Streams: len(s.cache.series),
 		MaxBars: s.cache.maxBars, MaxSeries: s.cache.maxSeries, Evictions: s.cache.evictions}
 	stats.Bars = s.cache.resident
+	for _, series := range s.cache.series {
+		if series.pins > 0 {
+			stats.PinnedSeries++
+			stats.PinnedBars += len(series.bars)
+		}
+	}
+	stats.BudgetExceeded = s.cache.maxBars > 0 && (stats.Bars > s.cache.maxBars || stats.Streams > s.cache.maxSeries)
 	s.cache.mu.Unlock()
 	stats.Hits = s.cache.hits.Load()
 	stats.Misses = s.cache.misses.Load()

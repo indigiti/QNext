@@ -60,3 +60,14 @@ it('reports configured direct providers even before any quote telemetry', () => 
   expect(result.exchanges[0]).toMatchObject({name:'BITUNIX',state:'Configured',detail:'0/1 prepared · 2 configured; live health separate'});
   expect(result.providers[0]?.family).toBe('Data provider');
 });
+
+it('does not conflate an exchange with its independent data provider', () => {
+  const result = directDirectoryEvidence([
+    {spec:{adapter:'test-adapter',instrument_id:'EXCHANGE:ABC',enabled:true},
+      provider:'provider-a',exchange:'EXCHANGE',active:true},
+    {spec:{adapter:'test-adapter',instrument_id:'EXCHANGE:DEF',enabled:true},
+      provider:'provider-b',exchange:'EXCHANGE',active:true},
+  ]);
+  expect(result.exchanges.map(row=>row.name)).toEqual(['EXCHANGE']);
+  expect(result.providers.map(row=>row.name)).toEqual(['PROVIDER-A','PROVIDER-B']);
+});

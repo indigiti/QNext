@@ -35,6 +35,7 @@ type AsyncWriter struct {
 	errors         atomic.Uint64
 	lastQueuedAtMS atomic.Int64
 	lastFlushAtMS  atomic.Int64
+	activeSinceMS  atomic.Int64
 
 	errMu     sync.RWMutex
 	lastError string
@@ -53,6 +54,7 @@ type PersistenceStats struct {
 	LastQueuedAtMS       int64  `json:"last_queued_at_ms,omitempty"`
 	LastFlushAtMS        int64  `json:"last_flush_at_ms,omitempty"`
 	FlushLagMS           int64  `json:"flush_lag_ms"`
+	OldestPendingAgeMS   int64  `json:"oldest_pending_age_ms"`
 	LastError            string `json:"last_error,omitempty"`
 	IndependentAdmission bool   `json:"independent_admission,omitempty"`
 }
@@ -146,7 +148,7 @@ func (s *Store) PersistenceReadiness() (bool, []string) {
 	if (stats.Pending > 0 || stats.IndependentAdmission) && stats.LastError != "" {
 		reasons = append(reasons, "history_persistence_error")
 	}
-	if stats.Pending > 0 && stats.FlushLagMS >= 30000 {
+	if stats.Pending > 0 && (stats.FlushLagMS >= 30000 || stats.OldestPendingAgeMS >= 30000) {
 		reasons = append(reasons, "history_flush_lag")
 	}
 	if stats.Capacity > 0 && stats.Queued >= (stats.Capacity*9+9)/10 {
@@ -279,6 +281,8 @@ func (w *AsyncWriter) run() {
 }
 
 func (w *AsyncWriter) persistAvailable(first persistRequest) {
+	w.activeSinceMS.Store(first.queuedAt.UnixMilli())
+	defer w.activeSinceMS.Store(0)
 	if w.store.admission != nil || w.batchFn == nil || len(w.queue) == 0 {
 		w.persist(first)
 		return
@@ -298,6 +302,7 @@ drain:
 	}
 	// Preserve global queue order as well as per-file revision order.
 	for i := 0; i < count; {
+		w.activeSinceMS.Store(requests[i].queuedAt.UnixMilli())
 		path := w.store.dayPath(requests[i].bar.InstrumentID, requests[i].bar.Timeframe, requests[i].bar.OpenTime)
 		j := i + 1
 		for j < count && w.store.dayPath(requests[j].bar.InstrumentID, requests[j].bar.Timeframe, requests[j].bar.OpenTime) == path {
@@ -317,6 +322,7 @@ drain:
 }
 
 func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
+	delay := 100 * time.Millisecond
 	for {
 		if err := w.batchFn(bars); err != nil {
 			if errors.Is(err, ErrHistoryExpired) && w.store.writeExpired(bars[0], time.Now()) {
@@ -327,7 +333,8 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 				return
 			}
 			w.recordWriteError(err)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(delay)
+			delay = min(delay*2, time.Second)
 			continue
 		}
 		// All records in this batch belong to one file.
@@ -343,6 +350,7 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 }
 
 func (w *AsyncWriter) persist(request persistRequest) {
+	delay := 100 * time.Millisecond
 	for {
 		var err error
 		if w.store.admission != nil {
@@ -357,7 +365,8 @@ func (w *AsyncWriter) persist(request persistRequest) {
 				return
 			}
 			w.recordWriteError(err)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(delay)
+			delay = min(delay*2, time.Second)
 			continue
 		}
 		w.store.refreshDiskFingerprint(request.bar)
@@ -454,6 +463,10 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 			flushLag = 0
 		}
 	}
+	oldestAge := int64(0)
+	if active := w.activeSinceMS.Load(); active > 0 && pending > 0 {
+		oldestAge = max(0, time.Now().UTC().UnixMilli()-active)
+	}
 	w.errMu.RLock()
 	lastError := w.lastError
 	w.errMu.RUnlock()
@@ -470,6 +483,7 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		LastQueuedAtMS:       lastQueued,
 		LastFlushAtMS:        lastFlush,
 		FlushLagMS:           flushLag,
+		OldestPendingAgeMS:   oldestAge,
 		LastError:            lastError,
 		IndependentAdmission: w.store != nil && w.store.admission != nil,
 	}

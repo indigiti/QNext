@@ -32,6 +32,15 @@ type canonicalOmission struct {
 	sources map[omissionLane]*durableSourceLane
 	omitted atomic.Uint64
 	held    atomic.Uint64
+
+	heldTarget     atomic.Uint64
+	heldSource     atomic.Uint64
+	heldMixed      atomic.Uint64
+	heldProof      atomic.Uint64
+	heldReference  atomic.Uint64
+	proofLockCount atomic.Uint64
+	proofLockWait  atomic.Uint64
+	proofLockHold  atomic.Uint64
 }
 
 type omissionLane struct {
@@ -53,6 +62,14 @@ type VerifiedOmissionStats struct {
 	Omitted             uint64    `json:"omitted_records"`
 	Held                uint64    `json:"held_candidate_records"`
 	DurableDependencies bool      `json:"durable_dependencies"`
+	HeldTarget          uint64    `json:"held_target_records"`
+	HeldSource          uint64    `json:"held_source_records"`
+	HeldMixed           uint64    `json:"held_mixed_records"`
+	HeldProof           uint64    `json:"held_proof_records"`
+	HeldReference       uint64    `json:"held_reference_records"`
+	ProofLockCount      uint64    `json:"proof_lock_count"`
+	ProofLockWaitNS     uint64    `json:"proof_lock_wait_ns"`
+	ProofLockHoldNS     uint64    `json:"proof_lock_hold_ns"`
 }
 
 // Configure before any producer starts, with the same read cutover and
@@ -126,7 +143,10 @@ func (s *Store) VerifiedCanonicalOmissionStats() VerifiedOmissionStats {
 		return VerifiedOmissionStats{}
 	}
 	p := s.omission
-	return VerifiedOmissionStats{Enabled: true, From: p.from, Omitted: p.omitted.Load(), Held: p.held.Load(), DurableDependencies: p.permanent}
+	return VerifiedOmissionStats{Enabled: true, From: p.from, Omitted: p.omitted.Load(), Held: p.held.Load(), DurableDependencies: p.permanent,
+		HeldTarget: p.heldTarget.Load(), HeldSource: p.heldSource.Load(), HeldMixed: p.heldMixed.Load(),
+		HeldProof: p.heldProof.Load(), HeldReference: p.heldReference.Load(), ProofLockCount: p.proofLockCount.Load(),
+		ProofLockWaitNS: p.proofLockWait.Load(), ProofLockHoldNS: p.proofLockHold.Load()}
 }
 
 func (s *Store) omissionScoped(bar domain.Bar) bool {
@@ -187,8 +207,15 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	if !needsProof {
 		return s.appendPhysicalBatch(bars)
 	}
+	lockStart := time.Now()
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	acquired := time.Now()
+	p.proofLockCount.Add(1)
+	p.proofLockWait.Add(uint64(acquired.Sub(lockStart)))
+	defer func() {
+		p.proofLockHold.Add(uint64(time.Since(acquired)))
+		p.mu.Unlock()
+	}()
 	day := first.OpenTime.UTC().Truncate(24 * time.Hour)
 	if !s.isCurrentDay(first.OpenTime) || day.Before(p.day) {
 		return s.appendPhysicalBatch(bars)
@@ -245,6 +272,10 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	}
 	var candidates uint64
 	var proofs []CanonicalDependency
+	var holdReason *atomic.Uint64
+	if !allProven {
+		holdReason = &p.heldTarget
+	}
 	for _, bar := range bars {
 		if s.omissionCandidate(bar) {
 			candidates++
@@ -252,10 +283,12 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 				children := p.provenChildren(s, bar)
 				if len(children) == 0 {
 					allProven = false
+					holdReason = &p.heldSource
 				} else if p.permanent {
 					proof, err := buildLiveDependency(bar, children)
 					if err != nil {
 						allProven = false
+						holdReason = &p.heldProof
 					} else {
 						proofs = append(proofs, proof)
 					}
@@ -263,6 +296,7 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			}
 		} else {
 			allProven = false
+			holdReason = &p.heldMixed
 		}
 	}
 	if allProven && candidates == uint64(len(bars)) {
@@ -278,12 +312,16 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			p.omitted.Add(candidates)
 			return nil
 		}
+		holdReason = &p.heldReference
 	}
 
 	if err := s.appendPhysicalBatch(bars); err != nil {
 		return err
 	}
 	p.held.Add(candidates)
+	if holdReason != nil && candidates > 0 {
+		holdReason.Add(candidates)
+	}
 	if lane != nil && !lane.blocked {
 		info, ok := derivedSourceFiles(path)
 		if !ok || info.plain == nil || info.compressed != nil {

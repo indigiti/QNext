@@ -48,7 +48,7 @@ class BacktestResult:
 
 
 class BacktestEngine:
-    VERSION = "qnext-backtest-v1"
+    VERSION = "qnext-backtest-v2"
 
     def __init__(
         self,
@@ -69,15 +69,19 @@ class BacktestEngine:
         series = list(bars)
         self._validate_bars(series)
         dataset_hash = self._dataset_hash(series)
-        run_seed = "|".join(
-            [
-                dataset_hash,
-                strategy.definition_hash,
-                self.execution.VERSION,
-                f"{self.initial_capital:.8f}",
-                f"{self.unit_size:.8f}",
-            ]
-        )
+        # Versioned identity includes all result-affecting execution inputs.
+        run_seed = json.dumps({
+            "dataset": dataset_hash,
+            "strategy": strategy.definition_hash,
+            "strategy_name": strategy.name,
+            "strategy_version": strategy.version,
+            "engine": self.VERSION,
+            "execution": self.execution.VERSION,
+            "execution_config": asdict(self.execution.config),
+            "initial_capital": self.initial_capital,
+            "unit_size": self.unit_size,
+            "liquidate_on_end": self.liquidate_on_end,
+        }, sort_keys=True, separators=(",", ":"), allow_nan=False)
         run_id = hashlib.sha256(run_seed.encode()).hexdigest()[:24]
 
         cash = self.initial_capital

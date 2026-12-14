@@ -34,6 +34,10 @@ const (
 )
 
 type WebSocketHandler struct {
+	// AllowSubscription is configured by the production symbol/timeframe authority.
+	AllowSubscription func(string, string) bool
+	connections       atomic.Int64
+
 	Broker        *Broker
 	AllowedOrigin func(*http.Request) bool
 	shadow        *synPlusShadowBridge // NIFTY backwards-compatible bridge
@@ -241,6 +245,13 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.connections.Add(1) > 2048 {
+		h.connections.Add(-1)
+		http.Error(w, "stream capacity reached", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.connections.Add(-1)
+
 	checkOrigin := h.AllowedOrigin
 	if checkOrigin == nil {
 		checkOrigin = sameOrigin
@@ -255,6 +266,12 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer h.Broker.webSocketConnections.Add(-1)
 	defer connection.Close()
 	connection.SetReadLimit(streamReadLimit)
+	if err := connection.SetReadDeadline(time.Now().Add(90 * time.Second)); err != nil {
+		return
+	}
+	connection.SetPongHandler(func(string) error {
+		return connection.SetReadDeadline(time.Now().Add(90 * time.Second))
+	})
 
 	var writeMu sync.Mutex
 	write := func(message serverMessage) error {
@@ -289,17 +306,54 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		doneOnce.Do(func() { close(done) })
 	}
 	defer stop()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := connection.WriteControl(websocket.PingMessage, nil, time.Now().Add(streamWriteTimeout)); err != nil {
+					_ = connection.Close()
+					return
+				}
+			}
+		}
+	}()
 
+	tokens := float64(128)
+	lastRequest := time.Now()
+	allowed := func(symbol, timeframe string) bool {
+		return len(symbol) <= 256 && len(timeframe) <= 16 && (h.AllowSubscription == nil || h.AllowSubscription(symbol, timeframe))
+	}
 	for {
 		var request clientMessage
 		if err := connection.ReadJSON(&request); err != nil {
 			return
 		}
 
+		now := time.Now()
+		tokens = min(128, tokens+now.Sub(lastRequest).Seconds()*32)
+		lastRequest = now
+		if tokens < 1 {
+			_ = write(protocolError("RATE_LIMIT", "stream request rate exceeded"))
+			return
+		}
+		tokens--
+
 		switch request.Op {
 		case "subscribe":
 			if request.Channel != "bars" || request.Symbol == "" || request.Timeframe == "" {
 				_ = write(protocolError("INVALID_SUBSCRIBE", "bars subscription requires symbol and timeframe"))
+				continue
+			}
+			if !allowed(request.Symbol, request.Timeframe) {
+				_ = write(protocolError("INVALID_SUBSCRIBE", "unknown symbol or timeframe"))
+				continue
+			}
+			if subscriptions[streamID(request.Symbol, request.Timeframe)] == nil && len(subscriptions) >= 64 {
+				_ = write(protocolError("SUBSCRIPTION_LIMIT", "subscription capacity reached"))
 				continue
 			}
 			subscription, err := h.Broker.Subscribe(request.Symbol, request.Timeframe, nil)
@@ -323,6 +377,15 @@ func (h *WebSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "resume":
 			if request.StreamID == "" || request.AfterSeq == nil {
 				_ = write(protocolError("INVALID_RESUME", "resume requires stream_id and after_seq"))
+				continue
+			}
+			instrument, timeframe, parseErr := parseStreamID(request.StreamID)
+			if parseErr != nil || !allowed(instrument, timeframe) || request.StreamID != streamID(instrument, timeframe) {
+				_ = write(protocolError("INVALID_RESUME", "unknown stream identity"))
+				continue
+			}
+			if subscriptions[request.StreamID] == nil && len(subscriptions) >= 64 {
+				_ = write(protocolError("SUBSCRIPTION_LIMIT", "subscription capacity reached"))
 				continue
 			}
 			subscription, err := h.Broker.SubscribeByID(request.StreamID, *request.AfterSeq)

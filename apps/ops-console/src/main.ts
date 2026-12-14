@@ -12,6 +12,7 @@ import {
 } from './api';
 import { coreRecordingSelection } from './core-recording-profile';
 import { filterStorageDates } from './storage-date-filter';
+import { datedStorageMarkup, formatStorageBytes, storageEscape } from './storage-presentation';
 import { pollPage } from './page-polling';
 import './style.css';
 import './indicator-workspace.css';
@@ -973,39 +974,17 @@ async function loadDiagnostics() {
   }
 }
 
-function formatStorageBytes(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return 'Unavailable';
-  if (value < 1000) return `${value} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let amount = value;
-  let index = -1;
-  do { amount /= 1000; index++; } while (amount >= 1000 && index < units.length - 1);
-  return `${amount.toFixed(1)} ${units[index]}`;
-}
-
-function storageEscape(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-}
-
 let latestFullStorage: StorageHealthSnapshot['full_inventory'];
 function renderDatedDatasets(): void {
   const target = document.getElementById('storage-dated-datasets')!;
   const full = latestFullStorage;
-  if (!full?.dated_market_data) { target.textContent = 'Date breakdown unavailable until the next updated inventory.'; return; }
-  const {rows, invalidRange} = filterStorageDates(full.dated_market_data.map(([date, counts]) => ({date, counts})),
+  const manual = (latestStorageReceipt?.manual_actions_enabled ?? latestStorageReceipt?.actions_enabled ?? false) && !latestStorageReceipt?.manual_pending && !storageMutationPending;
+  const markup = full && datedStorageMarkup(full,
     (document.getElementById('storage-days-period') as HTMLSelectElement).value,
     (document.getElementById('storage-days-from') as HTMLInputElement).value,
-    (document.getElementById('storage-days-to') as HTMLInputElement).value);
-  const keys = ['core', 'derived', 'raw', 'options', 'recovery', 'archive'];
-  const size = (n: number) => formatStorageBytes(n);
-  const partial = !full.complete || full.stale || full.dated_market_data_truncated;
-  const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
-  const manual = (latestStorageReceipt?.manual_actions_enabled ?? latestStorageReceipt?.actions_enabled ?? false) && !latestStorageReceipt?.manual_pending && !storageMutationPending;
-  target.innerHTML = `<p class="muted">All symbols · allocated bytes · ${partial ? 'Partial or stale' : 'Fresh inventory'}. Date labels are UTC partitions, not proof of safe deletion. Unclassified/undated storage files: ${size(full.undated_storage_allocated_bytes ?? 0)}.</p>
-    <p>${invalidRange ? 'Invalid date range' : `${rows.length} dates; showing up to 120. Select a narrower date range to see more.`}</p>
-    <table class="storage-table"><thead><tr><th>UTC date</th><th>Core</th><th>Other candles</th><th>Raw</th><th>Options</th><th>SYN+ journal</th><th>Archives</th></tr></thead><tbody>
-    ${rows.slice(0,120).map(row => `<tr><td>${storageEscape(row.date)}</td>${keys.map(key => `<td>${size(row.counts[key] ?? 0)}${manual && !partial && row.date < cutoff && (row.counts[key] ?? 0) > 0 && (key === 'raw' || key === 'options') ? ` <button type="button" class="danger compact" data-dataset-remove="${key}" data-day="${storageEscape(row.date)}">Remove</button>` : ''}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    (document.getElementById('storage-days-to') as HTMLInputElement).value, manual);
+  if (markup === undefined || markup === null) target.textContent = 'Date breakdown unavailable until the next updated inventory.';
+  else target.innerHTML = markup;
 }
 function renderStorageHealth(data: StorageHealthSnapshot): void {
   const summary = document.querySelector<HTMLDivElement>('#storage-health-summary')!;

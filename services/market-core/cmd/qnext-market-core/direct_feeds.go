@@ -20,10 +20,13 @@ import (
 )
 
 type directFeedState struct {
-	Spec    directfeed.Spec    `json:"spec"`
-	Active  bool               `json:"active"`
-	Error   string             `json:"error,omitempty"`
-	Binding directfeed.Binding `json:"-"`
+	Spec              directfeed.Spec    `json:"spec"`
+	Active            bool               `json:"active"`
+	Error             string             `json:"error,omitempty"`
+	Provider          string             `json:"provider,omitempty"`
+	Exchange          string             `json:"exchange,omitempty"`
+	HistoryTimeframes []string           `json:"history_timeframes,omitempty"`
+	Binding           directfeed.Binding `json:"-"`
 }
 
 func prepareDirectFeeds(ctx context.Context, adapters *directfeed.Registry, symbols *symbol.Registry, calendars *marketcalendar.Registry, specs []directfeed.Spec) []directFeedState {
@@ -43,6 +46,13 @@ func prepareDirectFeeds(ctx context.Context, adapters *directfeed.Registry, symb
 			} else {
 				state.Active = true
 				state.Binding = binding
+				state.Provider = binding.Provider
+				state.Exchange = binding.Instrument.Exchange
+				for _, tf := range []string{"1s", "5s", "1m"} {
+					if binding.SupportsHistory(tf) {
+						state.HistoryTimeframes = append(state.HistoryTimeframes, tf)
+					}
+				}
 			}
 		}
 		states = append(states, state)

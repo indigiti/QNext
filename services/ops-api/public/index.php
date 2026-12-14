@@ -156,6 +156,22 @@ try {
         if (!is_string($token)) {
             respond(400, ['error' => 'token is required']);
         }
+        $retry = $limiter->consume('session', $remote);
+        if ($retry > 0) {
+            header('Retry-After: ' . $retry);
+            respond(429, ['error' => 'too many setup attempts']);
+        }
+        // Provision this token out of band, not through an unauthenticated visitor.
+        $expectedSetupToken = getenv('QNEXT_OPS_BOOTSTRAP_TOKEN');
+        if (!is_string($expectedSetupToken) || trim($expectedSetupToken) === '') {
+            $expectedSetupToken = $_SERVER['QNEXT_OPS_BOOTSTRAP_TOKEN'] ?? $_ENV['QNEXT_OPS_BOOTSTRAP_TOKEN'] ?? '';
+        }
+        if (!is_string($expectedSetupToken) || strlen(trim($expectedSetupToken)) < 16) {
+            respond(503, ['error' => 'administrator bootstrap is not configured']);
+        }
+        if (!hash_equals(trim($expectedSetupToken), trim($token))) {
+            respond(403, ['error' => 'invalid bootstrap token']);
+        }
         $auth->initialize($token);
         set_admin_session_cookie($auth->issueSession(), Auth::sessionTTLSeconds());
         respond(201, ['initialized' => true, 'authenticated' => true]);

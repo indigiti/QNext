@@ -77,7 +77,7 @@ type DerivedReader struct {
 	indianPartialFrom time.Time
 	indianPartialIDs  map[string]bool
 	mu                sync.Mutex
-	build             *derivedBuild
+	builds            map[derivedDayKey]*derivedBuild
 	cache             map[derivedDayKey]derivedDay
 	source            derivedSourceSnapshot
 	sourceHits        atomic.Uint64
@@ -102,7 +102,7 @@ func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceRe
 			utcIDs[id] = true
 		}
 	}
-	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay)}
+	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay), builds: make(map[derivedDayKey]*derivedBuild)}
 }
 
 // EnableUTCPartialTargetsFrom allows the cutover day to contain both
@@ -420,19 +420,27 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		}
 		return nil, nil
 	}
-	// Preserve one active builder and a bounded admission wait. Same-key
-	// readers receive the completed result, including its error or empty state.
+	// At most two independent source lanes may build concurrently. Targets
+	// sharing the same source partition still serialize and reuse its snapshot.
+	// Same-target readers receive the completed result, including errors.
+	lane := derivedDayKey{id: id, timeframe: sourceTF, day: key.day}
 	var build *derivedBuild
 	var timer *time.Timer
 	for {
 		r.mu.Lock()
-		if r.build == nil {
+		waiting := r.builds[lane]
+		if waiting == nil && len(r.builds) < 2 {
 			build = &derivedBuild{key: key, done: make(chan struct{}), info: info}
-			r.build = build
+			r.builds[lane] = build
 			r.mu.Unlock()
 			break
 		}
-		waiting := r.build
+		if waiting == nil {
+			for _, active := range r.builds {
+				waiting = active
+				break
+			}
+		}
 		same := waiting.key == key
 		r.mu.Unlock()
 		if same {
@@ -470,7 +478,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	defer func() {
 		r.mu.Lock()
 		build.bars, build.err = bars, err
-		r.build = nil
+		delete(r.builds, lane)
 		close(build.done)
 		r.mu.Unlock()
 	}()

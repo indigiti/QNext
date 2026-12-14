@@ -55,3 +55,48 @@ func evaluateMarketReadiness(
 	}
 	return len(reasons) == 0, reasons
 }
+
+type calendarExpiryStatus struct {
+	CalendarID     string `json:"calendar_id"`
+	CertifiedUntil string `json:"certified_until"`
+	DaysRemaining  int    `json:"days_remaining"`
+	Status         string `json:"status"`
+}
+
+// The upper bound is exclusive. Warnings do not change readiness until the
+// actual coverage expires and never invent holiday dates.
+func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry) []calendarExpiryStatus {
+	if calendars == nil {
+		return nil
+	}
+	result := make([]calendarExpiryStatus, 0, 4)
+	for _, id := range []string{"NSE_EQ", "BSE_EQ", "NSE_FO", "BSE_FO"} {
+		row := calendarExpiryStatus{CalendarID: id, Status: "UNKNOWN"}
+		if definition, ok := calendars.Definition(id); ok {
+			row.CertifiedUntil = definition.SupportedTo
+			loc, err := time.LoadLocation(definition.Timezone)
+			if err == nil {
+				end, err := time.ParseInLocation("2006-01-02", definition.SupportedTo, loc)
+				if err == nil {
+					local := now.In(loc)
+					today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+					row.DaysRemaining = int(end.Sub(today).Hours() / 24)
+					switch {
+					case row.DaysRemaining <= 0:
+						row.Status = "EXPIRED"
+					case row.DaysRemaining <= 7:
+						row.Status = "CRITICAL"
+					case row.DaysRemaining <= 30:
+						row.Status = "WARNING"
+					case row.DaysRemaining <= 90:
+						row.Status = "RENEWAL_DUE"
+					default:
+						row.Status = "CERTIFIED"
+					}
+				}
+			}
+		}
+		result = append(result, row)
+	}
+	return result
+}
