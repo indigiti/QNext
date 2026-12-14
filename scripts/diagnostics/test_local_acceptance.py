@@ -2,7 +2,7 @@ import unittest
 from urllib.error import URLError
 
 from qnext_local_acceptance import (
-    inspect, identity, candle_sample, calendar_allows, parity, client, validate_window, rollup_parity,
+    inspect, identity, candle_sample, calendar_allows, parity, client, validate_window, rollup_parity, complete_bucket_window, DERIVED_FRAMES,
 )
 
 CORE, RELEASE = "a"*40, "b"*40
@@ -115,6 +115,42 @@ class LocalAcceptanceTests(unittest.TestCase):
         self.assertEqual(rollup_parity({}, {START:bar(START)}, 5000, 60000)["status"], "INCONCLUSIVE")
         with self.assertRaises(ValueError):
             inspect(fixture, MANIFEST, RELEASE, [SOURCE], START, END, NOW, one_second=[SYN])
+
+    def test_derived_session_aligned_parity_and_missing_or_bad_candle(self):
+        # Two minute-aligned audit minutes; the 45s buckets start at the
+        # exchange session anchor rather than an arbitrary audit start.
+        def derived_fixture(path, query=None):
+            if path == "/api/v1/bars" and query["timeframe"] in DERIVED_FRAMES:
+                step = DERIVED_FRAMES[query["timeframe"]][1]
+                return {"bars": [dict(bar(t), volume=step/1000*2)
+                                 for t in range(query["from_ms"], query["to_ms"], step)]}
+            return fixture(path, query)
+        report = inspect(derived_fixture, MANIFEST, RELEASE, [SOURCE],
+                         START, END, NOW, derived=["10s","45s","2m"])
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual([r["observed"] for r in report["checks"]
+                          if r["check"] == "derived_coverage"], [12, 2, 1])
+        self.assertEqual(complete_bucket_window(START+60000, START+180000, START, 45000),
+                         (START+90000, START+180000))
+        def bad(path, query=None):
+            payload = derived_fixture(path, query)
+            if path == "/api/v1/bars" and query["timeframe"] == "10s":
+                payload["bars"][0]["close"] += .5
+            return payload
+        self.assertEqual(inspect(bad, MANIFEST, RELEASE, [SOURCE], START, END, NOW,
+                                 derived=["10s"])["status"], "FAIL")
+        def missing(path, query=None):
+            payload = derived_fixture(path, query)
+            if path == "/api/v1/bars" and query["timeframe"] == "10s":
+                payload["bars"].pop()
+            return payload
+        self.assertEqual(inspect(missing, MANIFEST, RELEASE, [SOURCE], START, END, NOW,
+                                 derived=["10s"])["status"], "FAIL")
+        self.assertEqual(inspect(derived_fixture, MANIFEST, RELEASE, [SOURCE],
+                                 START, END, NOW, derived=["5m"])["status"], "INCONCLUSIVE")
+        with self.assertRaises(ValueError):
+            inspect(derived_fixture, MANIFEST, RELEASE, [SOURCE], START, END, NOW,
+                    derived=["10s","10s"])
 
     def test_missing_catalog_id_is_failure(self):
         self.assertEqual(self.run_report(instruments=["UNKNOWN"])["status"], "FAIL")
