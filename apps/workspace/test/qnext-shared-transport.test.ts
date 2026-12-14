@@ -423,3 +423,31 @@ it('shares one canonical live stream across Pine minute aliases', async () => {
     for (const callback of [first,second,third]) expect(callback).toHaveBeenCalledTimes(1);
   } finally {stops.forEach(stop=>stop());}
 });
+
+it('prevents a lower same-timestamp revision from repainting a corrected live tail', async () => {
+  const socket = new FakeSocket();
+  const scope = createQNextReadScope();
+  const observer = vi.fn(), consumer = vi.fn();
+  const provider = new QNextProvider({fetchImpl:jsonFetch(),webSocketFactory:()=>socket,readScope:scope,onDeliveredBar:observer});
+  const stop = provider.subscribe('NIFTY','15s',consumer);
+  try {
+    await waitFor(()=>socket.onopen!==null);
+    socket.open();
+    await waitFor(()=>socket.sent.length===1);
+    const stream_id = 'bars:NSE:NIFTY50:15s';
+    socket.message({op:'subscribed',stream_id,seq:0,symbol:'NSE:NIFTY50',timeframe:'15s'});
+    const send=(seq:number,time:number,revision:number,close:number)=>socket.message({
+      op:'update',stream_id,seq,bar:{time,revision,open:10,high:20,low:5,close}
+    });
+    send(1,100,3,15);
+    send(2,100,2,12);
+    send(3,100,3,16);
+    send(4,200,0,11);
+    send(5,100,4,17);
+    send(6,200,1,13);
+    expect(consumer.mock.calls.map(([bar])=>[bar.time,bar.revision,bar.close])).toEqual([
+      [100,3,15],[100,3,16],[200,0,11],[100,4,17],[200,1,13],
+    ]);
+    expect(observer).toHaveBeenCalledTimes(5);
+  } finally {stop();}
+});

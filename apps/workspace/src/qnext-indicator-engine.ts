@@ -141,22 +141,35 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           ? Math.min(calculator.unchangedPrefix, prior.times.length, bars.length) : 0;
         // On unchanged complete notifications retain the entire immutable
         // model arrays. Palette-only changes can reuse price/time geometry.
-        const allNumeric = !!prior && numericPrefix === bars.length && prior.times.length === bars.length;
+        // Price anchors and timestamps have narrower dependencies than ATR
+        // and trend. A high/low correction can leave the selected price
+        // and all times unchanged. Compare only the unproven suffix.
+        let timePrefix = numericPrefix;
+        let pricePrefix = numericPrefix;
+        if (prior) {
+          const limit = Math.min(prior.times.length, bars.length);
+          while (timePrefix < limit && Object.is(prior.times[timePrefix], bars[timePrefix]!.time)) timePrefix++;
+          while (pricePrefix < limit && Object.is(prior.times[pricePrefix], bars[pricePrefix]!.time) &&
+            Object.is(prior.pricePoints[pricePrefix]?.value, result.source[pricePrefix] ?? null)) pricePrefix++;
+        }
+        const allTimes = !!prior && timePrefix === bars.length && prior.times.length === bars.length;
+        const allPrices = !!prior && pricePrefix === bars.length && prior.times.length === bars.length;
         const allStyled = !!prior && prefix === bars.length && prior.times.length === bars.length &&
           prior.upColor === settings.upColor && prior.downColor === settings.downColor &&
           prior.colorBars === settings.colorBars;
         const emaPoints: LineLikeSeries['points'] = allStyled ? prior!.emaPoints : prior?.emaPoints.slice(0, prefix) ?? [];
-        const pricePoints: LineLikeSeries['points'] = allNumeric ? prior!.pricePoints : prior?.pricePoints.slice(0, numericPrefix) ?? [];
-        const times = allNumeric ? prior!.times : prior?.times.slice(0, numericPrefix) ?? [];
+        const pricePoints: LineLikeSeries['points'] = allPrices ? prior!.pricePoints : prior?.pricePoints.slice(0, pricePrefix) ?? [];
+        const times = allTimes ? prior!.times : prior?.times.slice(0, timePrefix) ?? [];
         const colors = allStyled ? prior!.colors : prior?.colors.slice(0, prefix) ?? [];
         const barColors: NonNullable<IndicatorModel['barColors']> = allStyled ? prior!.barColors :
           prior?.barColors.slice(0, prefix > 0 ? prior.colorCounts[prefix - 1] : 0) ?? [];
         const colorCounts = allStyled ? prior!.colorCounts : prior?.colorCounts.slice(0, prefix) ?? [];
-        if (!allNumeric) {
-          for (let i = numericPrefix; i < bars.length; i++) {
-            const time = bars[i]!.time;
-            times.push(time);
-            pricePoints.push({time, value: result.source[i] ?? null});
+        if (!allTimes) {
+          for (let i = timePrefix; i < bars.length; i++) times.push(bars[i]!.time);
+        }
+        if (!allPrices) {
+          for (let i = pricePrefix; i < bars.length; i++) {
+            pricePoints.push({time: bars[i]!.time, value: result.source[i] ?? null});
           }
         }
         if (!allStyled) {

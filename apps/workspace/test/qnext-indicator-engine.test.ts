@@ -354,3 +354,28 @@ it('reuses unchanged complete models and price geometry on style or trend thresh
   expect(handlers.onError).not.toHaveBeenCalled();
   session.stop();
 });
+
+it('keeps price geometry when a high-only revision changes ATR but not the selected close', async () => {
+  const engine = new QNextIndicatorEngine();
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:{...settings,priceSource:'close'}}), 'independent-geometry');
+  const bars = Array.from({length:1000},(_,i)=>{const close=100+Math.sin(i/3)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const handlers = {onModel:vi.fn(),onError:vi.fn()};
+  const session = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  try {
+    const first = handlers.onModel.mock.calls[0]![0];
+    const oldContext = await session.getContext!();
+    bars[990]!.high += 10;
+    session.notifyBars();
+    const revised = handlers.onModel.mock.calls.at(-1)![0];
+    expect(revised.series[1].points).toBe(first.series[1].points);
+    const expected = calculateAdaptiveEma(bars,{...settings,priceSource:'close'});
+    expect((await session.getContext!())?.plots.ATR.map(p=>p.value)).toEqual(expected.atr);
+    expect(oldContext?.plots.ATR[990]?.value).not.toBe(expected.atr[990]);
+    session.update({priceSource:'high'});
+    const changed = handlers.onModel.mock.calls.at(-1)![0];
+    expect(changed.series[1].points).not.toBe(revised.series[1].points);
+    expect(changed.series[1].points[990].value).toBe(bars[990]!.high);
+    expect(first.series[1].points[990].value).toBe(bars[990]!.close);
+    expect(handlers.onError).not.toHaveBeenCalled();
+  } finally { session.stop(); }
+});

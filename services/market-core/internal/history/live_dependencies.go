@@ -272,31 +272,31 @@ func (p *canonicalOmission) liveReferenceEligible(state *omissionProofState, s *
 	if prior.blocked {
 		return false
 	}
-	if !owned {
+	if !owned || prior.info == nil {
 		if os.IsNotExist(err) {
-			// An ordinary physical partition never becomes a compact base
-			// implicitly. Mixed continuation requires an existing live proof.
-			return overlay == nil
-		}
-		state.refs[key] = liveReferenceLane{blocked: true}
-		if err != nil || !ref.Mode().IsRegular() {
-			return false
-		}
-		raw, err := readHistoryReference(path + ".ref")
-		if err != nil || !isLiveDependencyReference(raw) {
-			return false
-		}
-		bars, err := s.readLiveDependencyDay(first.InstrumentID, first.Timeframe, state.day, raw)
-		after, statErr := os.Lstat(path + ".ref")
-		if err != nil || statErr != nil || len(bars) == 0 || !sameDerivedFile(ref, after) {
-			return false
-		}
-		for _, bar := range bars {
-			if end := bar.CloseTime.UnixMilli(); end > prior.close {
-				prior.close = end
+			// An existing physical prefix can be kept verbatim. A compact
+			// suffix may start only strictly after its validated watermark.
+		} else {
+			state.refs[key] = liveReferenceLane{blocked: true}
+			if err != nil || !ref.Mode().IsRegular() || owned {
+				return false
 			}
+			raw, err := readHistoryReference(path + ".ref")
+			if err != nil || !isLiveDependencyReference(raw) {
+				return false
+			}
+			bars, err := s.readLiveDependencyDay(first.InstrumentID, first.Timeframe, state.day, raw)
+			after, statErr := os.Lstat(path + ".ref")
+			if err != nil || statErr != nil || len(bars) == 0 || !sameDerivedFile(ref, after) {
+				return false
+			}
+			for _, bar := range bars {
+				if end := bar.CloseTime.UnixMilli(); end > prior.close {
+					prior.close = end
+				}
+			}
+			prior.info = after
 		}
-		prior.info = after
 	} else if err != nil || !ref.Mode().IsRegular() || !sameDerivedFile(ref, prior.info) {
 		state.refs[key] = liveReferenceLane{blocked: true}
 		return false
@@ -315,8 +315,10 @@ func (p *canonicalOmission) liveReferenceEligible(state *omissionProofState, s *
 		after, statErr := os.Lstat(path)
 		afterRef, refErr := os.Lstat(path + ".ref")
 		_, gzErr := os.Lstat(path + ".gz")
-		if err != nil || statErr != nil || refErr != nil || !os.IsNotExist(gzErr) ||
-			!sameDerivedFile(overlay, after) || !sameDerivedFile(prior.info, afterRef) || len(bars) == 0 {
+		stableRef := (prior.info == nil && os.IsNotExist(refErr)) ||
+			(refErr == nil && sameDerivedFile(prior.info, afterRef))
+		if err != nil || statErr != nil || !stableRef || !os.IsNotExist(gzErr) ||
+			!sameDerivedFile(overlay, after) || len(bars) == 0 {
 			state.refs[key] = liveReferenceLane{blocked: true}
 			return false
 		}
@@ -347,7 +349,8 @@ func (p *canonicalOmission) appendLiveReference(state *omissionProofState, s *St
 	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(state, s, path, first) {
 		return false, nil
 	}
-	prior, owned := state.refs[key]
+	prior := state.refs[key]
+	owned := prior.info != nil
 	var data []byte
 	if !owned {
 		header, err := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: first.InstrumentID,

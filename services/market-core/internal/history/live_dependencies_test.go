@@ -492,3 +492,78 @@ func TestHistoricalDependencySourceProtectedAfterOmissionDisabled(t *testing.T) 
 		t.Fatal("historical dependency was invalidated", err)
 	}
 }
+
+func TestPermanentOmissionStartsAfterPhysicalPrefix(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "canonical-candles-permanent"), []byte("PERMANENT CANONICAL HISTORY/1\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store := New(filepath.Join(root, "storage"))
+	fixedCurrentDay(store, day)
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) != 375 {
+		t.Fatal("source fixture", err)
+	}
+	targets, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[350:], candle.New("fixture"))
+	if err != nil || incomplete != 0 || len(targets) != 5 {
+		t.Fatal("target fixture", err)
+	}
+	prefix := targets[0]
+	prefix.Revision++
+	prefix.Corrected = true
+	prefix.Volume += 100
+	if err := store.AppendBar(prefix); err != nil {
+		t.Fatal(err)
+	}
+	path := store.dayPath(derivedFixtureID, "5m", day)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+		pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+		t.Fatal(err)
+	}
+	// Adopt the existing canonical source under the permanent migration gate.
+	if err := store.AppendBar(source[len(source)-1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets[1:3] {
+		if err := store.AppendBar(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !reflect.DeepEqual(before, after) || store.VerifiedCanonicalOmissionStats().Omitted != 2 {
+		t.Fatal("physical prefix prevented compact suffix or was modified", err)
+	}
+	store = New(store.root)
+	fixedCurrentDay(store, day)
+	if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+		pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(source[len(source)-1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(targets[3]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(targets[0]); err != nil {
+		t.Fatal(err)
+	}
+	if store.VerifiedCanonicalOmissionStats().Omitted != 1 {
+		t.Fatal("overlapping prefix was omitted or suffix was not resumed")
+	}
+	got, err := store.LoadDay(derivedFixtureID, "5m", day)
+	if err != nil || len(got) != 4 || got[0].Revision != prefix.Revision || got[0].Volume != prefix.Volume ||
+		got[3] != fromBar(targets[3]).toBar() {
+		t.Fatalf("mixed day parity failed: %v", err)
+	}
+}
