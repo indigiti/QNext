@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { QNextProvider, createQNextReadScope } from '../src/qnext-provider';
+import { QNextProvider, createQNextReadScope, correctionKey, hasScopedCorrection } from '../src/qnext-provider';
 
 const symbolsPayload = {
   symbols: [
@@ -482,9 +482,28 @@ it('retains corrected historical revision fences after the tail advances', async
     send(7,50,0,9);
     send(8,100,4,18);
     expect(scope.correctionRevision).toBe(correctionBefore+3);
+    expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:NIFTY50','15s')]),correctionBefore)).toBe(true);
+    expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:NIFTY50','1m')]),correctionBefore)).toBe(false);
     expect(consumer.mock.calls.map(([bar])=>[bar.time,bar.revision,bar.close])).toEqual([
       [100,3,15],[200,0,11],[100,4,17],[50,0,9],[100,4,18],
     ]);
     expect(observer).toHaveBeenCalledTimes(5);
   } finally {stop();}
+});
+
+
+it('scopes correction evidence by canonical stream identity and falls back after eviction', () => {
+  const scope = createQNextReadScope();
+  const primary = correctionKey('NSE:NIFTY50','1m');
+  const higher = correctionKey('nse:nifty50','60');
+  expect(higher).toBe(correctionKey('NSE:NIFTY50','1h'));
+  const dependencies = new Set([primary,higher]);
+  scope.correctionKeys.set(correctionKey('OTHER:XYZ','1h'),1);
+  expect(hasScopedCorrection(scope,dependencies,0)).toBe(false);
+  scope.correctionKeys.set(higher,2);
+  expect(hasScopedCorrection(scope,dependencies,1)).toBe(true);
+  expect(hasScopedCorrection(scope,dependencies,2)).toBe(false);
+  scope.correctionFloor = 3;
+  expect(hasScopedCorrection(scope,dependencies,2)).toBe(true);
+  expect(hasScopedCorrection(scope,dependencies,3)).toBe(false);
 });

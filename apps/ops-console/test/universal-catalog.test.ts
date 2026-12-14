@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from '../src/universal-catalog';
+import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, savedDirectDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from '../src/universal-catalog';
 
 describe('universal catalog safety', () => {
   const candidate: DirectoryRow = {name:'OKX',family:'Crypto API',detail:'Not certified',state:'Candidate'};
@@ -84,4 +84,21 @@ it('retains configured provider management evidence when quotes are observed', (
   const configured: DirectoryRow = {name:'CUSTOM',family:'Data provider',state:'Configured',detail:'2 prepared',route:'settings'};
   const observed: DirectoryRow = {name:'custom',family:'Data provider',state:'Observed',detail:'Quotes observed'};
   expect(mergeDirectory([configured],[observed])).toEqual([{...configured,detail:'2 prepared · Quotes observed'}]);
+});
+
+
+it('preserves management and telemetry evidence in either order without duplicating details', () => {
+  const configured: DirectoryRow = {name:'CUSTOM',family:'Data provider',state:'Configured',detail:'Saved settings',route:'settings'};
+  const observed: DirectoryRow = {name:'custom',family:'Data provider',state:'Observed',detail:'Quotes observed'};
+  const expected = [{...configured,detail:'Saved settings · Quotes observed'}];
+  expect(mergeDirectory([observed],[configured])).toEqual(expected);
+  expect(mergeDirectory(expected,[configured,observed])).toEqual(expected);
+});
+
+it('shows saved disabled direct adapters even when the runtime has no registered feeds', () => {
+  const saved = savedDirectDirectoryEvidence({version:'v',max_feeds:8,activation:'restart_required',feeds:[
+    {adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false},
+  ]});
+  expect(saved.exchanges[0]).toMatchObject({name:'BITUNIX',state:'Configured',detail:'0 enabled in saved settings · 1 configured; runtime not asserted'});
+  expect(saved.providers[0]).toMatchObject({name:'BITUNIX',state:'Configured',route:'settings'});
 });

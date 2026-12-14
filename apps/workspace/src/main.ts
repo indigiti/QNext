@@ -6,7 +6,7 @@ import { normalizeLightweightLayout, resolveChartEngine, type QNextChartEngine }
 import type { QNextLightweightWorkspace } from './charts/lightweight-workspace';
 import type { VelaWorkspace as VelaWorkspaceInstance } from '@luxalgo/vela/workspace';
 import type { VelaSignalTrace as VelaSignalTraceInstance } from './charts/vela-signal-trace';
-import { QNextProvider, createQNextReadScope } from './qnext-provider';
+import { QNextProvider, createQNextReadScope, correctionKey, hasScopedCorrection } from './qnext-provider';
 import { BrowserTabQuotes, installBrowserTab } from './browser-tab';
 import { qnextBrowserLatencySnapshot, qnextFrameOpportunitySnapshot } from './live-latency';
 import './style.css';
@@ -235,7 +235,10 @@ async function bootstrapVela(timeframes: string[]) {
       pine: () => {
         const engine = withChartAlertSwitch(
           withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace),
-            () => readScope.historyRevision, () => readScope.correctionRevision),
+            () => readScope.historyRevision, () => readScope.correctionRevision, {
+              resolveKey: async (symbol, timeframe) => correctionKey(await catalogProvider.resolveInstrumentID(symbol), timeframe),
+              changedSince: (keys, since) => hasScopedCorrection(readScope, keys, since),
+            }),
           velaChartAlerts, indicatorLabMode,
         );
         return profile ? profile.wrap(engine, 'pine') : engine;

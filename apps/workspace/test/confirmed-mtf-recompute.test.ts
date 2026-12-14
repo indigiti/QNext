@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ExecutionRequest, ExecutionSession, PreparedScript, ScriptingEngine,
 } from '@luxalgo/vela/plugin';
-import { withConfirmedMtfRecompute } from '../src/pine-engine';
+import { trackMtfCorrections, withConfirmedMtfRecompute } from '../src/pine-engine';
 
 function setup(title = 'FVG', historyRevision?: () => number, correctionRevision?: () => number) {
   const session: ExecutionSession = {
@@ -306,3 +306,39 @@ it.each(['@qnext-confirmed-mtf-recompute','@qnext-incremental-mtf'])(
     } finally {active.stop();}
   },
 );
+
+
+it('tracks actual secondary fetch dependencies and stays conservative during identity resolution', async () => {
+  const {engine,request} = setup();
+  const prepared = await engine.prepare('// @qnext-incremental-mtf','dependency-scope');
+  const epochs = new Map<string,number>();
+  const changedSince = vi.fn((keys:ReadonlySet<string>, since:number) =>
+    [...keys].some(key => (epochs.get(key) ?? 0) > since));
+  const tracker = trackMtfCorrections({...request(prepared),fetchSeries:async()=>[]},{
+    resolveKey:async(symbol,tf)=>symbol+':'+tf,
+    changedSince,
+  });
+  expect(tracker.relevant(0)).toBe(true);
+  await vi.waitFor(()=>expect(tracker.relevant(0)).toBe(false));
+  epochs.set('OTHER:5',1);
+  expect(tracker.relevant(0)).toBe(false);
+  await tracker.request.fetchSeries!('HTF','5',{});
+  await vi.waitFor(()=>expect(tracker.relevant(0)).toBe(false));
+  epochs.set('HTF:5',2);
+  expect(tracker.relevant(1)).toBe(true);
+  expect(tracker.relevant(2)).toBe(false);
+  epochs.set('NIFTY-SYN+:15s',3);
+  expect(tracker.relevant(2)).toBe(true);
+});
+
+it('falls back to global invalidation when a dependency cannot be resolved', async () => {
+  const {engine,request} = setup();
+  const prepared = await engine.prepare('// @qnext-incremental-mtf','unknown-dependency');
+  const tracker = trackMtfCorrections({...request(prepared),fetchSeries:async()=>[]},{
+    resolveKey:async()=>{throw Error('not registered');},
+    changedSince:()=>false,
+  });
+  await tracker.request.fetchSeries!('unknown','5',{});
+  await Promise.resolve();
+  expect(tracker.relevant(0)).toBe(true);
+});

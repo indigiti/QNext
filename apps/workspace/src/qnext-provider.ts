@@ -75,7 +75,21 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0, correctionRevision: 0};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0, correctionRevision: 0, correctionFloor: 0, correctionKeys: new Map<string, number>()};
+}
+
+// Canonical identity keeps Pine aliases (60/60m/1h, bare/qualified
+// instrument names) on the same correction lane.
+export function correctionKey(instrumentID: string, timeframe: string): string {
+  return JSON.stringify([instrumentID.trim().toUpperCase(), normalizeHistoryTimeframe(timeframe)]);
+}
+
+export function hasScopedCorrection(scope: ReturnType<typeof createQNextReadScope>,
+  keys: ReadonlySet<string>, since: number): boolean {
+  // Eviction means exact negative evidence is no longer available.
+  if (scope.correctionFloor > since) return true;
+  for (const key of keys) if ((scope.correctionKeys.get(key) ?? 0) > since) return true;
+  return false;
 }
 
 interface CalendarPayload {
@@ -718,7 +732,18 @@ export class QNextProvider {
     // Keep correction notifications independent of ordinary REST reads.
     // Publish before callbacks so the Pine wrapper can observe the change.
     if (revision > 0 || (latestTime !== undefined && bar.time < latestTime)) {
-      this.readScope.correctionRevision++;
+      const scope = this.readScope;
+      const epoch = ++scope.correctionRevision;
+      const key = correctionKey(subscription.instrumentID, subscription.timeframe);
+      scope.correctionKeys.delete(key);
+      scope.correctionKeys.set(key, epoch);
+      if (scope.correctionKeys.size > 512) {
+        const oldest = scope.correctionKeys.entries().next();
+        if (!oldest.done) {
+          scope.correctionFloor = Math.max(scope.correctionFloor, oldest.value[1]);
+          scope.correctionKeys.delete(oldest.value[0]);
+        }
+      }
     }
     if (latestTime === undefined || bar.time >= latestTime) {
       subscription.latestDeliveredTime = bar.time;

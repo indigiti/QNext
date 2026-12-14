@@ -7,6 +7,44 @@ import { wrapPineModelTrace } from './charts/vela-pine-model-observer';
 
 export type QNextPineMode = 'worker' | 'main';
 
+export interface MtfCorrectionScope {
+  resolveKey(symbol: string, timeframe: string): Promise<string>;
+  changedSince(keys: ReadonlySet<string>, since: number): boolean;
+}
+
+// Track the primary market and actual fetchSeries calls, not guessed Pine
+// source strings. Keep a bounded union for dynamic inputs; unresolved or
+// excessive dependencies deliberately retain the conservative global policy.
+export function trackMtfCorrections(req: ExecutionRequest, scope: MtfCorrectionScope) {
+  const keys = new Set<string>();
+  const seen = new Set<string>();
+  let pending = 0;
+  let unknown = false;
+  const record = (symbol: string, timeframe: string) => {
+    if (unknown) return;
+    const identity = JSON.stringify([symbol, timeframe]);
+    if (seen.has(identity)) return;
+    if (seen.size >= 64) { unknown = true; return; }
+    seen.add(identity);
+    pending++;
+    void Promise.resolve().then(() => scope.resolveKey(symbol, timeframe)).then(
+      key => { keys.add(key); },
+      () => { unknown = true; },
+    ).finally(() => { pending--; });
+  };
+  if (req.market.symbol && req.market.timeframe) record(req.market.symbol, req.market.timeframe);
+  else unknown = true;
+  const fetchSeries = req.fetchSeries;
+  const request: ExecutionRequest = fetchSeries ? {...req, fetchSeries: (...args) => {
+    record(args[0], args[1]);
+    return fetchSeries(...args);
+  }} : req;
+  return {
+    request,
+    relevant: (since: number) => unknown || pending > 0 || keys.size === 0 || scope.changedSince(keys, since),
+  };
+}
+
 // QNext uses the worker in production to keep Pine execution off the UI thread.
 // Opt into 'main' in window.__QNEXT_CONFIG__ only for controlled parity diagnosis.
 export function resolveQNextPineMode(value: unknown): QNextPineMode {
@@ -27,6 +65,7 @@ export function withConfirmedMtfRecompute(
   engine: ScriptingEngine,
   historyRevision?: () => number,
   correctionRevision?: () => number,
+  correctionScope?: MtfCorrectionScope,
 ): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
   const incremental = new WeakSet<PreparedScript>();
@@ -94,11 +133,14 @@ export function withConfirmedMtfRecompute(
       return promise;
     },
     execute(req, handlers) {
-      if (req.mode === 'live' && incremental.has(req.prepared) && !req.prepared.reactsToViewport) {
-        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision);
-      }
-      if (req.mode !== 'live' || !optedIn.has(req.prepared)) {
+      const streaming = req.mode === 'live' && incremental.has(req.prepared) && !req.prepared.reactsToViewport;
+      if (!streaming && (req.mode !== 'live' || !optedIn.has(req.prepared))) {
         return engine.execute(req, handlers);
+      }
+      const tracked = correctionScope && req.fetchSeries ? trackMtfCorrections(req, correctionScope) : undefined;
+      req = tracked?.request ?? req;
+      if (streaming) {
+        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision, tracked?.relevant);
       }
       // Rebuild from the latest candle snapshot rather than mutating a cached
       // secondary Pine context. Input changes still trigger a run immediately.
@@ -151,7 +193,8 @@ export function withConfirmedMtfRecompute(
           }
           const current = snapshotKey(req, lastScheduled);
           const correction = readCorrection?.();
-          const secondaryChanged = correction !== observedCorrection;
+          const secondaryChanged = correction !== observedCorrection &&
+            (observedCorrection === undefined || !tracked || tracked.relevant(observedCorrection));
           observedCorrection = correction;
           // Exact validation on boundaries, backfills and provider corrections.
           // Without provider revision evidence, use the conservative full scan.
@@ -208,6 +251,7 @@ function revisionSafeLiveSession(
   req: ExecutionRequest,
   session: ExecutionSession,
   correctionRevision?: () => number,
+  relevantCorrection?: (since: number) => boolean,
 ): ExecutionSession {
   const revisions = new BarRevisionIndex(VELA_MAX_HISTORY, true);
   const barsNow = () => req.getBars?.() ?? req.bars;
@@ -246,7 +290,8 @@ function revisionSafeLiveSession(
       const prefix = revisions.prefix(bars);
       const changed = prefix !== bars.length || oldCount !== bars.length;
       const correction = readCorrection?.();
-      const secondaryChanged = correction !== observedCorrection;
+      const secondaryChanged = correction !== observedCorrection &&
+        (observedCorrection === undefined || !relevantCorrection || relevantCorrection(observedCorrection));
       observedCorrection = correction;
       // A bounded index overflow cannot prove tail-only changes.
       // A secondary series may have changed without changing any primary bar.

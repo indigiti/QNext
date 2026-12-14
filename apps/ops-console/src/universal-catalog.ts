@@ -29,9 +29,16 @@ export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: re
     const prior = rows.get(key);
     // Observed quotes do not replace saved configuration evidence or its
     // management route. Preserve both without asserting live certification.
-    rows.set(key, prior?.state === 'Configured' && row.state === 'Observed'
-      ? {...prior, detail: prior.detail + ' · ' + row.detail}
-      : row);
+    if (prior && (prior.state === 'Configured' || row.state === 'Configured') &&
+        (prior.state === 'Observed' || prior.state === 'Configured') &&
+        (row.state === 'Observed' || row.state === 'Configured')) {
+      const configured = prior.state === 'Configured' ? prior : row;
+      const other = configured === prior ? row : prior;
+      const detail = [...new Set([...configured.detail.split(' · '), ...other.detail.split(' · ')])].join(' · ');
+      rows.set(key, {...configured, detail, route: configured.route ?? other.route, scope: configured.scope ?? other.scope});
+    } else if (!prior || row.state !== 'Candidate' || prior.state === 'Candidate') {
+      rows.set(key, row);
+    }
   }
   return Array.from(rows.values()).sort((a,b) =>
     Number(a.state === 'Candidate') - Number(b.state === 'Candidate') || a.name.localeCompare(b.name));
@@ -89,9 +96,21 @@ export function directDirectoryEvidence(feeds: NonNullable<NonNullable<import('.
   }
   const rows = (groups: Map<string, Group>, provider: boolean): DirectoryRow[] =>
     Array.from(groups, ([name, group]) => ({
-      name, family: provider ? 'Data provider' : 'Crypto API', state: 'Configured',
+      name, family: provider ? 'Data provider' : (exchangeCandidates.find(candidate => candidate.name.toUpperCase() === name)?.family ?? 'Other API'), state: 'Configured',
       route: provider ? 'settings' : 'market', scope: 'other',
       detail: group.active + '/' + group.enabled + ' prepared · ' + group.total + ' configured; live health separate',
     }));
   return { exchanges: rows(exchangeGroups, false), providers: rows(providerGroups, true) };
+}
+
+
+// Desired configuration can outlive the runtime registry (including disabled
+// adapters). List it without inventing active subscriptions or quote evidence.
+export function savedDirectDirectoryEvidence(config?: DirectFeedConfig): {exchanges:DirectoryRow[];providers:DirectoryRow[]} {
+  const groups = directDirectoryEvidence((config?.feeds ?? []).map(spec => ({spec,active:false})));
+  const saved = (row: DirectoryRow): DirectoryRow => ({
+    ...row, detail: row.detail.replace(/^0\/([0-9]+) prepared · /, '$1 enabled in saved settings · ')
+      .replace('; live health separate','; runtime not asserted'),
+  });
+  return {exchanges:groups.exchanges.map(saved),providers:groups.providers.map(saved)};
 }
