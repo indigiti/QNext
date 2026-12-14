@@ -37,8 +37,9 @@ type AsyncWriter struct {
 	lastFlushAtMS  atomic.Int64
 	activeSinceMS  atomic.Int64
 
-	errMu     sync.RWMutex
-	lastError string
+	errMu          sync.RWMutex
+	lastError      string
+	admissionError string
 }
 
 type PersistenceStats struct {
@@ -238,9 +239,15 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 	// primary disk and process. A full/failed journal never acknowledges.
 	if w.store.admission != nil {
 		if err := w.store.admission.Admit(bar); err != nil {
-			w.recordWriteError(err)
+			w.errors.Add(1)
+			w.errMu.Lock()
+			w.admissionError = err.Error()
+			w.errMu.Unlock()
 			return err
 		}
+		w.errMu.Lock()
+		w.admissionError = ""
+		w.errMu.Unlock()
 	}
 
 	// Make the finalized candle immediately visible to current-day history.
@@ -451,24 +458,30 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 	}
 	lastQueued := w.lastQueuedAtMS.Load()
 	lastFlush := w.lastFlushAtMS.Load()
-	flushLag := int64(0)
+	flushLag, oldestAge := int64(0), int64(0)
 	if pending > 0 {
 		nowMS := time.Now().UTC().UnixMilli()
-		if lastFlush > 0 {
-			flushLag = nowMS - lastFlush
-		} else if lastQueued > 0 {
-			flushLag = nowMS - lastQueued
+		// Do not count an idle interval before the current work as a
+		// persistence outage. The active request captures stalled batches.
+		start := w.activeSinceMS.Load()
+		if start == 0 {
+			start = lastQueued
 		}
-		if flushLag < 0 {
-			flushLag = 0
+		if start > 0 {
+			oldestAge = max(0, nowMS-start)
 		}
-	}
-	oldestAge := int64(0)
-	if active := w.activeSinceMS.Load(); active > 0 && pending > 0 {
-		oldestAge = max(0, time.Now().UTC().UnixMilli()-active)
+		progress := max(lastFlush, start)
+		if progress > 0 {
+			flushLag = max(0, nowMS-progress)
+		}
 	}
 	w.errMu.RLock()
 	lastError := w.lastError
+	// A successful primary replay cannot clear an independent-device
+	// admission failure. Only successful admission clears that condition.
+	if lastError == "" {
+		lastError = w.admissionError
+	}
 	w.errMu.RUnlock()
 	return PersistenceStats{
 		Queued:               len(w.queue),
