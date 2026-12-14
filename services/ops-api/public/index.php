@@ -173,7 +173,12 @@ try {
             respond(403, ['error' => 'invalid bootstrap token']);
         }
         $auth->initialize($token);
-        set_admin_session_cookie($auth->issueSession(), Auth::sessionTTLSeconds());
+        $session = $auth->issueSessionForToken($token);
+        if ($session === null) {
+            clear_admin_session_cookie();
+            respond(409, ['error' => 'credential changed; sign in again']);
+        }
+        set_admin_session_cookie($session, Auth::sessionTTLSeconds());
         respond(201, ['initialized' => true, 'authenticated' => true]);
     }
 
@@ -194,12 +199,13 @@ try {
         }
         $body = request_body();
         $token = $body['token'] ?? null;
-        if (!is_string($token) || !$auth->authorized(trim($token))) {
+        $session = is_string($token) ? $auth->issueSessionForToken($token) : null;
+        if ($session === null) {
             clear_admin_session_cookie();
             respond(403, ['error' => 'forbidden']);
         }
         $limiter->reset('session', $remote);
-        set_admin_session_cookie($auth->issueSession(), Auth::sessionTTLSeconds());
+        set_admin_session_cookie($session, Auth::sessionTTLSeconds());
         respond(200, [
             'authenticated' => true,
             'expires_in_seconds' => Auth::sessionTTLSeconds(),
@@ -224,7 +230,12 @@ try {
             respond(403, ['error' => 'forbidden']);
         }
         $limiter->reset('recover', $remote);
-        set_admin_session_cookie($auth->issueSession(), Auth::sessionTTLSeconds());
+        $session = $auth->issueSessionForToken($newToken);
+        if ($session === null) {
+            clear_admin_session_cookie();
+            respond(409, ['error' => 'credential changed; sign in again']);
+        }
+        set_admin_session_cookie($session, Auth::sessionTTLSeconds());
         respond(200, [
             'authenticated' => true,
             'recovery_consumed' => true,
