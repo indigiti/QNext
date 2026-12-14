@@ -225,3 +225,24 @@ func TestAsyncWriterRejectsFormingBar(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPersistenceLagExcludesIdleTimeAndPreservesAdmissionFailure(t *testing.T) {
+	writer := &AsyncWriter{}
+	now := time.Now().UTC()
+	writer.lastFlushAtMS.Store(now.Add(-time.Hour).UnixMilli())
+	writer.lastQueuedAtMS.Store(now.UnixMilli())
+	writer.activeSinceMS.Store(now.UnixMilli())
+	writer.enqueued.Store(1)
+	if stats := writer.Stats(); stats.FlushLagMS >= 30000 || stats.OldestPendingAgeMS >= 30000 {
+		t.Fatalf("new write reported stale idle time as an outage: %+v", stats)
+	}
+	writer.activeSinceMS.Store(now.Add(-time.Minute).UnixMilli())
+	if stats := writer.Stats(); stats.OldestPendingAgeMS < 30000 {
+		t.Fatalf("stalled request age missing: %+v", stats)
+	}
+	writer.admissionError = "independent journal full"
+	writer.recordWriteSuccess(1)
+	if stats := writer.Stats(); stats.LastError != "independent journal full" {
+		t.Fatalf("primary replay concealed admission failure: %+v", stats)
+	}
+}
