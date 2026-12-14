@@ -308,3 +308,23 @@ it('reuses only proven unchanged native plot objects and preserves prior models'
   expect(handlers.onError).not.toHaveBeenCalled();
   session.stop();
 });
+
+it('preserves exact numeric and trend parity on concurrent candle and threshold revisions', () => {
+  const bars = Array.from({length:1200}, (_,i) => {
+    const close = 100 + Math.sin(i/9)*12;
+    return {time:i*5000, open:close, high:close+1, low:close-1, close};
+  });
+  const calc = createAdaptiveEmaCalculator();
+  const opts = {...settings, lookbackPeriod:100, emaLength:21, atrLength:14};
+  const first = calc.calculate(bars, opts);
+  const old = first.ema.slice();
+  bars[1100]!.close += 0.2;
+  const next = {...opts, atrMultiplier:4};
+  const revised = calc.calculate(bars, next);
+  expect(revised).toEqual(calculateAdaptiveEma(bars, next));
+  expect(revised.ema.slice(0,1100)).toEqual(old.slice(0,1100));
+  expect(first.ema).toEqual(old);
+  expect(calc.unchangedPrefix).toBe(0); // trend styling cannot reuse old prefix
+  bars.push({...bars.at(-1)!, time:6000000});
+  expect(calc.calculate(bars, opts)).toEqual(calculateAdaptiveEma(bars, opts));
+});
