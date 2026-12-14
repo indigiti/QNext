@@ -471,13 +471,17 @@ it('retains corrected historical revision fences after the tail advances', async
     send(1,100,3,15);
     send(2,200,0,11);
     const before = scope.historyRevision;
+    const correctionBefore = scope.correctionRevision;
+    expect(correctionBefore).toBe(1);
     send(3,100,2,12);
     send(4,100,0,10);
     expect(scope.historyRevision).toBe(before);
+    expect(scope.correctionRevision).toBe(correctionBefore);
     send(5,100,4,17);
     send(6,100,3,15);
     send(7,50,0,9);
     send(8,100,4,18);
+    expect(scope.correctionRevision).toBe(correctionBefore+3);
     expect(consumer.mock.calls.map(([bar])=>[bar.time,bar.revision,bar.close])).toEqual([
       [100,3,15],[200,0,11],[100,4,17],[50,0,9],[100,4,18],
     ]);
