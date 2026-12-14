@@ -53,3 +53,26 @@ subset of formation, and the on-demand reader does not cover all ranges,
 calendar bars or providers. Suppressing higher persistence remains a separate
 certification gate. Existing research/volume recovery dependencies and unknown
 files are not disposable. No data is removed by this code change.
+
+
+## Shared canonical second formation
+
+The shared pipeline now forms enabled 10s, 15s, 30s and 45s intervals
+and 1m from canonical 5s. A 5s source lane is created even when hidden
+in the chart selection. The former cash/SYN-only
+QNEXT_CANONICAL_SECOND_ROLLUP_PREVIEW switch is no longer necessary.
+The same constructor is used by the standalone SYN+ collector, the
+canonical live bridge and its journal/checkpoint replay. Restart replay
+restores source lanes (1s, 5s, 1m) before dependent targets.
+
+Older independent 10s/45s bars can disagree with the new complete-child
+policy when their original source had gaps. Canonical SYN+ activation
+continues to preflight existing finals and refuse incompatible history;
+auto mode may retain the legacy bridge. Never rewrite old finals merely
+to activate this policy. Direct feeds still expose their configured
+interval capabilities; this change does not add unsupported subscriptions.
+
+Formation is not write omission. Keep the existing permanent dependency
+activation, source durability, exact lineage parity and recovery gates;
+unproven records remain physical. No existing files are retired by this
+change. Verify with real session evidence before claiming disk reduction.
