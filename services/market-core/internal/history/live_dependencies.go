@@ -253,7 +253,7 @@ type liveReferenceLane struct {
 	blocked bool
 }
 
-func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first domain.Bar) bool {
+func (p *canonicalOmission) liveReferenceEligible(state *omissionProofState, s *Store, path string, first domain.Bar) bool {
 	for _, name := range []string{path, path + ".gz"} {
 		if _, err := os.Lstat(name); !os.IsNotExist(err) {
 			return false
@@ -261,14 +261,14 @@ func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first d
 	}
 	ref, err := os.Lstat(path + ".ref")
 	key := omissionLane{first.InstrumentID, first.Timeframe}
-	prior, owned := p.refs[key]
+	prior, owned := state.refs[key]
 	if !owned {
 		if os.IsNotExist(err) {
 			return true
 		}
 		// Reopen a previously certified reference only once per lane.
 		// Do not resume a corrupt, archived, or mixed physical partition.
-		p.refs[key] = liveReferenceLane{blocked: true}
+		state.refs[key] = liveReferenceLane{blocked: true}
 		if err != nil || !ref.Mode().IsRegular() {
 			return false
 		}
@@ -276,7 +276,7 @@ func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first d
 		if err != nil || !isLiveDependencyReference(raw) {
 			return false
 		}
-		bars, err := s.readLiveDependencyDay(first.InstrumentID, first.Timeframe, p.day, raw)
+		bars, err := s.readLiveDependencyDay(first.InstrumentID, first.Timeframe, state.day, raw)
 		after, statErr := os.Lstat(path + ".ref")
 		if err != nil || statErr != nil || len(bars) == 0 || !sameDerivedFile(ref, after) {
 			return false
@@ -287,7 +287,7 @@ func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first d
 			}
 		}
 		prior.info = after
-		p.refs[key] = prior
+		state.refs[key] = prior
 	}
 	return !prior.blocked && err == nil && ref.Mode().IsRegular() && sameDerivedFile(ref, prior.info) &&
 		first.OpenTime.UnixMilli() >= prior.close
@@ -296,18 +296,18 @@ func (p *canonicalOmission) liveReferenceEligible(s *Store, path string, first d
 // Publish the initial reference atomically and sync its directory. Append
 // subsequent compact records under the same durability contract as JSONL.
 // A restart never resumes an unowned proof lane; later finals stay physical.
-func (p *canonicalOmission) appendLiveReference(s *Store, path string, bars []domain.Bar, proofs []CanonicalDependency) (bool, error) {
+func (p *canonicalOmission) appendLiveReference(state *omissionProofState, s *Store, path string, bars []domain.Bar, proofs []CanonicalDependency) (bool, error) {
 	first := bars[0]
 	key := omissionLane{first.InstrumentID, first.Timeframe}
 	tf, ok := p.resolve(first.Timeframe)
-	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(s, path, first) {
+	if !ok || len(proofs) != len(bars) || !p.liveReferenceEligible(state, s, path, first) {
 		return false, nil
 	}
-	prior, owned := p.refs[key]
+	prior, owned := state.refs[key]
 	var data []byte
 	if !owned {
 		header, err := json.Marshal(liveDependencyHeader{Schema: liveDependencySchema, Instrument: first.InstrumentID,
-			Day: p.day.Format("2006-01-02"), Source: tf, Target: first.Timeframe})
+			Day: state.day.Format("2006-01-02"), Source: tf, Target: first.Timeframe})
 		if err != nil {
 			return false, err
 		}
@@ -339,7 +339,7 @@ func (p *canonicalOmission) appendLiveReference(s *Store, path string, bars []do
 	if owned && prior.info.Size()+int64(len(data)) > maxLiveDependencyBytes {
 		return false, nil
 	}
-	source := p.sources[omissionLane{first.InstrumentID, tf}]
+	source := state.sources[omissionLane{first.InstrumentID, tf}]
 	if source == nil || source.blocked {
 		return false, nil
 	}
@@ -413,6 +413,6 @@ func (p *canonicalOmission) appendLiveReference(s *Store, path string, bars []do
 	if err != nil {
 		return false, err
 	}
-	p.refs[key] = liveReferenceLane{info: info, close: closeMS}
+	state.refs[key] = liveReferenceLane{info: info, close: closeMS}
 	return true, nil
 }
