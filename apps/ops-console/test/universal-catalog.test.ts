@@ -97,7 +97,7 @@ it('preserves management and telemetry evidence in either order without duplicat
 
 it('shows saved disabled direct adapters even when the runtime has no registered feeds', () => {
   const saved = savedDirectDirectoryEvidence({version:'v',max_feeds:8,activation:'restart_required',feeds:[
-    {adapter:'bitunix',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false},
+    {adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false},
   ]});
   expect(saved.exchanges[0]).toMatchObject({name:'BITUNIX',state:'Configured',detail:'0 enabled in saved settings · 1 configured; runtime not asserted'});
   expect(saved.providers[0]).toMatchObject({name:'BITUNIX',state:'Configured',route:'settings'});
