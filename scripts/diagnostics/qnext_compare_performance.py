@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 
-from qnext_phase4_baseline import LATENCIES
+from qnext_phase4_baseline import LATENCIES, IO_COUNTERS
 
 
 def positive(x):
@@ -72,7 +72,7 @@ def finite_nonnegative(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
-def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
+def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15, require_io=False):
     """Strict GA acceptance, not a browser or independent-storage certification."""
     import re
     result = compare(before, after, growth)
@@ -114,7 +114,7 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
         peak = report.get("persistence_peak_sampled", {})
         if not all(finite_nonnegative(peak.get(k)) for k in ("queued", "pending", "flush_lag_ms")):
             issues.append(label + ": missing sampled persistence peaks")
-        elif peak["flush_lag_ms"] >= 30000:
+        elif max(peak["flush_lag_ms"], peak.get("oldest_pending_age_ms") or 0) >= 30000:
             (failures if label == "candidate" else issues).append(label + ": sampled persistence lag exceeded gate")
     if len(rates) == 2:
         if abs(rates[1] / rates[0] - 1) > 0.20:
@@ -125,9 +125,29 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15):
                                                     "change_pct": round(100 * change, 2)}
             if change > growth:
                 failures.append("REST mean handler duration exceeds reviewed tolerance")
+    if require_io:
+        for key in IO_COUNTERS:
+            field = key + "_delta"
+            amounts = [report.get("process", {}).get("io", {}).get(field) for report in (before, after)]
+            elapsed = [report.get("elapsed_seconds") for report in (before, after)]
+            if not all(finite_nonnegative(v) for v in amounts) or not all(positive(v) for v in elapsed):
+                issues.append("missing/reset process I/O evidence: " + field)
+                continue
+            old, new = (v / t for v, t in zip(amounts, elapsed))
+            # A zero baseline cannot establish a meaningful relative threshold.
+            change = new / old - 1 if old > 0 else 0 if new == 0 else None
+            metrics["process.io." + key + "_per_second"] = {
+                "baseline": old, "candidate": new,
+                "change_pct": round(100 * change, 2) if change is not None else None}
+            if change is None:
+                issues.append("zero baseline with positive candidate process I/O: " + key)
+            elif change > growth:
+                failures.append("process I/O growth exceeds reviewed tolerance: " + key)
     result["status"] = "FAIL" if failures else "INCONCLUSIVE" if issues else "PASS"
     result["scope"] = ("GA server-only comparison; sampled persistence peaks, REST handler time and WSS counters. "
                        "Browser paint, feed recovery and independent-disk crash durability require separate evidence.")
+    if require_io:
+        result["scope"] += " Linux process I/O counter rates included; not physical-device throughput or latency."
     return result
 
 
@@ -137,16 +157,19 @@ def main():
     p.add_argument("candidate", type=Path)
     p.add_argument("--max-growth", type=float, default=0.15)
     p.add_argument("--ga-strict", action="store_true")
+    p.add_argument("--require-io", action="store_true", help="Require comparable Linux process I/O rates with GA evidence")
     p.add_argument("--baseline-commit")
     p.add_argument("--candidate-commit")
     args = p.parse_args()
     if not 0 <= args.max_growth <= 1:
         p.error("--max-growth must be 0..1")
     before, after = json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text())
+    if args.require_io and not args.ga_strict:
+        p.error("--require-io requires --ga-strict")
     if args.ga_strict:
         if not args.baseline_commit or not args.candidate_commit:
             p.error("--ga-strict requires both exact Market Core commit IDs")
-        result = compare_ga(before, after, args.baseline_commit, args.candidate_commit, args.max_growth)
+        result = compare_ga(before, after, args.baseline_commit, args.candidate_commit, args.max_growth, require_io=args.require_io)
     else:
         result = compare(before, after, args.max_growth)
     print(json.dumps(result, indent=2, sort_keys=True))

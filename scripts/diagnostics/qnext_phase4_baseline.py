@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 LATENCIES = (
     "tick_handle_latency",
@@ -20,6 +20,7 @@ LATENCIES = (
     "publish_to_ws_write_latency",
     "ws_write_latency",
 )
+IO_COUNTERS = ("read_bytes", "write_bytes", "syscr", "syscw")
 COUNTERS = ("slow_disconnects", "dropped_forming", "coalesced_forming",
             "websocket_opened", "websocket_write_errors")
 HTTP_BARS_COUNTERS = ("started", "completed", "client_errors", "server_errors", "total_duration_us")
@@ -36,9 +37,15 @@ def require_loopback(url: str) -> str:
     return url.rstrip("/")
 
 
+class NoRedirect(HTTPRedirectHandler):
+    # The local endpoint is not allowed to redirect this host-side probe.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def request_json(base_url: str, path: str, timeout: float) -> dict:
-    request = Request(base_url + path, headers={"Accept": "application/json"})
-    with urlopen(request, timeout=timeout) as response:
+    request = Request(require_loopback(base_url) + path, headers={"Accept": "application/json"})
+    with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
         data = response.read(4 * 1024 * 1024 + 1)
         if len(data) > 4 * 1024 * 1024:
             raise ValueError("Telemetry response exceeds maximum size")
@@ -92,12 +99,26 @@ def sanitize_feed(feed: dict, at: float) -> dict:
         "provider_observations": sum_provider_observations(telemetry.get("providers")),
         "newest_processed_age_ms": max(0, round(at * 1000 - recent)) if recent else None,
         "persistence": {field: number(persistence, field)
-                        for field in ("queued", "pending", "errors", "flush_lag_ms")},
+                        for field in ("queued", "pending", "errors", "flush_lag_ms", "oldest_pending_age_ms")},
         "http_bars": {field: number(http_bars, field)
                       for field in (*HTTP_BARS_COUNTERS, "in_flight", "max_duration_us")},
         "capture": {field: number(capture, field)
                     for field in ("dropped", "errors", "queued")},
     }
+
+
+def parse_process_io(text: str) -> dict:
+    values = {}
+    for line in text.splitlines():
+        key, sep, raw = line.partition(":")
+        if sep and key in IO_COUNTERS:
+            try:
+                value = int(raw.strip())
+            except ValueError:
+                continue
+            if value >= 0:
+                values[key] = value
+    return values if all(key in values for key in IO_COUNTERS) else {}
 
 
 def process_stats(pid: int) -> dict:
@@ -106,7 +127,13 @@ def process_stats(pid: int) -> dict:
     tail = line[line.rfind(")") + 2:].split()
     ticks = int(tail[11]) + int(tail[12])
     rss = int(tail[21]) * os.sysconf("SC_PAGE_SIZE")
-    return {"cpu_ticks": ticks, "rss_bytes": rss, "start_ticks": int(tail[19])}
+    result = {"cpu_ticks": ticks, "rss_bytes": rss, "start_ticks": int(tail[19])}
+    try:
+        result["io"] = parse_process_io(Path("/proc", str(pid), "io").read_text())
+    except (PermissionError, FileNotFoundError):
+        # No invented zero I/O if proc counters are inaccessible.
+        result["io"] = {}
+    return result
 
 
 def delta(first, last):
@@ -166,7 +193,7 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
     if observations is not None and observations <= 0:
         warnings.append("No new provider ticks observed; latency certification needs live traffic")
     persistence_peaks = {}
-    for field in ("queued", "pending", "flush_lag_ms"):
+    for field in ("queued", "pending", "flush_lag_ms", "oldest_pending_age_ms"):
         values = [number(sample["persistence"], field) for sample in samples]
         persistence_peaks[field] = max(values) if all(v is not None for v in values) else None
     report = {
@@ -210,6 +237,15 @@ def build_report(version: dict, samples: list[dict], expected_commit: str = "",
             "rss_bytes_last": pid_data[-1]["rss_bytes"],
             "rss_bytes_peak_sampled": max(s["rss_bytes"] for s in pid_data),
         }
+        io = {}
+        for key in IO_COUNTERS:
+            values = [sample.get("io", {}).get(key) for sample in pid_data]
+            valid = all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in values)
+            io[key + "_delta"] = (values[-1] - values[0] if valid and
+                                   all(a <= b for a, b in zip(values, values[1:])) else None)
+        report["process"]["io"] = io
+        if any(v is None for v in io.values()):
+            warnings.append("Process I/O counters missing or reset; disk I/O comparison not certified")
     return report
 
 
@@ -222,7 +258,7 @@ def main(argv=None) -> int:
     parser.add_argument("--interval", type=float, default=10.0)
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--pid", type=int, default=0,
-                        help="Optional market-core PID for Linux RSS and CPU measurement")
+                        help="Optional market-core PID for Linux RSS, CPU and process I/O measurement")
     parser.add_argument("--output", type=Path, help="Optional sanitized JSON report path")
     args = parser.parse_args(argv)
     if args.samples < 2 or args.samples > 60 or args.interval < 1 or args.interval > 300:
