@@ -195,7 +195,9 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
 function revisionSafeLiveSession(req: ExecutionRequest, session: ExecutionSession): ExecutionSession {
   const revisions = new BarRevisionIndex(VELA_MAX_HISTORY, true);
   const barsNow = () => req.getBars?.() ?? req.bars;
-  revisions.capture(barsNow());
+  const initial = barsNow();
+  revisions.capture(initial);
+  let lastTime = initial.at(-1)?.time;
   let pendingBackfill = req.historyState === 'backfill';
   let stopped = false;
   return {
@@ -227,9 +229,11 @@ function revisionSafeLiveSession(req: ExecutionRequest, session: ExecutionSessio
       const changed = prefix !== bars.length || oldCount !== bars.length;
       // A bounded index overflow cannot prove tail-only changes.
       const restart = pendingBackfill || bars.length > VELA_MAX_HISTORY ||
-        (changed && (oldCount === 0 || bars.length < oldCount || prefix < oldCount - 1));
+        (changed && (oldCount === 0 || bars.length < oldCount || prefix < oldCount - 1 ||
+          !Object.is(bars[oldCount - 1]?.time, lastTime)));
       if (!changed && !restart) return;
       revisions.capture(bars, prefix);
+      lastTime = bars.at(-1)?.time;
       pendingBackfill = false;
       session.notifyBars(restart ? 'complete' : undefined);
     },
