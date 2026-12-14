@@ -1,7 +1,7 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
 import { installInstrumentSearch } from './instrument-search';
-import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from './universal-catalog';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, savedDirectDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
@@ -170,7 +170,7 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
   try {
     const [feed, symbols, active, gold, swap, direct, minute] = await Promise.allSettled([
       api.feedStatus(), registeredSymbols(), api.activeMarkets(), api.okxGold(), api.okxSwap(),
-      includeSettings ? api.directFeeds() : Promise.resolve(undefined), includeSettings ? api.minuteWatchlist() : Promise.resolve(undefined),
+      api.directFeeds(), includeSettings ? api.minuteWatchlist() : Promise.resolve(undefined),
     ]);
     candidateRows();
     rows.symbols = [];
@@ -188,6 +188,11 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
     if ((gold.status === 'fulfilled' && gold.value.supported) || (swap.status === 'fulfilled' && swap.value.supported)) {
       rows.exchanges = mergeDirectory(rows.exchanges, [{name: 'OKX', family: 'Crypto API', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
       rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
+    }
+    if (direct.status === 'fulfilled') {
+      const saved = savedDirectDirectoryEvidence(direct.value);
+      rows.exchanges = mergeDirectory(rows.exchanges, saved.exchanges);
+      rows.providers = mergeDirectory(rows.providers, saved.providers);
     }
     const directIDs = new Set([
       ...(feed.status === 'fulfilled' && feed.value.ok ? feed.value.body?.direct_feeds?.feeds ?? [] : []).map(item => item.spec.instrument_id),
@@ -210,7 +215,8 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
     text('universal-directory-status', 'Updated ' + new Date(loadedAt).toLocaleTimeString() + ' · ' +
       (available ? symbols.value.length + ' registered' : 'Registry unavailable') + (includeSettings ? ' · '+rows.symbols.length+' listed'+(direct.status==='rejected'||minute.status==='rejected'?' · Settings incomplete':'') : '') + ' · ' +
       (feedOK ? 'Feed telemetry received' : 'Feed telemetry unavailable') + ' · ' +
-      (configOK ? 'Market settings received' : 'Market settings unavailable') + '.');
+      (configOK ? 'Market settings received' : 'Market settings unavailable') + ' · ' +
+      (direct.status === 'fulfilled' ? 'Direct settings received' : 'Direct settings unavailable') + '.');
   } finally {
     busy = false; renderDirectory();
     const again = refreshPending; refreshPending = false;
