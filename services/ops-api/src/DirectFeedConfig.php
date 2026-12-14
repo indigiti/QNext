@@ -9,6 +9,7 @@ use RuntimeException;
 final class DirectFeedConfig
 {
     private const MAX_FEEDS = 8;
+    private const BITUNIX_STAGING_KEYS = ['BTCUSDT', 'ETHUSDT'];
 
     public function __construct(private readonly string $path)
     {
@@ -32,7 +33,7 @@ final class DirectFeedConfig
             $valid = is_string($key) && (
                 ($adapter === 'okx-linear-swap' && preg_match('/^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}-SWAP$/D', $key)
                     && $id === 'OKX:' . $key && $key !== 'XAU-USDT-SWAP')
-                || ($adapter === 'bitunix-perpetual' && in_array($key, ['BTCUSDT', 'ETHUSDT'], true)
+                || ($adapter === 'bitunix-perpetual' && in_array($key, self::BITUNIX_STAGING_KEYS, true)
                     && $id === 'BITUNIX:' . $key));
             if (!$valid || !is_bool($feed['enabled'] ?? null) || !is_bool($one) || isset($seen[$id])) {
                 throw new RuntimeException('Unsupported, duplicate or reserved direct feed');
@@ -42,6 +43,38 @@ final class DirectFeedConfig
                 'provider_key' => $key, 'enabled' => $feed['enabled'], 'record_1s' => $one];
         }
         return $result;
+    }
+
+    // One server-owned catalog contract. A discovery failure never promotes
+    // staging candidates to verified instruments or hides their limited scope.
+    public static function catalog(?array $runtime): array
+    {
+        $rows = [];
+        $seen = [];
+        $available = ($runtime['adapter'] ?? null) === 'okx-linear-swap'
+            && is_array($runtime['instruments'] ?? null)
+            && array_is_list($runtime['instruments'])
+            && count($runtime['instruments']) <= 10000;
+        if ($available) {
+            foreach ($runtime['instruments'] as $item) {
+                $key = is_array($item) ? ($item['provider_key'] ?? null) : null;
+                if (!is_string($key) || !preg_match('/^[A-Z0-9]{1,20}-[A-Z0-9]{1,20}-SWAP$/D', $key)
+                    || $key === 'XAU-USDT-SWAP' || ($item['instrument_id'] ?? null) !== 'OKX:' . $key
+                    || isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $rows[] = ['adapter' => 'okx-linear-swap', 'instrument_id' => 'OKX:' . $key,
+                    'provider_key' => $key, 'candidate' => false];
+            }
+        }
+        foreach (self::BITUNIX_STAGING_KEYS as $key) {
+            $rows[] = ['adapter' => 'bitunix-perpetual', 'instrument_id' => 'BITUNIX:' . $key,
+                'provider_key' => $key, 'candidate' => true];
+        }
+        return ['adapter' => 'okx-linear-swap',
+            'discovered_at' => $available && is_string($runtime['discovered_at'] ?? null) ? $runtime['discovered_at'] : '',
+            'discovery_status' => $available ? 'available' : 'unavailable', 'instruments' => $rows];
     }
 
     public function read(): array
