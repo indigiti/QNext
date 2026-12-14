@@ -25,7 +25,7 @@ func TestCanonicalSynPlusLiveHistoryAndExpiryParity(t *testing.T) {
 	handler := NewWebSocketHandler(broker).(*WebSocketHandler)
 	history := &canonicalTestHistory{}
 	id := "QNEXT:NIFTY-SYN+"
-	if err := handler.EnableCanonicalSynPlus(id, []string{"5s", "15s", "1m"}, history); err != nil {
+	if err := handler.EnableCanonicalSynPlus(id, []string{"5s", "10s", "15s", "45s", "1m"}, history); err != nil {
 		t.Fatal(err)
 	}
 	bridge := handler.shadow
@@ -46,7 +46,7 @@ func TestCanonicalSynPlusLiveHistoryAndExpiryParity(t *testing.T) {
 	if err := bridge.finalizeSession(end); err != nil {
 		t.Fatal(err)
 	}
-	for _, tf := range []string{"5s", "15s", "1m"} {
+	for _, tf := range []string{"5s", "10s", "15s", "45s", "1m"} {
 		got, ok := broker.LatestBar(id, tf)
 		if !ok || !got.Final || !got.CloseTime.Equal(end) || got.Close != 25059 {
 			t.Fatalf("%s live final: %+v", tf, got)
