@@ -123,10 +123,14 @@ interface SharedBarSubscription {
   lastPollSignature: string;
   latestDeliveredTime?: number;
   latestDeliveredRevision?: number;
+  historicalRevisions?: Map<number, number>;
   pollTimer?: ReturnType<typeof setTimeout>;
 }
 
 const WS_OPEN = 1;
+// Positive revisions only; ordinary uncorrected history uses no map. Bound
+// retained correction evidence per shared stream, including across reconnects.
+const MAX_HISTORICAL_REVISIONS = 512;
 
 export class QNextProvider {
   private readonly apiBase: string;
@@ -698,10 +702,16 @@ export class QNextProvider {
   private deliver(subscription: SharedBarSubscription, bar: QNextBar): void {
     const latestTime = subscription.latestDeliveredTime;
     const revision = barRevision(bar);
-    // A late replay or REST fallback must not replace a higher revision
-    // already painted at the tail. Older timestamps remain deliverable to
-    // consumers capable of reconciling them.
+    // Protect both the live tail and remembered historical corrections from
+    // lower-revision replay or REST fallback. Equal revisions remain eligible
+    // for forming updates and legacy payloads; unseen old bars remain usable.
     if (bar.time === latestTime && revision < (subscription.latestDeliveredRevision ?? 0)) return;
+    if (latestTime !== undefined && bar.time < latestTime) {
+      if (revision < (subscription.historicalRevisions?.get(bar.time) ?? 0)) return;
+      this.rememberHistoricalRevision(subscription, bar.time, revision);
+    } else if (latestTime !== undefined && bar.time > latestTime) {
+      this.rememberHistoricalRevision(subscription, latestTime, subscription.latestDeliveredRevision ?? 0);
+    }
     if (latestTime === undefined || bar.time < latestTime || revision > 0) {
       this.readScope.historyRevision++;
     }
@@ -717,6 +727,19 @@ export class QNextProvider {
     }
     for (const callback of subscription.callbacks) {
       callback(bar);
+    }
+  }
+
+  private rememberHistoricalRevision(subscription: SharedBarSubscription, time: number, revision: number): void {
+    if (revision === 0) return;
+    const revisions = subscription.historicalRevisions ??= new Map<number, number>();
+    // Refresh insertion order on accepted corrections; evict the least
+    // recently observed correction, never the active tail (tracked separately).
+    revisions.delete(time);
+    revisions.set(time, revision);
+    if (revisions.size > MAX_HISTORICAL_REVISIONS) {
+      const oldest = revisions.keys().next();
+      if (!oldest.done) revisions.delete(oldest.value);
     }
   }
 
