@@ -25,3 +25,13 @@ it('adds explicitly labelled staging candidates with their own adapter and disab
   const next = addDirectSymbol(empty,combined,'BITUNIX:BTCUSDT');
   expect(next.feeds[0]).toEqual({adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false});
 });
+
+it('filters the server catalog by adapter while keeping staging candidates distinct', () => {
+  const combined: DirectCatalog = {...catalog,providers:[
+    {adapter:'okx-linear-swap',exchange:'OKX',state:'DISCOVERED',count:2},
+    {adapter:'bitunix-perpetual',exchange:'BITUNIX',state:'STAGING',count:1},
+  ],instruments:[...catalog.instruments,{adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',candidate:true,history_timeframes:['1m']}]};
+  expect(availableDirectSymbols(combined,empty,'BTC','bitunix-perpetual')).toEqual([combined.instruments[2]]);
+  expect(availableDirectSymbols(combined,empty,'BTC','okx-linear-swap')).toEqual([combined.instruments[0]]);
+  expect(addDirectSymbol(empty,combined,'BITUNIX:BTCUSDT').feeds[0].enabled).toBe(false);
+});
