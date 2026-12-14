@@ -14,7 +14,7 @@ import (
 func TestSynPlusCheckpointSuffixAndCorruptionFallback(t *testing.T) {
 	root := t.TempDir()
 	id := "QNEXT:NIFTY-SYN+"
-	frames := []string{"1s", "5s", "15s", "1m", "5m", "1D"}
+	frames := []string{"1s", "5s", "10s", "15s", "45s", "1m", "5m", "1D"}
 	at := time.Date(2026, 12, 8, 3, 45, 0, 0, time.UTC)
 	journal := filepath.Join(root, "research/synthetic/1s/2026/12/2026-12-08.jsonl")
 	if err := os.MkdirAll(filepath.Dir(journal), 0750); err != nil {
