@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 )
 
 func TestSynPlusPersistsChartHistoryWithoutMarketCore(t *testing.T) {
@@ -91,5 +93,61 @@ func TestSynPlusPersistsChartHistoryWithoutMarketCore(t *testing.T) {
 	}
 	if bars[0].CandleEngineVersion != "candle-rollup-v3-canonical-5s" {
 		t.Fatalf("unexpected SYN+ subminute lineage: %s", bars[0].CandleEngineVersion)
+	}
+}
+
+func TestSynPlusCollectorCanonicalSecondFormation(t *testing.T) {
+	root := t.TempDir()
+	store, err := NewJSONLStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	id := "QNEXT:NIFTY-SYN+"
+	collector, err := NewSynPlusCollectorWithStore(store, SynPlusConfig{
+		InstrumentID: id, Version: "nifty-syn-plus-v1",
+		ChartTimeframes: []string{"10s", "45s", "1m"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	start := time.Date(2026, 11, 30, 3, 45, 1, 0, time.UTC)
+	for i := 0; i <= 12; i++ {
+		if err := collector.persist(SynPlusSnapshot{
+			Schema: SynPlusSnapshotSchema, InstrumentID: id, Version: "nifty-syn-plus-v1",
+			SnapshotAtMS: start.Add(time.Duration(i)*5*time.Second).UnixMilli(),
+			Value: 25000 + float64(i), Quality: "GOOD", ValidCandidates: 7,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := history.FlushAsyncWriters(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := history.New(root)
+	source, err := reader.LoadDay(id, "5s", start)
+	if err != nil || len(source) != 12 {
+		t.Fatalf("canonical source: %d %v", len(source), err)
+	}
+	for _, tf := range []string{"10s", "45s", "1m"} {
+		got, err := reader.LoadDay(id, tf, start)
+		if err != nil || len(got) == 0 {
+			t.Fatalf("missing %s finals: %v", tf, err)
+		}
+		if tf == "1m" {
+			continue
+		}
+		want, _, err := pipeline.ReconstructClosedIntraday(id, tf, source, candle.New("fixture"))
+		if err != nil || len(want) != len(got) {
+			t.Fatalf("%s reconstruction: %d != %d %v", tf, len(want), len(got), err)
+		}
+		for i := range got {
+			if !pipeline.HistoricalBarsEquivalent(got[i], want[i]) {
+				t.Fatalf("%s live/history mismatch: %+v %+v", tf, got[i], want[i])
+			}
+		}
 	}
 }
