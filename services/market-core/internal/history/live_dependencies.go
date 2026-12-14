@@ -250,25 +250,34 @@ func (s *Store) readLiveDependencyDay(id, target string, day time.Time, raw []by
 
 type liveReferenceLane struct {
 	info    os.FileInfo
+	overlay os.FileInfo
 	close   int64
 	blocked bool
 }
 
 func (p *canonicalOmission) liveReferenceEligible(state *omissionProofState, s *Store, path string, first domain.Bar) bool {
-	for _, name := range []string{path, path + ".gz"} {
-		if _, err := os.Lstat(name); !os.IsNotExist(err) {
-			return false
-		}
+	// Compressed physical history and independent archives remain conservative.
+	if _, err := os.Lstat(path + ".gz"); !os.IsNotExist(err) {
+		return false
+	}
+	overlay, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		overlay = nil
+	} else if err != nil || !overlay.Mode().IsRegular() || overlay.Size() > derivedMaxSourceBytes {
+		return false
 	}
 	ref, err := os.Lstat(path + ".ref")
 	key := omissionLane{first.InstrumentID, first.Timeframe}
 	prior, owned := state.refs[key]
+	if prior.blocked {
+		return false
+	}
 	if !owned {
 		if os.IsNotExist(err) {
-			return true
+			// An ordinary physical partition never becomes a compact base
+			// implicitly. Mixed continuation requires an existing live proof.
+			return overlay == nil
 		}
-		// Reopen a previously certified reference only once per lane.
-		// Do not resume a corrupt, archived, or mixed physical partition.
 		state.refs[key] = liveReferenceLane{blocked: true}
 		if err != nil || !ref.Mode().IsRegular() {
 			return false
@@ -288,15 +297,49 @@ func (p *canonicalOmission) liveReferenceEligible(state *omissionProofState, s *
 			}
 		}
 		prior.info = after
-		state.refs[key] = prior
+	} else if err != nil || !ref.Mode().IsRegular() || !sameDerivedFile(ref, prior.info) {
+		state.refs[key] = liveReferenceLane{blocked: true}
+		return false
 	}
-	return !prior.blocked && err == nil && ref.Mode().IsRegular() && sameDerivedFile(ref, prior.info) &&
-		first.OpenTime.UnixMilli() >= prior.close
+	// A physical correction is an overlay, not a reason to duplicate all
+	// subsequent finals. Validate the bounded overlay on identity changes,
+	// and never append a compact bucket overlapping ANY physical target.
+	if !sameDerivedFile(overlay, prior.overlay) {
+		if prior.overlay != nil && (overlay == nil || !os.SameFile(overlay, prior.overlay) ||
+			overlay.Size() < prior.overlay.Size()) {
+			state.refs[key] = liveReferenceLane{blocked: true}
+			return false
+		}
+		budget := int64(derivedMaxSourceBytes)
+		bars, err := s.scanDayDiskWindow(path, time.Time{}, time.Time{}, &budget)
+		after, statErr := os.Lstat(path)
+		afterRef, refErr := os.Lstat(path + ".ref")
+		_, gzErr := os.Lstat(path + ".gz")
+		if err != nil || statErr != nil || refErr != nil || !os.IsNotExist(gzErr) ||
+			!sameDerivedFile(overlay, after) || !sameDerivedFile(prior.info, afterRef) || len(bars) == 0 {
+			state.refs[key] = liveReferenceLane{blocked: true}
+			return false
+		}
+		for _, bar := range bars {
+			if bar.InstrumentID != first.InstrumentID || bar.Timeframe != first.Timeframe || !bar.Final ||
+				!bar.OpenTime.UTC().Truncate(24*time.Hour).Equal(state.day) ||
+				!bar.CloseTime.After(bar.OpenTime) || bar.CloseTime.After(state.day.AddDate(0, 0, 1)) {
+				state.refs[key] = liveReferenceLane{blocked: true}
+				return false
+			}
+			if end := bar.CloseTime.UnixMilli(); end > prior.close {
+				prior.close = end
+			}
+		}
+		prior.overlay = after
+	}
+	state.refs[key] = prior
+	return first.OpenTime.UnixMilli() >= prior.close
 }
 
 // Publish the initial reference atomically and sync its directory. Append
 // subsequent compact records under the same durability contract as JSONL.
-// A restart never resumes an unowned proof lane; later finals stay physical.
+// A restart revalidates the compact base and any physical overlay before resuming.
 func (p *canonicalOmission) appendLiveReference(state *omissionProofState, s *Store, path string, bars []domain.Bar, proofs []CanonicalDependency) (bool, error) {
 	first := bars[0]
 	key := omissionLane{first.InstrumentID, first.Timeframe}
@@ -414,6 +457,6 @@ func (p *canonicalOmission) appendLiveReference(state *omissionProofState, s *St
 	if err != nil {
 		return false, err
 	}
-	state.refs[key] = liveReferenceLane{info: info, close: closeMS}
+	state.refs[key] = liveReferenceLane{info: info, overlay: prior.overlay, close: closeMS}
 	return true, nil
 }

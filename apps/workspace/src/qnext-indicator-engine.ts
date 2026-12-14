@@ -133,28 +133,44 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         if (skipUnchanged && result === emitted) return;
         // Preserve immutable point objects from the proven unchanged prefix.
         // Vela still receives a complete model; no unsupported delta API.
-        const prefix = rendered && emitted && rendered.upColor === settings.upColor &&
-          rendered.downColor === settings.downColor && rendered.colorBars === settings.colorBars
-          ? Math.min(calculator.unchangedPrefix, rendered.times.length, bars.length) : 0;
-        const emaPoints: LineLikeSeries['points'] = rendered?.emaPoints.slice(0, prefix) ?? [];
-        const pricePoints: LineLikeSeries['points'] = rendered?.pricePoints.slice(0, prefix) ?? [];
-        const times = rendered?.times.slice(0, prefix) ?? [];
-        const colors = rendered?.colors.slice(0, prefix) ?? [];
-        const barColors: NonNullable<IndicatorModel['barColors']> =
-          rendered?.barColors.slice(0, prefix > 0 ? rendered.colorCounts[prefix - 1] : 0) ?? [];
-        const colorCounts = rendered?.colorCounts.slice(0, prefix) ?? [];
-        const upFill = colorWithOpacity(settings.upColor, 0.5);
-        const downFill = colorWithOpacity(settings.downColor, 0.5);
-        for (let i = prefix; i < bars.length; i++) {
-          const time = bars[i]!.time;
-          const trend = result.trend[i] ?? 0;
-          const color = trend > 0 ? settings.upColor : settings.downColor;
-          times.push(time);
-          emaPoints.push({time, value: result.ema[i] ?? null, color});
-          pricePoints.push({time, value: result.source[i] ?? null});
-          colors.push(trend > 0 ? upFill : downFill);
-          if (settings.colorBars && trend !== 0) barColors.push({time, color});
-          colorCounts.push(barColors.length);
+        const prior = rendered;
+        const numericPrefix = prior && emitted
+          ? Math.min(calculator.numericPrefix, prior.times.length, bars.length) : 0;
+        const prefix = prior && emitted && prior.upColor === settings.upColor &&
+          prior.downColor === settings.downColor && prior.colorBars === settings.colorBars
+          ? Math.min(calculator.unchangedPrefix, prior.times.length, bars.length) : 0;
+        // On unchanged complete notifications retain the entire immutable
+        // model arrays. Palette-only changes can reuse price/time geometry.
+        const allNumeric = !!prior && numericPrefix === bars.length && prior.times.length === bars.length;
+        const allStyled = !!prior && prefix === bars.length && prior.times.length === bars.length &&
+          prior.upColor === settings.upColor && prior.downColor === settings.downColor &&
+          prior.colorBars === settings.colorBars;
+        const emaPoints: LineLikeSeries['points'] = allStyled ? prior!.emaPoints : prior?.emaPoints.slice(0, prefix) ?? [];
+        const pricePoints: LineLikeSeries['points'] = allNumeric ? prior!.pricePoints : prior?.pricePoints.slice(0, numericPrefix) ?? [];
+        const times = allNumeric ? prior!.times : prior?.times.slice(0, numericPrefix) ?? [];
+        const colors = allStyled ? prior!.colors : prior?.colors.slice(0, prefix) ?? [];
+        const barColors: NonNullable<IndicatorModel['barColors']> = allStyled ? prior!.barColors :
+          prior?.barColors.slice(0, prefix > 0 ? prior.colorCounts[prefix - 1] : 0) ?? [];
+        const colorCounts = allStyled ? prior!.colorCounts : prior?.colorCounts.slice(0, prefix) ?? [];
+        if (!allNumeric) {
+          for (let i = numericPrefix; i < bars.length; i++) {
+            const time = bars[i]!.time;
+            times.push(time);
+            pricePoints.push({time, value: result.source[i] ?? null});
+          }
+        }
+        if (!allStyled) {
+          const upFill = colorWithOpacity(settings.upColor, 0.5);
+          const downFill = colorWithOpacity(settings.downColor, 0.5);
+          for (let i = prefix; i < bars.length; i++) {
+            const time = bars[i]!.time;
+            const trend = result.trend[i] ?? 0;
+            const color = trend > 0 ? settings.upColor : settings.downColor;
+            emaPoints.push({time, value: result.ema[i] ?? null, color});
+            colors.push(trend > 0 ? upFill : downFill);
+            if (settings.colorBars && trend !== 0) barColors.push({time, color});
+            colorCounts.push(barColors.length);
+          }
         }
         const emaSeries: LineLikeSeries = {
           id: emaId,
@@ -402,12 +418,14 @@ export function createAdaptiveEmaCalculator() {
   const revisions = new BarRevisionIndex(MAX_ADAPTIVE_CACHE_BARS);
   let priorSettings: AdaptiveEmaDefaults | undefined;
   let unchangedPrefix = 0;
-  const clear = () => { previous = undefined; revisions.clear(); priorSettings = undefined; unchangedPrefix = 0; };
+  let numericPrefix = 0;
+  const clear = () => { previous = undefined; revisions.clear(); priorSettings = undefined; unchangedPrefix = numericPrefix = 0; };
   return {
     clear,
     get unchangedPrefix() { return unchangedPrefix; },
+    get numericPrefix() { return numericPrefix; },
     calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
-      unchangedPrefix = 0;
+      unchangedPrefix = numericPrefix = 0;
       if (bars.length > MAX_ADAPTIVE_CACHE_BARS) {
         clear();
         return calculateAdaptiveEma(bars, settings);
@@ -423,6 +441,7 @@ export function createAdaptiveEmaCalculator() {
       let start = 0;
       if (previous && sameMath) {
         start = revisions.prefix(bars);
+        numericPrefix = start;
         if (start === bars.length && revisions.length === bars.length) {
           if (sameThresholds) {
             unchangedPrefix = bars.length;

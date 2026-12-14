@@ -326,3 +326,31 @@ it('preserves exact incremental math when threshold changes coincide with append
   expect(calc.calculate(bars,changed)).toEqual(calculateAdaptiveEma(bars,changed));
   calc.clear();
 });
+
+it('reuses unchanged complete models and price geometry on style or trend threshold updates', async () => {
+  const engine = new QNextIndicatorEngine();
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'geometry-reuse');
+  const bars = Array.from({length:100},(_,i)=>{const close=100+Math.sin(i/3)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const handlers = {onModel:vi.fn(),onError:vi.fn()};
+  const session = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  const first = handlers.onModel.mock.calls[0]![0];
+  session.notifyBars('complete');
+  const same = handlers.onModel.mock.calls.at(-1)![0];
+  expect(same.series[0].points).toBe(first.series[0].points);
+  expect(same.series[1].points).toBe(first.series[1].points);
+  expect(same.fills[0].colors).toBe(first.fills[0].colors);
+  expect(same.barColors).toBe(first.barColors);
+  session.update({upColor:'#112233',atrMultiplier:4});
+  const styled = handlers.onModel.mock.calls.at(-1)![0];
+  expect(styled.series[0].points).not.toBe(first.series[0].points);
+  expect(styled.series[1].points).toBe(first.series[1].points);
+  bars[45]!.close += 0.25;
+  session.notifyBars('complete');
+  const corrected = handlers.onModel.mock.calls.at(-1)![0];
+  expect(corrected.series[1].points[44]).toBe(styled.series[1].points[44]);
+  expect(corrected.series[1].points[45]).not.toBe(styled.series[1].points[45]);
+  expect(corrected.series[0].points.map((point:{value:number})=>point.value)).toEqual(calculateAdaptiveEma(bars,{...settings,atrMultiplier:4}).ema);
+  expect(first.series[1].points[45].value).not.toBe(bars[45]!.close);
+  expect(handlers.onError).not.toHaveBeenCalled();
+  session.stop();
+});

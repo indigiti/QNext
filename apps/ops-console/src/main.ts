@@ -11,6 +11,7 @@ import {
   type CustomIndicator,
 } from './api';
 import { coreRecordingSelection } from './core-recording-profile';
+import { renderCandleTimeframeControls } from './candle-timeframes';
 import { filterStorageDates } from './storage-date-filter';
 import { datedStorageMarkup, formatStorageBytes, storageEscape } from './storage-presentation';
 import { pollPage } from './page-polling';
@@ -1697,58 +1698,9 @@ function selectedActiveMarkets() {
   ).map((input) => input.value);
 }
 
-function renderCandleTimeframes(
-  available: string[],
-  enabled: string[],
-  protectedTimeframes: string[],
-  defaults: string[],
-) {
-  const grid = document.querySelector<HTMLDivElement>('#candle-timeframes-grid')!;
-  const enabledSet = new Set(enabled);
-  const protectedSet = new Set(protectedTimeframes);
-  const defaultSet = new Set(defaults);
-
-  grid.dataset.defaults = JSON.stringify(defaults);
-  const renderInterval = (timeframe: string) => {
-    const locked = protectedSet.has(timeframe);
-    const checked = enabledSet.has(timeframe) || locked;
-    const detail = locked
-      ? 'CORE / PROTECTED'
-      : checked
-        ? (defaultSet.has(timeframe) ? 'ENABLED / DEFAULT' : 'ENABLED')
-        : 'DISABLED';
-    return `
-      <label class="market-toggle">
-        <input
-          type="checkbox"
-          name="candle-timeframe"
-          value="${timeframe}"
-          ${checked ? 'checked' : ''}
-          ${locked ? 'disabled data-protected="true"' : ''}
-        />
-        <span>
-          <strong>${timeframe}</strong>
-          <small>${detail}</small>
-        </span>
-      </label>
-    `;
-  };
-  const core = ['1s', '5s', '1m'];
-  const unique = Array.from(new Set(available));
-  const advanced = unique.filter(tf => !core.includes(tf));
-  const coreMarkup = core.filter(tf => unique.includes(tf)).map(renderInterval).join('');
-  // A read-only fallback only when the server does not expose the canonical
-  // interval. Never inject a second 5s input or invent a writable setting.
-  const internal = unique.includes('5s') ? '' : '<div class="market-toggle"><span><strong>5s</strong><small>INTERNAL / LOCKED</small></span></div>';
-  grid.innerHTML = '<div class="market-toggle-grid">' + coreMarkup + internal + '</div>' +
-    (advanced.length ? '<details><summary>Advanced candle formation (' + advanced.length + ' intervals)</summary><div class="market-toggle-grid">' + advanced.map(renderInterval).join('') + '</div></details>' : '');
-
-  grid.querySelectorAll<HTMLInputElement>('input[name="candle-timeframe"]').forEach((input) => {
-    input.addEventListener('change', () => {
-      const small = input.closest<HTMLLabelElement>('.market-toggle')?.querySelector('small');
-      if (small) small.textContent = input.checked ? 'ENABLED' : 'DISABLED';
-    });
-  });
+function renderCandleTimeframes(available: string[], enabled: string[], protectedTimeframes: string[], defaults: string[]) {
+  renderCandleTimeframeControls(document.querySelector<HTMLDivElement>('#candle-timeframes-grid')!,
+    available, enabled, protectedTimeframes, defaults);
 }
 
 let candleVersion: string | undefined;

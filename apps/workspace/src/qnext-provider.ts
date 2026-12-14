@@ -370,6 +370,7 @@ export class QNextProvider {
     _options?: { session?: string },
   ): () => void {
     if (this.historicalOnly) return () => {};
+    timeframe = normalizeHistoryTimeframe(timeframe);
     let cancelled = false;
     let attached: SharedBarSubscription | undefined;
 
@@ -975,7 +976,7 @@ function subscriptionKey(instrumentID: string, timeframe: string): string {
 }
 
 // Pine secondary requests use bare minutes and upper-case seconds/calendar units.
-// Normalize at the history boundary before computing lookback or querying storage.
+// Normalize at both history and live boundaries so aliases share one stream.
 function normalizeHistoryTimeframe(timeframe: string): string {
   const value = timeframe.trim();
   if (/^[1-9]\d*$/.test(value)) {
@@ -983,6 +984,11 @@ function normalizeHistoryTimeframe(timeframe: string): string {
     return Number.isSafeInteger(minutes) && minutes % 60 === 0
       ? `${minutes / 60}h`
       : `${value}m`;
+  }
+  const explicitMinutes = /^([1-9]\d*)m$/.exec(value);
+  if (explicitMinutes) {
+    const minutes = Number(explicitMinutes[1]);
+    if (Number.isSafeInteger(minutes) && minutes % 60 === 0) return `${minutes / 60}h`;
   }
   if (/^\d+[SH]$/.test(value)) return value.toLowerCase();
   if (/^\d*[dDwWM]$/.test(value)) {

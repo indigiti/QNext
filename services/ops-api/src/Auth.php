@@ -63,6 +63,16 @@ final class Auth
             && hash_equals($this->legacyExpectedToken, $providedToken);
     }
 
+    // Authenticate and sign under the credential mutation lock. An old
+    // credential must never authorize a session signed with a rotated key.
+    public function issueSessionForToken(string $token, ?int $now = null): ?string
+    {
+        $result = AtomicFile::withLock($this->authPath, function () use ($token, $now): array {
+            return ['session' => $this->authorized(trim($token)) ? $this->issueSession($now) : null];
+        });
+        return $result['session'];
+    }
+
     public function issueSession(?int $now = null): string
     {
         $material = $this->sessionMaterial();

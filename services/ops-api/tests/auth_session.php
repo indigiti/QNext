@@ -136,4 +136,16 @@ expect_session(count($winners) === 1, 'one-time recovery code must have exactly 
 expect_session($auth->authorized($winners[0]), 'winning credential must remain active');
 expect_session(!$auth->recoveryConfigured(), 'racing recovery must consume the code');
 
+$boundPath = $root . '/bound-session.json';
+$bound = new Auth($boundPath);
+$bound->initialize('bound-old-token-0123456789');
+$oldSession = $bound->issueSessionForToken('bound-old-token-0123456789', $issuedAt);
+expect_session(is_string($oldSession) && $bound->authorizedSession($oldSession, $issuedAt + 1), 'valid token must issue bound session');
+$bound->replaceToken('bound-new-token-0123456789');
+expect_session($bound->issueSessionForToken('bound-old-token-0123456789', $issuedAt) === null, 'rotated token must not sign with new credential');
+expect_session(!$bound->authorizedSession($oldSession, $issuedAt + 1), 'old bound session must expire at rotation');
+$newSession = $bound->issueSessionForToken('bound-new-token-0123456789', $issuedAt);
+expect_session(is_string($newSession) && $bound->authorizedSession($newSession, $issuedAt + 1), 'new token must issue current session');
+expect_session($bound->issueSessionForToken('wrong-token-0123456789', $issuedAt) === null, 'wrong token must not issue session');
+
 echo "QNext Ops auth session + recovery: PASS\n";
