@@ -17,14 +17,14 @@ function plots(model: IndicatorModel): Record<string, Array<[number, number | nu
     'points' in series ? [[series.title, series.points.map(p=>[p.time, p.value] as [number, number | null])]] : []));
 }
 
-it('matches a fresh Pine MTF snapshot on initial execution and an older primary correction', async () => {
+it('matches a fresh Pine MTF snapshot on initial execution, live tail, append and older correction', async () => {
   const minute = 60_000;
   const start = Math.floor(Date.now()/(5*minute))*5*minute - 60*minute;
   const bars: OHLCV[] = Array.from({length:60},(_,i)=>{
     const close = 100+i/4;
     return {time:start+i*minute,open:close-.1,high:close+.5,low:close-.5,close,volume:10};
   });
-  const higher: OHLCV[] = Array.from({length:16},(_,i)=>{
+  const higher: OHLCV[] = Array.from({length:17},(_,i)=>{
     const close = 90+i;
     return {time:start+(i-4)*5*minute,open:close-.1,high:close+.5,low:close-.5,close,volume:50};
   });
@@ -56,11 +56,23 @@ it('matches a fresh Pine MTF snapshot on initial execution and an older primary 
     expect(first.HTF?.some((p)=>typeof p[1]==='number' && Number.isFinite(p[1]))).toBe(true);
     expect(first.EMA).toHaveLength(bars.length);
     await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(models.length).toBeGreaterThan(0);expect(plots(models.at(-1)!)).toEqual(first);},{timeout:10000,interval:25});
+    // A forming-tail update and a new bar must produce the same plot values
+    // as a fresh calculation without reopening the persistent session.
+    bars.at(-1)!.close += .25;
+    active.notifyBars();
+    const tail=await reference();
+    expect(tail.EMA).not.toEqual(first.EMA);
+    await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(plots(models.at(-1)!)).toEqual(tail);},{timeout:10000,interval:25});
+    bars.push({time:start+60*minute,open:115,high:116,low:114,close:115.5,volume:10});
+    active.notifyBars();
+    const appended=await reference();
+    expect(appended.EMA).toHaveLength(bars.length);
+    await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(plots(models.at(-1)!)).toEqual(appended);},{timeout:10000,interval:25});
     // The primary edit is outside the live tail: the wrapper must restart.
     bars[5]!.close += .25;
     active.notifyBars();
     const revised=await reference();
-    expect(revised.EMA).not.toEqual(first.EMA);
+    expect(revised.EMA).not.toEqual(appended.EMA);
     await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(plots(models.at(-1)!)).toEqual(revised);},{timeout:10000,interval:25});
   } finally {active.stop();}
-},35000);
+},55000);
