@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDirectSymbol, availableDirectSymbols } from '../src/direct-feed-editor';
+import { addDirectSymbol, availableDirectSymbols, setDirectFeedEnabled } from '../src/direct-feed-editor';
 import type { DirectCatalog, DirectFeedConfig } from '../src/api';
 
 const catalog: DirectCatalog = {adapter:'okx-linear-swap', discovered_at:'fixture', instruments:[
@@ -34,4 +34,18 @@ it('filters the server catalog by adapter while keeping staging candidates disti
   expect(availableDirectSymbols(combined,empty,'BTC','bitunix-perpetual')).toEqual([combined.instruments[2]]);
   expect(availableDirectSymbols(combined,empty,'BTC','okx-linear-swap')).toEqual([combined.instruments[0]]);
   expect(addDirectSymbol(empty,combined,'BITUNIX:BTCUSDT').feeds[0].enabled).toBe(false);
+});
+
+it('bulk enables only the selected provider and preserves unrelated saved settings', () => {
+  const config: DirectFeedConfig = {...empty,max_feeds:8,feeds:[
+    {adapter:'okx-linear-swap',instrument_id:'OKX:BTC-USDT-SWAP',provider_key:'BTC-USDT-SWAP',enabled:false,record_1s:true},
+    {adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false},
+  ]};
+  const next = setDirectFeedEnabled(config,true,'bitunix-perpetual');
+  expect(next.feeds[0]).toBe(config.feeds[0]);
+  expect(next.feeds[1].enabled).toBe(true);
+  expect(next.feeds[1].record_1s).toBe(false);
+  expect(config.feeds[1].enabled).toBe(false);
+  expect(setDirectFeedEnabled(next,true,'bitunix-perpetual')).toBe(next);
+  expect(setDirectFeedEnabled(next,true).feeds.every(feed => feed.enabled)).toBe(true);
 });
