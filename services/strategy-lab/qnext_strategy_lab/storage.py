@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from .engine import BacktestResult
@@ -16,12 +18,24 @@ class ImmutableRunStore:
         self.root.mkdir(parents=True, exist_ok=True)
         destination = self.root / f"{result.run_id}.json"
         content = json.dumps(result.summary(), sort_keys=True, indent=2) + "\n"
-        if destination.exists():
-            existing = destination.read_text(encoding="utf-8")
-            if existing != content:
-                raise RuntimeError("immutable run id collision")
+        fd, name = tempfile.mkstemp(prefix=".run-", dir=self.root)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                output.write(content)
+                output.flush()
+                os.fsync(output.fileno())
+            try:
+                os.link(temp, destination)  # atomic, never replace a published run
+            except FileExistsError:
+                if destination.read_text(encoding="utf-8") != content:
+                    raise RuntimeError("immutable run id collision")
+            if os.name == "posix":
+                directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             return destination
-        temp = destination.with_suffix(".json.tmp")
-        temp.write_text(content, encoding="utf-8")
-        temp.replace(destination)
-        return destination
+        finally:
+            temp.unlink(missing_ok=True)
