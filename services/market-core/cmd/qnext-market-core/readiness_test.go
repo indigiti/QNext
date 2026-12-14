@@ -49,3 +49,32 @@ func TestReadinessChecksIngestionPersistenceCalendarAndSession(t *testing.T) {
 		t.Fatalf("2027 uncertified calendar allowed: %v", reasons)
 	}
 }
+
+func TestCalendarExpiryWarnings(t *testing.T) {
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cal := marketcalendar.DefaultRegistry()
+	for _, tc := range []struct {
+		day    time.Time
+		status string
+		days   int
+	}{
+		{time.Date(2026, 9, 1, 12, 0, 0, 0, ist), "CERTIFIED", 122},
+		{time.Date(2026, 11, 1, 12, 0, 0, 0, ist), "RENEWAL_DUE", 61},
+		{time.Date(2026, 12, 14, 12, 0, 0, 0, ist), "WARNING", 18},
+		{time.Date(2026, 12, 31, 12, 0, 0, 0, ist), "CRITICAL", 1},
+		{time.Date(2027, 1, 1, 12, 0, 0, 0, ist), "EXPIRED", 0},
+	} {
+		rows := calendarExpiryWarnings(tc.day, cal)
+		if len(rows) != 4 {
+			t.Fatalf("expected four exchange segments, got %d", len(rows))
+		}
+		for _, row := range rows {
+			if row.Status != tc.status || row.DaysRemaining != tc.days {
+				t.Fatalf("unexpected calendar expiry: %+v on %v", row, tc.day)
+			}
+		}
+	}
+}
