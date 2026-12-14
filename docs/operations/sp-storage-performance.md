@@ -282,3 +282,21 @@ pricing, physical retention or calendar-history storage is implied.
 ### Compressed closed-day retirement
 
 The offline retirement worker now recognizes a sole `.jsonl.gz` partition as well as a sole plain `.jsonl` partition. A correction overlay or existing reference blocks candidate retirement. It bounds decoded bytes before certification, retains the canonical day audit, separate-filesystem backup and explicit 1s consent, and reuses compressed bytes without recompression. Backup content and physical identity are checked before the reference is published. An interrupted gzip retirement can be restored with a verified identical local gzip base and later plain correction overlay; mismatching local gzip is held. This does not enable canonical-only writes or delete existing production data.
+
+
+## Admin-only process and storage evidence
+
+Open the Market workspace, expand its technical observability panel, and
+use the existing backend performance report and Download JSON action.
+The report includes Linux Market Core process CPU (percentage of one
+logical core, potentially over 100%), latest resident memory in bytes,
+process-accounted physical read/write byte deltas, goroutine count and
+the reported permanent-history/dependency/independent-recovery flags and
+omitted/held record counters. Missing data remains unknown. The cached
+process sample is at most one read per ten seconds when requested; no
+tick-path I/O or new polling service is introduced. The backend resets
+its sample window when the process identity changes. These measurements
+are not host-wide utilization, filesystem allocated bytes, independent
+disk verification or end-to-end browser latency. They never authorize
+deletion or change runtime settings. Compare equivalent workload windows
+and storage inventories before claiming a performance improvement.
