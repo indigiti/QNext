@@ -54,7 +54,7 @@ type PersistenceStats struct {
 	LastQueuedAtMS       int64  `json:"last_queued_at_ms,omitempty"`
 	LastFlushAtMS        int64  `json:"last_flush_at_ms,omitempty"`
 	FlushLagMS           int64  `json:"flush_lag_ms"`
-	OldestPendingAgeMS    int64  `json:"oldest_pending_age_ms"`
+	OldestPendingAgeMS   int64  `json:"oldest_pending_age_ms"`
 	LastError            string `json:"last_error,omitempty"`
 	IndependentAdmission bool   `json:"independent_admission,omitempty"`
 }
@@ -483,7 +483,7 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		LastQueuedAtMS:       lastQueued,
 		LastFlushAtMS:        lastFlush,
 		FlushLagMS:           flushLag,
-		OldestPendingAgeMS:    oldestAge,
+		OldestPendingAgeMS:   oldestAge,
 		LastError:            lastError,
 		IndependentAdmission: w.store != nil && w.store.admission != nil,
 	}
