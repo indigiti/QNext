@@ -64,7 +64,10 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		return err
 	}
 	var options *research.OptionsCollector
-	if parallelWrites {
+	optionalRecording := len(research.OptionSnapshotIntervals()) != 0
+	if !optionalRecording {
+		// Chart-only mode needs no optional writer or duplicate consumer.
+	} else if parallelWrites {
 		// Separate files and locks: option snapshots and SYN+ snapshots
 		// retain their own durable append guarantees.
 		options, err = research.NewOptionsCollector(root)
@@ -81,7 +84,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	if canonicalMode != "0" {
 		canonicalEnabled, err = handler.ActivateCanonicalSynPlus(root, instrumentID, chartTimeframes, chartStore, time.Now().UTC(), canonicalMode == "1")
 		if err != nil {
-			_ = options.Close()
+			if options != nil {
+				_ = options.Close()
+			}
 			_ = store.Close()
 			return err
 		}
@@ -125,7 +130,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		},
 	})
 	if err != nil {
-		_ = options.Close()
+		if options != nil {
+			_ = options.Close()
+		}
 		_ = store.Close()
 		return err
 	}
@@ -149,7 +156,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status := worker.Status()
 		status["configured_connection_budget"] = poolPolicy.MaxConnections
 		status["configured_keys_per_connection"] = poolPolicy.KeysPerConnection
-		status["parallel_boundary_writes"] = parallelWrites
+		status["parallel_boundary_writes"] = parallelWrites && optionalRecording
+		status["optional_recording_active"] = optionalRecording
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
@@ -162,11 +170,16 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	wire.OnEnvelope = worker.Offer
 	go func() {
 		defer store.Close()
-		defer options.Close()
+		if options != nil {
+			defer options.Close()
+		}
 		defer plus.Close()
 		reset := func() upstox.ResearchSink {
-			options.ResetLiveState()
 			plus.ResetLiveState()
+			if options == nil {
+				return research.NewResearchStateHub(plus)
+			}
+			options.ResetLiveState()
 			if parallelWrites {
 				return research.NewParallelResearchStateHub(options, plus)
 			}
