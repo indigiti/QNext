@@ -511,12 +511,6 @@ func TestCanonicalSecondRollupsPreserveHistoryAndParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.EnableCanonicalSecondRollups(); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.EnableCanonicalSecondRollups(); err != nil {
-		t.Fatal(err)
-	}
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	if err := p.EnableDerivedOnlyPersistence(day); err != nil {
 		t.Fatal(err)
@@ -543,12 +537,15 @@ func TestCanonicalSecondRollupsPreserveHistoryAndParity(t *testing.T) {
 	}
 }
 
-func TestCanonicalSecondRollupsRequireSource(t *testing.T) {
+func TestCanonicalSecondRollupsAddHiddenSource(t *testing.T) {
 	p, err := New(candle.New("fixture"), nil, []string{"10s", "45s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.EnableCanonicalSecondRollups() == nil || len(p.direct) != 2 || len(p.subminuteDerived) != 0 {
-		t.Fatal("invalid source profile accepted or mutated")
+	if err := p.EnableCanonicalSecondRollups(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.direct) != 1 || p.direct[0] != "5s" || len(p.subminuteDerived) != 2 {
+		t.Fatal("missing hidden canonical source or duplicated derived lane")
 	}
 }

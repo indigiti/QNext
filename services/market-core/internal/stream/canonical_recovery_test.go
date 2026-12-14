@@ -40,7 +40,7 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	}
 	broker := NewBroker(64, 8)
 	handler := NewWebSocketHandler(broker).(*WebSocketHandler)
-	if err := handler.EnableCanonicalSynPlus(id, []string{"5s", "15s", "1m"}, store); err != nil {
+	if err := handler.EnableCanonicalSynPlus(id, []string{"5s", "10s", "15s", "45s", "1m"}, store); err != nil {
 		t.Fatal(err)
 	}
 	sourceID := handler.shadow.volumeSourceID
@@ -64,6 +64,12 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	if !ok || forming.Final || forming.Open != 25005 || forming.Close != 25007 || forming.Volume != 15 {
 		t.Fatalf("restored forming state: %+v", forming)
 	}
+	for _, tf := range []string{"10s", "45s"} {
+		forming, ok := broker.LatestBar(id, tf)
+		if !ok || forming.Final || forming.Open != 25000 || forming.Close != 25007 || forming.Volume != 40 {
+			t.Fatalf("%s recovered forming state: %+v", tf, forming)
+		}
+	}
 	handler.shadow.observeProxyVolumeTick(domain.Tick{InstrumentID: sourceID, Provider: "upstox-futures-proxy", EventTime: at.Add(8 * time.Second), Quantity: 7})
 	if err := handler.ObserveLocalSynPlus(research.SynPlusSnapshot{
 		Schema: research.SynPlusSnapshotSchema, InstrumentID: id, Version: "test",
@@ -74,5 +80,17 @@ func TestCanonicalSynPlusRestartRestoresOHLCAndVolume(t *testing.T) {
 	got, _ := broker.LatestBar(id, "5s")
 	if got.Open != 25005 || got.Close != 25008 || got.Volume != 22 {
 		t.Fatalf("live continuation changed recovered state: %+v", got)
+	}
+}
+
+func TestRecoveryLaneOrderCanonicalSourcesFirst(t *testing.T) {
+	if recoveryLaneOrder("1s") >= recoveryLaneOrder("5s") ||
+		recoveryLaneOrder("5s") >= recoveryLaneOrder("1m") {
+		t.Fatal("canonical source order changed")
+	}
+	for _, tf := range []string{"10s", "15s", "45s", "2m", "1h", "1D"} {
+		if recoveryLaneOrder(tf) <= recoveryLaneOrder("1m") {
+			t.Fatalf("dependent lane %s restored before its canonical source", tf)
+		}
 	}
 }
