@@ -28,10 +28,13 @@ final class Auth
 
     public function initialize(string $token): void
     {
-        if ($this->initialized()) {
-            throw new RuntimeException('admin token is already initialized');
-        }
-        $this->writeToken($token, false, 'initial_setup');
+        AtomicFile::withLock($this->authPath, function () use ($token): array {
+            if ($this->initialized()) {
+                throw new RuntimeException('admin token is already initialized');
+            }
+            $this->writeToken($token, false, 'initial_setup');
+            return [];
+        });
     }
 
     public function replaceToken(string $token, string $reason = 'token_rotation'): void
