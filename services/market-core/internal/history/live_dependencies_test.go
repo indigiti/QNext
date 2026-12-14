@@ -154,13 +154,13 @@ func TestPermanentLiveOmissionPublishesProofBeforeAcknowledgement(t *testing.T) 
 	if err != nil || len(source) != 375 {
 		t.Fatal("source fixture", err)
 	}
-	targets, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[365:], candle.New("fixture"))
-	if err != nil || incomplete != 0 || len(targets) != 2 {
+	targets, incomplete, err := pipeline.ReconstructClosedIntraday(derivedFixtureID, "5m", source[350:], candle.New("fixture"))
+	if err != nil || incomplete != 0 || len(targets) != 5 {
 		t.Fatal("target fixture", err)
 	}
 	// The first compact proof may include the header; subsequent proof
 	// records should continue the same durable lane.
-	for _, bar := range targets {
+	for _, bar := range targets[:2] {
 		if err := store.AppendBar(bar); err != nil {
 			t.Fatal(err)
 		}
@@ -176,10 +176,61 @@ func TestPermanentLiveOmissionPublishesProofBeforeAcknowledgement(t *testing.T) 
 	if err != nil || len(got) != 2 || got[0] != fromBar(targets[0]).toBar() {
 		t.Fatal("current reader did not resolve durable proof", err)
 	}
+	correction := targets[0]
+	correction.Revision++
+	correction.Corrected = true
+	correction.Volume += 100
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(targets[2]); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || after.Size() != before.Size() || store.VerifiedCanonicalOmissionStats().Omitted != 3 {
+		t.Fatal("physical correction prevented subsequent compact final", err)
+	}
+	// Restart: adopt the exact source and validate both target representations.
 	store = New(store.root)
+	fixedCurrentDay(store, day)
+	if err := store.EnablePermanentDependencyOmission(day, map[string]bool{derivedFixtureID: true}, nil,
+		pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, pipeline.HistoricalBarsEquivalent); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(source[len(source)-1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(targets[3]); err != nil {
+		t.Fatal(err)
+	}
+	after, err = os.Stat(path)
+	if err != nil || after.Size() != before.Size() || store.VerifiedCanonicalOmissionStats().Omitted != 1 {
+		t.Fatal("restart failed to resume compact mixed partition", err)
+	}
+	// A physical future revision advances the watermark; a lower overlapping
+	// original must never be admitted as another compact dependency.
+	future := targets[4]
+	future.Revision++
+	future.Corrected = true
+	future.Volume += 200
+	if err := store.AppendBar(future); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendBar(targets[4]); err != nil {
+		t.Fatal(err)
+	}
+	if store.VerifiedCanonicalOmissionStats().Omitted != 1 {
+		t.Fatal("overlapping physical target was incorrectly compacted")
+	}
 	got, err = store.LoadDay(derivedFixtureID, "5m", day)
-	if err != nil || len(got) != 2 || got[1] != fromBar(targets[1]).toBar() {
-		t.Fatal("restart did not recover compact finals", err)
+	if err != nil || len(got) != 5 || got[0].Revision != correction.Revision ||
+		got[0].Volume != correction.Volume || got[3] != fromBar(targets[3]).toBar() ||
+		got[4].Revision != future.Revision || got[4].Volume != future.Volume {
+		t.Fatal("mixed partition lost canonical revision or compact final", err)
 	}
 }
 
