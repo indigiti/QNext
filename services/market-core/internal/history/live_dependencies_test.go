@@ -75,6 +75,7 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	store = New(store.root)
+	fixedCurrentDay(store, day.AddDate(0, 0, 2))
 	got, err := store.LoadRange(derivedFixtureID, "5m", day.AddDate(0, 0, -40), day.AddDate(0, 0, 1))
 	want := make([]domain.Bar, len(targets))
 	for i, target := range targets {
@@ -82,6 +83,27 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("original compact history lost after source correction: %v", err)
+	}
+	key := cacheSeriesKey(derivedFixtureID, "5m") + "\x00" + day.Format("2006-01-02")
+	entry, cached := store.closed.entries[key]
+	if !cached || store.closed.count != len(targets) {
+		t.Fatal("verified closed dependency not cached")
+	}
+	got, err = store.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
+	if err != nil || !reflect.DeepEqual(got, want) || store.closed.entries[key].at != entry.at {
+		t.Fatal("warm dependency range did not reuse verified snapshot", err)
+	}
+	// An appended source revision invalidates the cache even though the
+	// frozen dependency still resolves to the earlier revision.
+	nextSource := correction
+	nextSource.Revision++
+	nextSource.Volume++
+	if err := store.AppendBar(nextSource); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
+	if err != nil || !reflect.DeepEqual(got, want) || store.closed.entries[key].identity.equal(entry.identity) {
+		t.Fatal("dependency cache failed source revision invalidation", err)
 	}
 	target := targets[0]
 	target.Revision++
@@ -96,15 +118,15 @@ func TestLiveDependencyReferenceReadsAfterRestartAndCorrection(t *testing.T) {
 	if err := store.CommitAdmissionBar(replayed); err != nil {
 		t.Fatal("older compact replay", err)
 	}
-	got, err = store.LoadDay(derivedFixtureID, "5m", day)
+	got, err = store.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1))
 	if err != nil || len(got) != len(targets) || got[0].Revision != 1 || got[0].Volume != target.Volume {
 		t.Fatal("physical target correction did not override compact base", err)
 	}
 	if err := os.WriteFile(path+".ref", raw[:len(raw)-1], 0640); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.LoadDay(derivedFixtureID, "5m", day); err == nil {
-		t.Fatal("torn dependency reference silently accepted")
+	if _, err := store.LoadRange(derivedFixtureID, "5m", day, day.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("torn dependency reference silently accepted by warm range cache")
 	}
 	if err := store.CommitAdmissionBar(target); err == nil {
 		t.Fatal("corrupt compact base acknowledged")
