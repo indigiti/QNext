@@ -107,7 +107,14 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	for _, bar := range replayed {
 		bars = append(bars, bar)
 	}
+	// Durably restore canonical children before any dependent target. The
+	// omission writer can then prove a reconstructed target, or retain it
+	// physically if corrections or incomplete lineage prevent exact parity.
 	sort.Slice(bars, func(i, j int) bool {
+		a, b := recoveryLaneOrder(bars[i].Timeframe), recoveryLaneOrder(bars[j].Timeframe)
+		if a != b {
+			return a < b
+		}
 		if bars[i].Timeframe != bars[j].Timeframe {
 			return bars[i].Timeframe < bars[j].Timeframe
 		}
@@ -241,4 +248,17 @@ func (h *WebSocketHandler) ActivateCanonicalSynPlus(root, id string, timeframes 
 		return false, nil
 	}
 	return true, nil
+}
+
+func recoveryLaneOrder(tf string) int {
+	switch tf {
+	case "1s":
+		return 0
+	case "5s":
+		return 1
+	case "1m":
+		return 2
+	default:
+		return 3
+	}
 }
