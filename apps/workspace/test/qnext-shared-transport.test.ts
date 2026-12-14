@@ -402,3 +402,24 @@ it('publishes revision hints before callbacks for late candles but not ordinary 
     expect(observed).toEqual([1,1,1,2]);
   } finally { stop(); }
 });
+
+it('shares one canonical live stream across Pine minute aliases', async () => {
+  const socket = new FakeSocket();
+  const provider = new QNextProvider({fetchImpl:jsonFetch(),webSocketFactory:()=>socket});
+  const first = vi.fn(), second = vi.fn(), third = vi.fn();
+  const stops = [
+    provider.subscribe('NIFTY','60',first),
+    provider.subscribe('NIFTY','60m',second),
+    provider.subscribe('NIFTY','1h',third),
+  ];
+  try {
+    await waitFor(() => provider.transportSnapshot().consumers === 3);
+    socket.open();
+    expect(socket.sent).toEqual([{op:'subscribe',channel:'bars',symbol:'NSE:NIFTY50',timeframe:'1h'}]);
+    expect(provider.transportSnapshot().streams).toBe(1);
+    const stream_id = 'bars:NSE:NIFTY50:1h';
+    socket.message({op:'subscribed',stream_id,seq:0,symbol:'NSE:NIFTY50',timeframe:'1h'});
+    socket.message({op:'update',stream_id,seq:1,bar:{time:100,open:10,high:12,low:9,close:11}});
+    for (const callback of [first,second,third]) expect(callback).toHaveBeenCalledTimes(1);
+  } finally {stops.forEach(stop=>stop());}
+});
