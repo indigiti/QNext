@@ -23,7 +23,11 @@ export function createQNextPineEngine(mode: QNextPineMode = 'worker', trace?: Ve
  * ribbon (legacy admin-managed copies predate the opt-in marker).
  * This is execution scheduling only: Pine's lookahead/offset semantics stay intact.
  */
-export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevision?: () => number): ScriptingEngine {
+export function withConfirmedMtfRecompute(
+  engine: ScriptingEngine,
+  historyRevision?: () => number,
+  correctionRevision?: () => number,
+): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
   const incremental = new WeakSet<PreparedScript>();
   // Different revisions of the same indicator may prepare concurrently.
@@ -91,7 +95,7 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
     },
     execute(req, handlers) {
       if (req.mode === 'live' && incremental.has(req.prepared) && !req.prepared.reactsToViewport) {
-        return revisionSafeLiveSession(req, engine.execute(req, handlers));
+        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision);
       }
       if (req.mode !== 'live' || !optedIn.has(req.prepared)) {
         return engine.execute(req, handlers);
@@ -102,6 +106,10 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
       let lastScheduled = snapshotKey(req);
       const closedIndex = new BarRevisionIndex(VELA_MAX_HISTORY, true);
       let observedRevision = historyRevision?.();
+      // Separate actual live correction hints from ordinary history reads:
+      // the engine's own fetchSeries calls must not invalidate its snapshot.
+      const readCorrection = req.fetchSeries ? correctionRevision : undefined;
+      let observedCorrection = readCorrection?.();
       const compareClosed = (): boolean => {
         const bars = req.getBars?.() ?? req.bars;
         const count = Math.max(0, bars.length - 1);
@@ -135,16 +143,20 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
           if (stopped) return;
           if (reason === 'backfill') {
             compareClosed();
+            observedCorrection = readCorrection?.();
             lastScheduled = snapshotKey(req, lastScheduled);
             lastComplete = lastCompleteSnapshot = undefined;
             session.notifyBars(reason);
             return;
           }
           const current = snapshotKey(req, lastScheduled);
+          const correction = readCorrection?.();
+          const secondaryChanged = correction !== observedCorrection;
+          observedCorrection = correction;
           // Exact validation on boundaries, backfills and provider corrections.
           // Without provider revision evidence, use the conservative full scan.
           const revisionHintChanged = historyRevision ? historyRevision() !== observedRevision : true;
-          const verify = reason === 'complete' || current !== lastScheduled || revisionHintChanged;
+          const verify = reason === 'complete' || current !== lastScheduled || revisionHintChanged || secondaryChanged;
           const closedChanged = verify && compareClosed();
           if (reason === 'complete') {
             // Repeated final notifications must not launch another full MTF
@@ -152,7 +164,7 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
             const bars = req.getBars?.() ?? req.bars;
             const last = bars[bars.length - 1];
             const final = [last?.time, last?.open, last?.high, last?.low, last?.close, last?.volume];
-            if (!closedChanged && current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
+            if (!secondaryChanged && !closedChanged && current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
             lastComplete = final;
             lastCompleteSnapshot = current;
           } else {
@@ -174,11 +186,11 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
                 lastCompleteSnapshot = undefined;
               }
             }
-            if (current === lastScheduled && !closedChanged && !revisedFinal) return;
-            if (closedChanged && !revisedFinal) lastComplete = lastCompleteSnapshot = undefined;
+            if (current === lastScheduled && !closedChanged && !revisedFinal && !secondaryChanged) return;
+            if ((closedChanged && !revisedFinal) || secondaryChanged) lastComplete = lastCompleteSnapshot = undefined;
           }
           lastScheduled = current;
-          session.notifyBars(reason);
+          session.notifyBars(secondaryChanged ? 'complete' : reason);
         },
       };
     },
@@ -192,12 +204,18 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
  * Compare exact mutable OHLCV snapshots; do not infer correction safety
  * from a provider hint alone. Existing confirmed-only scripts stay static.
  */
-function revisionSafeLiveSession(req: ExecutionRequest, session: ExecutionSession): ExecutionSession {
+function revisionSafeLiveSession(
+  req: ExecutionRequest,
+  session: ExecutionSession,
+  correctionRevision?: () => number,
+): ExecutionSession {
   const revisions = new BarRevisionIndex(VELA_MAX_HISTORY, true);
   const barsNow = () => req.getBars?.() ?? req.bars;
   const initial = barsNow();
   revisions.capture(initial);
   let lastTime = initial.at(-1)?.time;
+  const readCorrection = req.fetchSeries ? correctionRevision : undefined;
+  let observedCorrection = readCorrection?.();
   let pendingBackfill = req.historyState === 'backfill';
   let stopped = false;
   return {
@@ -227,8 +245,13 @@ function revisionSafeLiveSession(req: ExecutionRequest, session: ExecutionSessio
       const oldCount = revisions.length;
       const prefix = revisions.prefix(bars);
       const changed = prefix !== bars.length || oldCount !== bars.length;
+      const correction = readCorrection?.();
+      const secondaryChanged = correction !== observedCorrection;
+      observedCorrection = correction;
       // A bounded index overflow cannot prove tail-only changes.
-      const restart = pendingBackfill || bars.length > VELA_MAX_HISTORY ||
+      // A secondary series may have changed without changing any primary bar.
+      // The public port cannot safely patch that cached Pine context in place.
+      const restart = pendingBackfill || secondaryChanged || bars.length > VELA_MAX_HISTORY ||
         (changed && (oldCount === 0 || bars.length < oldCount || prefix < oldCount - 1 ||
           !Object.is(bars[oldCount - 1]?.time, lastTime)));
       if (!changed && !restart) return;

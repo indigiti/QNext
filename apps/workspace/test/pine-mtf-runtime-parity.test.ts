@@ -17,7 +17,7 @@ function plots(model: IndicatorModel): Record<string, Array<[number, number | nu
     'points' in series ? [[series.title, series.points.map(p=>[p.time, p.value] as [number, number | null])]] : []));
 }
 
-it('matches a fresh Pine MTF snapshot on initial execution, live tail, append and older correction', async () => {
+it('matches a fresh Pine MTF snapshot on initial execution, live tail, append, primary and secondary corrections', async () => {
   const minute = 60_000;
   const start = Math.floor(Date.now()/(5*minute))*5*minute - 60*minute;
   const bars: OHLCV[] = Array.from({length:60},(_,i)=>{
@@ -32,7 +32,8 @@ it('matches a fresh Pine MTF snapshot on initial execution, live tail, append an
     higher.filter(b=>(range.from===undefined || b.time>=range.from) && (range.to===undefined || b.time<=range.to))
       .map(b=>({...b}));
   const staticEngine = createQNextPineEngine('main');
-  const engine = withConfirmedMtfRecompute(createQNextPineEngine('main'));
+  let correction = 0;
+  const engine = withConfirmedMtfRecompute(createQNextPineEngine('main'), undefined, () => correction);
   const prepared = await engine.prepare(SOURCE, 'live-mtf-fixture');
   const baseline = await staticEngine.prepare(SOURCE,'static-mtf-fixture');
   const request: ExecutionRequest = {
@@ -74,5 +75,14 @@ it('matches a fresh Pine MTF snapshot on initial execution, live tail, append an
     const revised=await reference();
     expect(revised.EMA).not.toEqual(appended.EMA);
     await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(plots(models.at(-1)!)).toEqual(revised);},{timeout:10000,interval:25});
+    // The chart OHLCV array stays unchanged: only the confirmed secondary
+    // series is corrected. The public complete notification must refetch it.
+    higher[6]!.close += .25;
+    correction++;
+    active.notifyBars();
+    const secondaryRevised=await reference();
+    expect(secondaryRevised.HTF).not.toEqual(revised.HTF);
+    expect(secondaryRevised.EMA).toEqual(revised.EMA);
+    await vi.waitFor(()=>{expect(errors).toHaveLength(0);expect(plots(models.at(-1)!)).toEqual(secondaryRevised);},{timeout:10000,interval:25});
   } finally {active.stop();}
-},55000);
+},65000);

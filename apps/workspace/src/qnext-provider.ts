@@ -75,7 +75,7 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0, correctionRevision: 0};
 }
 
 interface CalendarPayload {
@@ -714,6 +714,11 @@ export class QNextProvider {
     }
     if (latestTime === undefined || bar.time < latestTime || revision > 0) {
       this.readScope.historyRevision++;
+    }
+    // Keep correction notifications independent of ordinary REST reads.
+    // Publish before callbacks so the Pine wrapper can observe the change.
+    if (revision > 0 || (latestTime !== undefined && bar.time < latestTime)) {
+      this.readScope.correctionRevision++;
     }
     if (latestTime === undefined || bar.time >= latestTime) {
       subscription.latestDeliveredTime = bar.time;
