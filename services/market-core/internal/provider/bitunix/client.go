@@ -71,9 +71,16 @@ func (c Client) get(ctx context.Context, path string, query url.Values, out any)
 
 // Only the initial BTC/ETH USDT crypto lane is certified by fixtures.
 // Other instruments need an explicit market/calendar review first.
+const initialBitcoin = "BTCUSDT"
+const initialEther = "ETHUSDT"
+
 func Supported(symbol string) bool {
-	return symbol == "BTCUSDT" || symbol == "ETHUSDT"
+	return symbol == initialBitcoin || symbol == initialEther
 }
+
+// StagingSymbols describes the implemented admission boundary, not proof
+// that a contract is currently tradable. Discover still verifies it at startup.
+func StagingSymbols() []string { return []string{initialBitcoin, initialEther} }
 
 func (c Client) Discover(ctx context.Context, symbol string) (Contract, error) {
 	if !Supported(symbol) {
