@@ -75,7 +75,7 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>()};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0};
 }
 
 interface CalendarPayload {
@@ -121,6 +121,7 @@ interface SharedBarSubscription {
   pollGeneration: number;
   pollRequest?: Promise<QNextBar[]>;
   lastPollSignature: string;
+  latestDeliveredTime?: number;
   pollTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -138,6 +139,7 @@ export class QNextProvider {
   private symbolsPromise?: Promise<QNextSymbol[]>;
   private catalogPromise?: Promise<ReturnType<typeof normalizeCatalog>>;
   // In-flight only, scoped to this provider (and its fetch/auth context).
+  private readonly readScope: ReturnType<typeof createQNextReadScope>;
   private readonly historyRequests: Map<string, Promise<BarsResponse>>;
   private readonly symbolRequests: Map<string, Promise<QNextSymbol[]>>;
   private readonly calendarRequests: Map<string, Promise<CalendarPayload>>;
@@ -164,6 +166,7 @@ export class QNextProvider {
     this.onDeliveredBar = options.onDeliveredBar;
     this.onHistoryBar = options.onHistoryBar;
     const scope = options.readScope ?? createQNextReadScope();
+    this.readScope = scope;
     this.historyRequests = scope.history;
     this.symbolRequests = scope.symbols;
     this.calendarRequests = scope.calendars;
@@ -272,6 +275,9 @@ export class QNextProvider {
 
     const payload = response.payload;
     const bars = normalizeBars(payload.bars ?? []);
+    // A history merge can revise any previously closed bar. This is only an
+    // invalidation hint; the engine compares its actual chart snapshot.
+    if (bars.length) this.readScope.historyRevision++;
     const latest = bars.at(-1);
     // Seed the tab from current history only; older pan requests cannot set its quote.
     if (observeHistory && latest && (range.to === undefined || to >= Date.now() - 60_000)) {
@@ -688,6 +694,10 @@ export class QNextProvider {
   }
 
   private deliver(subscription: SharedBarSubscription, bar: QNextBar): void {
+    if (subscription.latestDeliveredTime === undefined || bar.time < subscription.latestDeliveredTime || (bar.revision ?? 0) > 0) {
+      this.readScope.historyRevision++;
+    }
+    subscription.latestDeliveredTime = Math.max(subscription.latestDeliveredTime ?? bar.time, bar.time);
     try {
       this.onDeliveredBar?.(subscription.ticker, subscription.timeframe, bar);
     } catch (error) {

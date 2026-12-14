@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { QNextProvider } from '../src/qnext-provider';
+import { QNextProvider, createQNextReadScope } from '../src/qnext-provider';
 
 const symbolsPayload = {
   symbols: [
@@ -374,3 +374,31 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify(message) } as MessageEvent);
   }
 }
+
+it('publishes revision hints before callbacks for late candles but not ordinary ticks', async () => {
+  const scope = createQNextReadScope();
+  const socket = new FakeSocket();
+  const provider = new QNextProvider({
+    fetchImpl: jsonFetch(),
+    webSocketFactory: () => socket,
+    readScope: scope,
+    reconnectDelayMs: 60_000,
+  });
+  const observed: number[] = [];
+  const stop = provider.subscribe('NIFTY', '15s', () => observed.push(scope.historyRevision));
+  try {
+    await waitFor(() => socket.onopen !== null);
+    socket.open();
+    await waitFor(() => socket.sent.length === 1);
+    const id = 'bars:NSE:NIFTY50:15s';
+    socket.message({op:'subscribed',stream_id:id,seq:0,symbol:'NSE:NIFTY50',timeframe:'15s'});
+    const send = (seq: number, time: number, revision?: number) => socket.message({
+      op:'update',stream_id:id,seq,bar:{time,open:10,high:12,low:9,close:11,volume:5,revision},
+    });
+    send(1, 100);
+    send(2, 100);
+    send(3, 200);
+    send(4, 100, 1);
+    expect(observed).toEqual([1,1,1,2]);
+  } finally { stop(); }
+});

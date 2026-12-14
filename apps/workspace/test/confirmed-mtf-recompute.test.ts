@@ -4,7 +4,7 @@ import type {
 } from '@luxalgo/vela/plugin';
 import { withConfirmedMtfRecompute } from '../src/pine-engine';
 
-function setup(title = 'FVG') {
+function setup(title = 'FVG', historyRevision?: () => number) {
   const session: ExecutionSession = {
     getContext: vi.fn(async () => null),
     update: vi.fn(),
@@ -22,7 +22,7 @@ function setup(title = 'FVG') {
     capabilities: { streaming: true, inputs: true, visibleRange: true },
     prepare, execute,
   };
-  const engine = withConfirmedMtfRecompute(upstream);
+  const engine = withConfirmedMtfRecompute(upstream, historyRevision);
   const bars: ExecutionRequest['bars'] = [
     { time: 15_000, open: 1, high: 1, low: 1, close: 1 },
   ];
@@ -145,5 +145,42 @@ it('retains completion after input revision on the same bar', async () => {
   active.notifyBars('complete');
   expect(session.update).toHaveBeenCalledWith({ gapTf: '5' });
   expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.stop();
+});
+
+it('detects an old closed-bar correction even when the final two candles are unchanged', async () => {
+  const {engine, session, bars, request, handlers} = setup();
+  bars.push(...[30_000, 45_000, 60_000].map(time => ({...bars[0]!, time})));
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'old-correction');
+  const active = engine.execute(request(prepared), handlers);
+  active.notifyBars('complete');
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  bars[0]!.close = 2;
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.stop();
+});
+
+it('checks actual historical corrections on provider revision hints without rebuilding on ordinary forming ticks', async () => {
+  let revision = 0;
+  const {engine, session, bars, request, handlers} = setup('FVG', () => revision);
+  bars.push(...[30_000, 45_000, 60_000].map(time => ({...bars[0]!, time})));
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'provider-correction');
+  const active = engine.execute(request(prepared), handlers);
+  bars[3]!.close = 2;
+  active.notifyBars();
+  expect(session.notifyBars).not.toHaveBeenCalled();
+  revision++;
+  active.notifyBars(); // hint without a closed correction
+  expect(session.notifyBars).not.toHaveBeenCalled();
+  bars[0]!.volume = 9;
+  revision++;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
   active.stop();
 });

@@ -1,5 +1,7 @@
 import { PineEngine, PineWorkerEngine } from '@luxalgo/vela-pinets';
 import type { ExecutionRequest, PreparedScript, ScriptingEngine } from '@luxalgo/vela/plugin';
+import { BarRevisionIndex } from './bar-revision-index';
+import { VELA_MAX_HISTORY } from './charts/history-pagination';
 import type { VelaSignalTrace } from './charts/vela-signal-trace';
 import { wrapPineModelTrace } from './charts/vela-pine-model-observer';
 
@@ -21,7 +23,7 @@ export function createQNextPineEngine(mode: QNextPineMode = 'worker', trace?: Ve
  * ribbon (legacy admin-managed copies predate the opt-in marker).
  * This is execution scheduling only: Pine's lookahead/offset semantics stay intact.
  */
-export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEngine {
+export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevision?: () => number): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
   // Different revisions of the same indicator may prepare concurrently.
   // Key by both instance and exact source so a newer draft cannot evict an
@@ -89,6 +91,18 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
       // secondary Pine context. Input changes still trigger a run immediately.
       const session = engine.execute({ ...req, mode: 'static' }, handlers);
       let lastScheduled = snapshotKey(req);
+      const closedIndex = new BarRevisionIndex(VELA_MAX_HISTORY, true);
+      let observedRevision = historyRevision?.();
+      const compareClosed = (): boolean => {
+        const bars = req.getBars?.() ?? req.bars;
+        const count = Math.max(0, bars.length - 1);
+        const prefix = closedIndex.prefix(bars, count);
+        const changed = prefix !== count || closedIndex.length !== count;
+        closedIndex.capture(bars, prefix, count);
+        observedRevision = historyRevision?.();
+        return changed;
+      };
+      compareClosed();
       let lastComplete: Array<number | undefined> | undefined;
       let lastCompleteSnapshot: Array<number | undefined> | undefined;
       return {
@@ -99,24 +113,35 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine): ScriptingEng
           lastComplete = lastCompleteSnapshot = undefined;
           session.update(inputs);
         },
+        stop() {
+          closedIndex.clear();
+          session.stop();
+        },
         notifyBars(reason) {
           if (reason === 'backfill') {
+            compareClosed();
             lastScheduled = snapshotKey(req, lastScheduled);
             lastComplete = lastCompleteSnapshot = undefined;
             session.notifyBars(reason);
             return;
           }
           const current = snapshotKey(req, lastScheduled);
+          // Exact validation on boundaries, backfills and provider corrections.
+          // Without provider revision evidence, use the conservative full scan.
+          const verify = reason === 'complete' || current !== lastScheduled ||
+            !historyRevision || historyRevision() !== observedRevision;
+          const closedChanged = verify && compareClosed();
           if (reason === 'complete') {
             // Repeated final notifications must not launch another full MTF
             // rebuild. Include the final bar payload, not just its timestamp.
             const bars = req.getBars?.() ?? req.bars;
             const last = bars[bars.length - 1];
             const final = [last?.time, last?.open, last?.high, last?.low, last?.close, last?.volume];
-            if (current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
+            if (!closedChanged && current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
             lastComplete = final;
             lastCompleteSnapshot = current;
-          } else if (current === lastScheduled) return;
+          } else if (current === lastScheduled && !closedChanged) return;
+          if (closedChanged && reason !== 'complete') lastComplete = lastCompleteSnapshot = undefined;
           lastScheduled = current;
           session.notifyBars(reason);
         },
