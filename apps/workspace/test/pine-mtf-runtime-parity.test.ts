@@ -12,9 +12,9 @@ plot(ta.ema(close, 3), "EMA")
 
 // Execute the actual pinned in-process Pine runtime, not a mocked session.
 // Worker transport and correction scheduling are covered independently.
-function plots(model: IndicatorModel) {
+function plots(model: IndicatorModel): Record<string, Array<[number, number | null]>> {
   return Object.fromEntries(model.series.flatMap(series =>
-    'points' in series ? [[series.title, series.points.map(p=>[p.time, p.value])]] : []));
+    'points' in series ? [[series.title, series.points.map(p=>[p.time, p.value] as [number, number | null])]] : []));
 }
 
 it('matches a fresh Pine MTF snapshot on initial execution and an older primary correction', async () => {
