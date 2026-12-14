@@ -97,7 +97,7 @@ export function directDirectoryEvidence(feeds: NonNullable<NonNullable<import('.
   const rows = (groups: Map<string, Group>, provider: boolean): DirectoryRow[] =>
     Array.from(groups, ([name, group]) => ({
       name, family: provider ? 'Data provider' : (exchangeCandidates.find(candidate => candidate.name.toUpperCase() === name)?.family ?? 'Other API'), state: 'Configured',
-      route: provider ? 'settings' : 'market', scope: 'other',
+      route: 'direct-editor', scope: 'other',
       detail: group.active + '/' + group.enabled + ' prepared · ' + group.total + ' configured; live health separate',
     }));
   return { exchanges: rows(exchangeGroups, false), providers: rows(providerGroups, true) };
