@@ -214,3 +214,65 @@ it('recomputes a revised confirmed latest bar even before the next forming bar a
   expect(session.notifyBars).toHaveBeenCalledTimes(4);
   expect(session.update).not.toHaveBeenCalled();
 });
+
+it('opts into streaming MTF only explicitly and restarts for older corrections or backfills', async () => {
+  const {engine,execute,session,bars,request,handlers}=setup('Trinity MidPoint ATR Ribbon');
+  bars.push(...[30_000,45_000,60_000].map(time=>({...bars[0]!,time})));
+  const p=await engine.prepare('// @qnext-incremental-mtf\nplot(request.security(syminfo.tickerid,"1",close))','mtf-live');
+  const req=request(p);
+  const active=engine.execute(req,handlers);
+  expect(execute.mock.calls[0]![0]).toBe(req);
+  active.notifyBars();
+  expect(session.notifyBars).not.toHaveBeenCalled();
+  bars.at(-1)!.close=2;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith(undefined);
+  bars.push({...bars.at(-1)!,time:75_000});
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith(undefined);
+  bars[0]!.volume=3;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  bars.at(-1)!.time=76_000;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  const before=vi.mocked(session.notifyBars).mock.calls.length;
+  bars.unshift({...bars[0]!,time:0});
+  active.notifyBars('backfill');
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(before);
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(before+1);
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(before+1);
+  active.update({gapTf:'5'},{pyramiding:3});
+  expect(session.update).toHaveBeenLastCalledWith({gapTf:'5'},{pyramiding:3});
+  active.stop();
+  active.stop();
+  active.notifyBars('complete');
+  expect(session.stop).toHaveBeenCalledOnce();
+  expect(session.notifyBars).toHaveBeenCalledTimes(before+1);
+});
+
+it('retains confirmed-only mode when markers conflict and forwards declaration props', async () => {
+  const {engine,execute,session,request,handlers}=setup();
+  const p=await engine.prepare('// @qnext-incremental-mtf\n// @qnext-confirmed-mtf-recompute','conflict');
+  const active=engine.execute(request(p),handlers);
+  expect(execute.mock.calls[0]![0].mode).toBe('static');
+  active.update({gapTf:'5'},{pyramiding:3});
+  expect(session.update).toHaveBeenLastCalledWith({gapTf:'5'},{pyramiding:3});
+  active.stop();
+});
+
+it('releases deferred incremental history only on completion', async () => {
+  const {engine,session,request,handlers,bars}=setup();
+  const p=await engine.prepare('// @qnext-incremental-mtf','deferred-stream');
+  const active=engine.execute({...request(p),historyState:'backfill'},handlers);
+  bars.push({...bars[0]!,time:30_000});
+  active.notifyBars();
+  expect(session.notifyBars).not.toHaveBeenCalled();
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledOnce();
+  expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  active.stop();
+});
