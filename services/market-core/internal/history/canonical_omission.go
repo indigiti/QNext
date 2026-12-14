@@ -283,9 +283,13 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	// Never omit a partial batch, a protected correction, or a target with
 	// existing durable history. That conservative target guard preserves
 	// mixed-day authority without scanning disk on each derived final.
-	allProven := lane == nil && partitionMissing(path)
-	if p.permanent && lane == nil {
-		allProven = p.liveReferenceEligible(state, s, path, first)
+	allProven := false
+	if lane == nil {
+		if p.permanent {
+			allProven = p.liveReferenceEligible(state, s, path, first)
+		} else {
+			allProven = partitionMissing(path)
+		}
 	}
 	var candidates uint64
 	var proofs []CanonicalDependency
@@ -456,6 +460,11 @@ func (p *canonicalOmission) hydrateSource(state *omissionProofState, s *Store, p
 }
 
 func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *durableSourceLane, bars []domain.Bar) error {
+	// A single chronological source final cannot conflict with an older
+	// revision after the file identity and exclusive ownership checks above.
+	if len(bars) == 1 && !lane.blocked && bars[0].OpenTime.After(lane.high) {
+		return nil
+	}
 	type revisionKey struct {
 		at  int64
 		rev uint32
