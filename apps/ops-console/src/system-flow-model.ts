@@ -3,7 +3,8 @@ export type FlowNode = { id: string; title: string; state: FlowState; detail: st
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
 type WireSlot = { http_status?: number; slot?: number; active?: boolean; stage?: string; desired_keys?: number; subscriptions?: number; last_frame_ms?: number };
 type Wire = { http_status?: number; subscription_mode_counts?: Record<string, number>; pool?: boolean; active?: boolean; active_connections?: number; desired_connections?: number; max_connections?: number; desired_keys?: number; plan_error?: string; repair_drops?: number; slots?: WireSlot[]; stage?: string; last_frame_ms?: number; last_decoded_ms?: number; last_tick_ms?: number; frames?: number; decoded?: number; ticks?: number; subscriptions?: number; sessions?: number };
-type Research = { canonical_pipeline_requested?: string; canonical_pipeline_active?: boolean; parallel_boundary_writes?: boolean; current_expiry?: string; next_expiry?: string; full_keys?: number; greek_keys?: number; last_full_option_ms?: number; contract_http_status?: number; retry_at_ms?: number; recovery_at_ms?: number; restarts?: number; total_dropped?: number; stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
+export type CalendarExpiryEvidence = { calendar_id?: string; certified_until?: string; days_remaining?: number; status?: string };
+type Research = { optional_recording_active?: boolean; optional_recording_lane?: { failed?: boolean; closed?: boolean; error?: string; queued?: number; capacity?: number; discarded?: number }; canonical_pipeline_requested?: string; canonical_pipeline_active?: boolean; parallel_boundary_writes?: boolean; current_expiry?: string; next_expiry?: string; full_keys?: number; greek_keys?: number; last_full_option_ms?: number; contract_http_status?: number; retry_at_ms?: number; recovery_at_ms?: number; restarts?: number; total_dropped?: number; stage?: string; failed?: boolean; queued?: number; capacity?: number; dropped?: number; desired_keys?: number; last_processed_ms?: number };
 type Synthetic = { canonical_candle_pipeline?: boolean; canonical_activation_blocker?: string; recovery_snapshots?: number; recovery_at?: string; snapshot_at_ms?: number; quality?: string; active_legs?: number; expiry?: string; atm?: number; valid_candidates?: number; rejected_candidates?: number };
 type Integrity = { state?: string; close_time_ms?: number; reason?: string };
 type Stream = { instrument_id?: string; timeframe?: string; last_published_at_ms?: number; subscribers?: number };
@@ -20,10 +21,10 @@ export type FlowFeed = {
     providers?: Record<string, Timed>;
     instruments?: Record<string, Timed>;
     synthetics?: Record<string, Synthetic>;
-    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string } };
+    system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string; calendar_expiry?: CalendarExpiryEvidence[] } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
-      history?: { persistence?: { pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string; independent_admission?: boolean } };
+      history?: { cache?: { budget_exceeded?: boolean; pinned_bars?: number; bars?: number }; persistence?: { oldest_pending_age_ms?: number; pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string; independent_admission?: boolean } };
       broker?: { details?: Stream[]; websocket_connections?: number; websocket_opened?: number; websocket_write_errors?: number; dropped_forming?: number };
       http_bars?: { started?: number; completed?: number; in_flight?: number; client_errors?: number; server_errors?: number };
     };
@@ -87,7 +88,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const formationState: FlowState = !formation ? 'unknown' : closed ? 'closed' :
     ['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded';
   const persistence = t?.runtime?.history?.persistence;
-  const persistState: FlowState = persistence?.last_error ? 'fault' : (persistence?.flush_lag_ms ?? 0) >= 30000 ? 'degraded' : !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
+  const persistState: FlowState = persistence?.last_error ? 'fault' : Math.max(persistence?.flush_lag_ms ?? 0, persistence?.oldest_pending_age_ms ?? 0) >= 30000 ? 'degraded' : !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
     health.status === 'WAITING' ? 'waiting' : health.missing > 0 || health.degraded > 0 ? 'degraded' :
     health.expected > 0 && health.present === health.expected ? freshness(health.last_5s_ms, now, false, 30_000) : 'unknown';
   const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');
