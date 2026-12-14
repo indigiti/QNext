@@ -756,3 +756,44 @@ func TestRecentDerivedRangePagesOlderCanonicalHistory(t *testing.T) {
 		t.Fatalf("newest limited range scanned unnecessary older files: %d %v", len(bars), err)
 	}
 }
+
+func TestDerivedReaderIndependentPartitionsBuildConcurrently(t *testing.T) {
+	store := New(t.TempDir())
+	firstDay := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	secondDay := firstDay.AddDate(0, 0, 1)
+	derivedFixture(t, store, firstDay, -1)
+	derivedFixture(t, store, secondDay, -1)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe,
+		func(id, target string, source []domain.Bar, policy *candle.Engine) ([]domain.Bar, int, error) {
+			if source[0].OpenTime.Before(secondDay) {
+				close(started)
+				<-release
+			}
+			return pipeline.ReconstructClosedIntraday(id, target, source, policy)
+		})
+	first := make(chan int, 1)
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "5m", firstDay, secondDay)
+		first <- len(bars)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first reconstruction did not start")
+	}
+	second := make(chan int, 1)
+	go func() {
+		bars, _ := reader.LoadRange(derivedFixtureID, "5m", secondDay, secondDay.AddDate(0, 0, 1))
+		second <- len(bars)
+	}()
+	select {
+	case count := <-second:
+		if count != 75 {
+			t.Fatalf("independent partition returned %d bars", count)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("independent partition blocked")
+	}
+}
