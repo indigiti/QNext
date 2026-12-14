@@ -189,23 +189,33 @@ func readHistoryReference(path string) ([]byte, error) {
 	if err != nil || !os.SameFile(info, current) || current.Size() > maxLiveDependencyBytes {
 		return nil, errors.New("history reference identity changed")
 	}
-	prefix := make([]byte, maxRetiredReferenceBytes+1)
-	n, err := io.ReadFull(file, prefix)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+	// Allocate from the locked file size, not the archive limit. Large
+	// references must pass the live schema gate before allocating the
+	// journal buffer. A changed length fails closed instead of truncating.
+	size := int(current.Size())
+	var raw []byte
+	offset := 0
+	if size > maxRetiredReferenceBytes {
+		var prefix [len(`{"schema":"` + liveDependencySchema + `",`)]byte
+		if _, err := io.ReadFull(file, prefix[:]); err != nil {
+			return nil, err
+		}
+		if !isLiveDependencyReference(prefix[:]) {
+			return nil, errors.New("history archive reference exceeds limit")
+		}
+		raw = make([]byte, size)
+		offset = copy(raw, prefix[:])
+	} else {
+		raw = make([]byte, size)
+	}
+	if _, err := io.ReadFull(file, raw[offset:]); err != nil {
 		return nil, err
 	}
-	raw := prefix[:n]
-	if n <= maxRetiredReferenceBytes {
-		return raw, nil
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+		return nil, errors.New("history reference length changed")
 	}
-	if !isLiveDependencyReference(raw) {
-		return nil, errors.New("history archive reference exceeds limit")
-	}
-	rest, err := io.ReadAll(io.LimitReader(file, maxLiveDependencyBytes+1-int64(n)))
-	if err != nil || n+len(rest) > maxLiveDependencyBytes {
-		return nil, errors.New("live dependency reference exceeds limit")
-	}
-	return append(raw, rest...), nil
+	return raw, nil
 }
 
 func (s *Store) readLiveDependencyDay(id, target string, day time.Time, raw []byte) (map[string]domain.Bar, error) {

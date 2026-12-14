@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -565,5 +566,37 @@ func TestPermanentOmissionStartsAfterPhysicalPrefix(t *testing.T) {
 	if err != nil || len(got) != 4 || got[0].Revision != prefix.Revision || got[0].Volume != prefix.Volume ||
 		got[3] != fromBar(targets[3]).toBar() {
 		t.Fatalf("mixed day parity failed: %v", err)
+	}
+}
+
+func TestReadHistoryReferenceSizeAndSchemaLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "day.ref")
+	livePrefix := []byte(`{"schema":"` + liveDependencySchema + `",`)
+	largeLive := append(append([]byte{}, livePrefix...), bytes.Repeat([]byte("x"), maxRetiredReferenceBytes)...)
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		ok   bool
+	}{
+		{"empty", nil, true},
+		{"small", []byte("{}\n"), true},
+		{"archive-limit", bytes.Repeat([]byte("x"), maxRetiredReferenceBytes), true},
+		{"archive-over-limit", bytes.Repeat([]byte("x"), maxRetiredReferenceBytes+1), false},
+		{"live-over-archive-limit", largeLive, true},
+		{"over-live-limit", bytes.Repeat([]byte("x"), maxLiveDependencyBytes+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, tc.raw, 0640); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readHistoryReference(path)
+			if tc.ok {
+				if err != nil || !bytes.Equal(got, tc.raw) {
+					t.Fatalf("read mismatch: got %d bytes, want %d, error %v", len(got), len(tc.raw), err)
+				}
+			} else if err == nil {
+				t.Fatal("unsafe reference accepted")
+			}
+		})
 	}
 }
