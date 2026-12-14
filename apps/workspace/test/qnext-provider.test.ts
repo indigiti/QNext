@@ -776,3 +776,14 @@ it('normalizes chronological history without changing duplicate or out-of-order 
   expect(normalizeBars(input)).toEqual(input);
   expect(normalizeBars([...input].reverse())).toEqual(input);
 });
+
+it('never lets later stale revisions overwrite corrected history on either normalization path', () => {
+  const a = {time:1,open:10,high:12,low:9,close:11,revision:3};
+  const stale = {...a,close:10,revision:2};
+  const same = {...a,close:12};
+  const b = {...a,time:2,revision:0};
+  expect(normalizeBars([a,stale,b])).toEqual([a,b]);
+  expect(normalizeBars([b,a,stale])).toEqual([a,b]);
+  expect(normalizeBars([a,stale,same,b])[0]).toEqual(same);
+  expect(normalizeBars([a,{...stale,revision:NaN},b])[0]).toEqual(a);
+});

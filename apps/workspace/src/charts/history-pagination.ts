@@ -1,4 +1,4 @@
-import type { QNextBar } from '../qnext-provider';
+import { barRevision, type QNextBar } from '../qnext-provider';
 
 // Requests are intentionally bounded: one chart fetches at most 500 candles
 // from each of three non-overlapping calendar windows per user pan event.
@@ -28,9 +28,16 @@ export function mergeHistoricalBars(
   earlier: readonly QNextBar[],
 ): QNextBar[] {
   const byTime = new Map<number, QNextBar>();
-  for (const bar of earlier) byTime.set(bar.time, bar);
-  // Prefer the existing series for overlaps (it can contain fresher live updates).
-  for (const bar of existing) byTime.set(bar.time, bar);
+  for (const bar of earlier) {
+    const prior = byTime.get(bar.time);
+    if (!prior || barRevision(bar) >= barRevision(prior)) byTime.set(bar.time, bar);
+  }
+  // The canonical revision outranks arrival order. Preserve the live
+  // payload on ties; a newer history correction must not be hidden.
+  for (const bar of existing) {
+    const prior = byTime.get(bar.time);
+    if (!prior || barRevision(bar) >= barRevision(prior)) byTime.set(bar.time, bar);
+  }
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
@@ -43,7 +50,7 @@ export function applyRevisedHistoricalBar(
 ): boolean {
   if (!Number.isFinite(update.time) || !Number.isFinite(update.revision)) return false;
   const index = bars.findIndex((bar) => bar.time === update.time);
-  if (index < 0 || (update.revision ?? 0) <= (bars[index].revision ?? 0)) return false;
+  if (index < 0 || barRevision(update) <= barRevision(bars[index]!)) return false;
   bars[index] = update;
   return true;
 }

@@ -105,19 +105,24 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
       compareClosed();
       let lastComplete: Array<number | undefined> | undefined;
       let lastCompleteSnapshot: Array<number | undefined> | undefined;
+      let stopped = false;
       return {
         ...session,
         update(inputs) {
+          if (stopped) return;
           // A new input revision invalidates completion dedupe, even
           // if the price snapshot has not changed.
           lastComplete = lastCompleteSnapshot = undefined;
           session.update(inputs);
         },
         stop() {
+          if (stopped) return;
+          stopped = true;
           closedIndex.clear();
           session.stop();
         },
         notifyBars(reason) {
+          if (stopped) return;
           if (reason === 'backfill') {
             compareClosed();
             lastScheduled = snapshotKey(req, lastScheduled);
@@ -128,8 +133,8 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
           const current = snapshotKey(req, lastScheduled);
           // Exact validation on boundaries, backfills and provider corrections.
           // Without provider revision evidence, use the conservative full scan.
-          const verify = reason === 'complete' || current !== lastScheduled ||
-            !historyRevision || historyRevision() !== observedRevision;
+          const revisionHintChanged = historyRevision ? historyRevision() !== observedRevision : true;
+          const verify = reason === 'complete' || current !== lastScheduled || revisionHintChanged;
           const closedChanged = verify && compareClosed();
           if (reason === 'complete') {
             // Repeated final notifications must not launch another full MTF
@@ -140,8 +145,28 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
             if (!closedChanged && current === lastCompleteSnapshot && lastComplete?.every((value, i) => Object.is(value, final[i]))) return;
             lastComplete = final;
             lastCompleteSnapshot = current;
-          } else if (current === lastScheduled && !closedChanged) return;
-          if (closedChanged && reason !== 'complete') lastComplete = lastCompleteSnapshot = undefined;
+          } else {
+            // Before a new forming bar arrives, the last candle can itself
+            // be a previously confirmed final. A same-timestamp correction
+            // to it must not disappear into the forming-tick suppression.
+            let revisedFinal = false;
+            if (revisionHintChanged && lastComplete && Object.is(current[2], lastComplete[0])) {
+              const bars = req.getBars?.() ?? req.bars;
+              const last = bars[bars.length - 1];
+              if (last && (!Object.is(lastComplete[1], last.open) ||
+                  !Object.is(lastComplete[2], last.high) ||
+                  !Object.is(lastComplete[3], last.low) ||
+                  !Object.is(lastComplete[4], last.close) ||
+                  !Object.is(lastComplete[5], last.volume))) {
+                revisedFinal = true;
+                lastComplete = [last.time, last.open, last.high, last.low, last.close, last.volume];
+                // Keep an explicit completion notification meaningful.
+                lastCompleteSnapshot = undefined;
+              }
+            }
+            if (current === lastScheduled && !closedChanged && !revisedFinal) return;
+            if (closedChanged && !revisedFinal) lastComplete = lastCompleteSnapshot = undefined;
+          }
           lastScheduled = current;
           session.notifyBars(reason);
         },

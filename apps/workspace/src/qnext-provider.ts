@@ -897,6 +897,13 @@ export class QNextProvider {
   }
 }
 
+// Revisions are unsigned canonical counters. Missing/invalid legacy
+// metadata must not outrank a verified newer revision.
+export function barRevision(bar: Pick<QNextBar, 'revision'>): number {
+  const value = bar.revision;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff ? value : 0;
+}
+
 export function normalizeBars(bars: QNextBar[]): QNextBar[] {
   return normalizeOrderedBars(bars, normalizeBar);
 }
@@ -910,16 +917,23 @@ function normalizeOrderedBars<Input, Output extends QNextBar>(
     const bar = normalize(raw);
     if (!Number.isFinite(bar.time) || !Number.isFinite(bar.open) ||
         !Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.close)) continue;
-    if (byTime) { byTime.set(bar.time, bar); continue; }
+    if (byTime) {
+      const prior = byTime.get(bar.time);
+      if (!prior || barRevision(bar) >= barRevision(prior)) byTime.set(bar.time, bar);
+      continue;
+    }
     const last = ordered.at(-1);
     if (!last || bar.time > last.time) ordered.push(bar);
-    else if (bar.time === last.time) ordered[ordered.length - 1] = bar;
+    else if (bar.time === last.time) {
+      if (barRevision(bar) >= barRevision(last)) ordered[ordered.length - 1] = bar;
+    }
     else {
-      // Rare out-of-order corrections use the original last-record-wins
-      // map/sort semantics. Ordered history needs neither extra structure.
+      // Rare out-of-order corrections use highest-revision-wins, with
+      // later payloads winning equal revisions as on the ordered path.
       byTime = new Map(ordered.map(item => [item.time, item]));
       ordered.length = 0;
-      byTime.set(bar.time, bar);
+      const prior = byTime.get(bar.time);
+      if (!prior || barRevision(bar) >= barRevision(prior)) byTime.set(bar.time, bar);
     }
   }
   return byTime ? [...byTime.values()].sort((a, b) => a.time - b.time) : ordered;

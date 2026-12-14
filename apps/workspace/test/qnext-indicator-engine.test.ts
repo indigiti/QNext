@@ -308,3 +308,21 @@ it('reuses only proven unchanged native plot objects and preserves prior models'
   expect(handlers.onError).not.toHaveBeenCalled();
   session.stop();
 });
+
+it('preserves exact incremental math when threshold changes coincide with append, correction and truncation', () => {
+  const calc = createAdaptiveEmaCalculator();
+  const bars = Array.from({length:1500},(_,i)=>{const close=100+Math.sin(i/13)*10;return {time:i*5000,open:close,high:close+1,low:close-1,close};});
+  const initial = calc.calculate(bars, settings);
+  const previousLast = initial.ema.at(-1);
+  bars.push({...bars.at(-1)!,time:bars.length*5000,close:99});
+  const changed = {...settings,atrMultiplier:4,stddevMultiplier:3};
+  expect(calc.calculate(bars,changed)).toEqual(calculateAdaptiveEma(bars,changed));
+  expect(calc.unchangedPrefix).toBe(0);
+  expect(initial.ema).toHaveLength(1500);
+  expect(initial.ema.at(-1)).toBe(previousLast);
+  bars[47]!.high += 5;
+  expect(calc.calculate(bars,settings)).toEqual(calculateAdaptiveEma(bars,settings));
+  bars.length = 500;
+  expect(calc.calculate(bars,changed)).toEqual(calculateAdaptiveEma(bars,changed));
+  calc.clear();
+});

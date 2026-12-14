@@ -466,7 +466,7 @@ func main() {
 	}
 	handler := httpapi.New(store, httpapi.Options{
 		DerivedHistory:   derivedHistory,
-		DirectCatalog:    directCatalog.List,
+		DirectCatalog:    managedDirectCatalog(directCatalog.List),
 		InstrumentSearch: instrumentSearch.Search,
 		OrderFlow:        &capturedFlow,
 		Version:          version,
