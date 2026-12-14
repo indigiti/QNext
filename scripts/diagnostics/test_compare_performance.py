@@ -94,3 +94,24 @@ class GAComparisonTests(unittest.TestCase):
         old, new = self.fixtures()
         new["elapsed_seconds"] = 10
         self.assertEqual(self.compare(old, new)["status"], "INCONCLUSIVE")
+
+    def test_strict_io_evidence_and_regression(self):
+        old, new = self.fixtures()
+        def compare_io():
+            return compare_ga(old, new, "a" * 40, "b" * 40, require_io=True)
+        self.assertEqual(compare_io()["status"], "INCONCLUSIVE")
+        for value in (old, new):
+            value["process"]["io"] = {k: 1000 for k in
+                ("read_bytes_delta", "write_bytes_delta", "syscr_delta", "syscw_delta")}
+        self.assertEqual(compare_io()["status"], "PASS")
+        new["process"]["io"]["write_bytes_delta"] = 2000
+        self.assertEqual(compare_io()["status"], "FAIL")
+        old["process"]["io"]["write_bytes_delta"] = 0
+        self.assertEqual(compare_io()["status"], "INCONCLUSIVE")
+        new["process"]["io"]["write_bytes_delta"] = 0
+        self.assertEqual(compare_io()["status"], "PASS")
+
+    def test_oldest_pending_final_gate(self):
+        old, new = self.fixtures()
+        new["persistence_peak_sampled"]["oldest_pending_age_ms"] = 31000
+        self.assertEqual(self.compare(old, new)["status"], "FAIL")
