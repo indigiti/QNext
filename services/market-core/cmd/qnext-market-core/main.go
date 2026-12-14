@@ -259,6 +259,7 @@ func main() {
 			"calendar_version":   definition.Version,
 			"policy_version":     marketcalendar.PolicyVersion(),
 			"certified_until":    definition.SupportedTo,
+			"calendar_expiry":    calendarExpiryWarnings(now, calendars),
 		}
 	})
 
