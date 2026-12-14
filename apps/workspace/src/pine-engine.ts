@@ -133,8 +133,8 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
           const current = snapshotKey(req, lastScheduled);
           // Exact validation on boundaries, backfills and provider corrections.
           // Without provider revision evidence, use the conservative full scan.
-          const verify = reason === 'complete' || current !== lastScheduled ||
-            !historyRevision || historyRevision() !== observedRevision;
+          const revisionHintChanged = historyRevision ? historyRevision() !== observedRevision : true;
+          const verify = reason === 'complete' || current !== lastScheduled || revisionHintChanged;
           const closedChanged = verify && compareClosed();
           if (reason === 'complete') {
             // Repeated final notifications must not launch another full MTF
@@ -150,7 +150,7 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
             // be a previously confirmed final. A same-timestamp correction
             // to it must not disappear into the forming-tick suppression.
             let revisedFinal = false;
-            if (lastComplete && Object.is(current[2], lastComplete[0])) {
+            if (revisionHintChanged && lastComplete && Object.is(current[2], lastComplete[0])) {
               const bars = req.getBars?.() ?? req.bars;
               const last = bars[bars.length - 1];
               if (last && (!Object.is(lastComplete[1], last.open) ||
