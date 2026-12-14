@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, type DirectoryRow } from '../src/universal-catalog';
+import { exchangeCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from '../src/universal-catalog';
 
 describe('universal catalog safety', () => {
   const candidate: DirectoryRow = {name:'OKX',family:'Crypto API',detail:'Not certified',state:'Candidate'};
@@ -70,4 +70,18 @@ it('does not conflate an exchange with its independent data provider', () => {
   ]);
   expect(result.exchanges.map(row=>row.name)).toEqual(['EXCHANGE']);
   expect(result.providers.map(row=>row.name)).toEqual(['PROVIDER-A','PROVIDER-B']);
+});
+
+it('routes registered direct instruments by evidence, not by exchange-specific names', () => {
+  const direct = new Set(['CUSTOM:XYZ', 'NSE:OTHER']);
+  expect(registeredSymbolRoute('CUSTOM:XYZ', 'CUSTOM', undefined, direct)).toEqual({route:'direct-editor',scope:'other'});
+  expect(registeredSymbolRoute('NSE:OTHER', 'NSE', undefined, direct)).toEqual({route:'direct-editor',scope:'other'});
+  expect(registeredSymbolRoute('NSE:RELIANCE', 'NSE', 'historical_1m', direct)).toEqual({route:'minute-editor',scope:'nse-minute'});
+  expect(registeredSymbolRoute('OKX:XAUUSD-XPERP', 'OKX', undefined, direct)).toEqual({route:'market',scope:'other'});
+});
+
+it('retains configured provider management evidence when quotes are observed', () => {
+  const configured: DirectoryRow = {name:'CUSTOM',family:'Data provider',state:'Configured',detail:'2 prepared',route:'settings'};
+  const observed: DirectoryRow = {name:'custom',family:'Data provider',state:'Observed',detail:'Quotes observed'};
+  expect(mergeDirectory([configured],[observed])).toEqual([{...configured,detail:'2 prepared · Quotes observed'}]);
 });
