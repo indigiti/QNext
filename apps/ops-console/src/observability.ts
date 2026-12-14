@@ -102,6 +102,8 @@ type HistoryRuntime = {
     disk_loads?: number;
     last_disk_load_at_ms?: number;
     last_disk_load_duration_ms?: number;
+    pinned_bars?: number;
+    budget_exceeded?: boolean;
   };
   persistence?: {
     queued?: number;
@@ -113,6 +115,8 @@ type HistoryRuntime = {
     last_queued_at_ms?: number;
     last_flush_at_ms?: number;
     flush_lag_ms?: number;
+    oldest_pending_age_ms?: number;
+    independent_admission?: boolean;
     last_error?: string;
   };
 };
@@ -172,6 +176,7 @@ type FeedPayload = {
   telemetry?: {
     instruments?: Record<string, InstrumentTelemetry>;
     volume_proxies?: Record<string, FuturesRecovery>;
+    system_flow?: { shared_research?: { optional_recording_active?: boolean; optional_recording_lane?: { failed?: boolean; error?: string; queued?: number; capacity?: number; discarded?: number } } };
     runtime?: {
       capture?: {
         enqueued?: number;
@@ -337,6 +342,8 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
   const history = runtime.history;
   const historyCache = history?.cache;
   const persistence = history?.persistence;
+  const research = telemetry.system_flow?.shared_research;
+  const optionalLane = research?.optional_recording_lane;
   const details = broker?.details ?? [];
   const demandDetails = demand?.details ?? [];
   const niftyID = feed.nifty_instrument_id ?? 'NSE:NIFTY50';
@@ -364,7 +371,7 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
 
   const health = document.querySelector<HTMLSpanElement>('#observability-health');
   if (health) {
-    const ok = marketHealthy && captureHealthy && proxyHealthy && demandHealthy && persistenceHealthy;
+    const ok = marketHealthy && captureHealthy && proxyHealthy && demandHealthy && persistenceHealthy && !optionalLane?.failed && !historyCache?.budget_exceeded;
     health.className = `badge ${ok ? 'good' : 'bad'}`;
     health.textContent = ok ? 'HEALTHY' : 'CHECK';
   }
@@ -406,6 +413,7 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
       <div class="line"><strong>HISTORY PATH</strong>${stateBadge(persistenceHealthy, persistenceHealthy ? 'HEALTHY' : 'CHECK')}</div>
       <div class="feed-kv"><span>Cache day</span><strong>${historyCache?.day ?? 'warming'}</strong></div>
       <div class="feed-kv"><span>Cached streams / bars</span><strong>${historyCache?.streams ?? 0} / ${historyCache?.bars ?? 0}</strong></div>
+      <div class="feed-kv"><span>Pinned bars / cache budget</span><strong>${historyCache?.pinned_bars ?? "—"} / ${historyCache?.budget_exceeded == null ? "—" : historyCache.budget_exceeded ? "EXCEEDED" : "OK"}</strong></div>
       <div class="feed-kv"><span>Cache hits / misses</span><strong>${historyCache?.hits ?? 0} / ${historyCache?.misses ?? 0}</strong></div>
       <div class="feed-kv"><span>JSONL disk loads</span><strong>${historyCache?.disk_loads ?? 0}</strong></div>
       <div class="feed-kv"><span>Last disk load</span><strong>${duration(historyCache?.last_disk_load_duration_ms ?? null)}</strong></div>
@@ -413,6 +421,10 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
       <div class="feed-kv"><span>Pending finals</span><strong>${persistence?.pending ?? 0}</strong></div>
       <div class="feed-kv"><span>Persist writes / errors</span><strong>${persistence?.writes ?? 0} / ${persistence?.errors ?? 0}</strong></div>
       <div class="feed-kv"><span>Flush lag</span><strong>${duration(persistence?.flush_lag_ms ?? null)}</strong></div>
+      <div class="feed-kv"><span>Oldest pending final</span><strong>${duration(persistence?.oldest_pending_age_ms ?? null)}</strong></div>
+      <div class="feed-kv"><span>Independent admission</span><strong>${persistence?.independent_admission ? "ACTIVE" : "NOT VERIFIED"}</strong></div>
+      <div class="feed-kv"><span>Optional research</span><strong title="${escapeLiveAudit(optionalLane?.error)}">${optionalLane?.failed ? "HALTED" : research?.optional_recording_active == null ? "NOT REPORTED" : research.optional_recording_active ? "ACTIVE" : "OFF"}</strong></div>
+      ${optionalLane ? `<div class="feed-kv"><span>Optional queue / discarded</span><strong>${optionalLane.queued ?? 0}/${optionalLane.capacity ?? 0} · ${optionalLane.discarded ?? 0}</strong></div>` : ""}
     </div>
 
     <div class="feed-provider-card">
