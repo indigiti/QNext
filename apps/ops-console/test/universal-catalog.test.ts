@@ -100,5 +100,6 @@ it('shows saved disabled direct adapters even when the runtime has no registered
     {adapter:'bitunix-perpetual',instrument_id:'BITUNIX:BTCUSDT',provider_key:'BTCUSDT',enabled:false,record_1s:false},
   ]});
   expect(saved.exchanges[0]).toMatchObject({name:'BITUNIX',state:'Configured',detail:'0 enabled in saved settings · 1 configured; runtime not asserted'});
-  expect(saved.providers[0]).toMatchObject({name:'BITUNIX',state:'Configured',route:'settings'});
+  expect(saved.providers[0]).toMatchObject({name:'BITUNIX',state:'Configured',route:'direct-editor'});
+  expect(saved.exchanges[0]?.route).toBe('direct-editor');
 });
