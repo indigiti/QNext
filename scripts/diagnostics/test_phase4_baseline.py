@@ -118,5 +118,22 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(report["counter_deltas"]["websocket_write_errors_delta"], 1)
         self.assertNotIn("SECRET", str(report))
 
+    def test_process_io_parse_and_reset_detection(self):
+        parsed = baseline.parse_process_io("read_bytes: 100\nwrite_bytes: 200\nsyscr: 10\nsyscw: 20\ncancelled_write_bytes: -2\n")
+        self.assertEqual(parsed, {"read_bytes": 100, "write_bytes": 200, "syscr": 10, "syscw": 20})
+        self.assertEqual(baseline.parse_process_io("read_bytes: 0"), {})
+        sample = baseline.sanitize_feed(feed(), 1_760_000_000)
+        points = [{"cpu_ticks": i, "rss_bytes": 4096, "io": {k: n for k in baseline.IO_COUNTERS}}
+                  for i, n in enumerate((100, 150, 200))]
+        report = baseline.build_report({"commit": "abc"}, [sample, sample], "abc", points, 10)
+        self.assertEqual(report["process"]["io"]["write_bytes_delta"], 100)
+        points[1]["io"]["write_bytes"] = 10
+        report = baseline.build_report({"commit": "abc"}, [sample, sample], "abc", points, 10)
+        self.assertIsNone(report["process"]["io"]["write_bytes_delta"])
+        self.assertTrue(any("I/O counters" in warning for warning in report["warnings"]))
+
+    def test_diagnostic_redirect_rejected(self):
+        self.assertIsNone(baseline.NoRedirect().redirect_request(None, None, 302, "Found", {}, "http://example.com"))
+
 if __name__ == "__main__":
     unittest.main()
