@@ -181,3 +181,53 @@ func TestWebSocketForwardsProviderGapResync(t *testing.T) {
 		t.Fatalf("unexpected resync control: %+v", message)
 	}
 }
+
+func TestWebSocketRejectsUnknownSubscribeAndResume(t *testing.T) {
+	broker := NewBroker(8, 8)
+	handler := NewWebSocketHandler(broker).(*WebSocketHandler)
+	handler.AllowSubscription = func(id, tf string) bool {
+		return id == "NSE:NIFTY50" && tf == "1m"
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	connection, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var message serverMessage
+	if err := connection.ReadJSON(&message); err != nil {
+		t.Fatal(err)
+	}
+	after := uint64(0)
+	for _, tc := range []struct {
+		request clientMessage
+		code    string
+	}{
+		{clientMessage{Op: "subscribe", Channel: "bars", Symbol: "unknown", Timeframe: "1m"}, "INVALID_SUBSCRIBE"},
+		{clientMessage{Op: "subscribe", Channel: "bars", Symbol: "NSE:NIFTY50", Timeframe: "99s"}, "INVALID_SUBSCRIBE"},
+		{clientMessage{Op: "resume", StreamID: streamID("unknown", "1m"), AfterSeq: &after}, "INVALID_RESUME"},
+	} {
+		if err := connection.WriteJSON(tc.request); err != nil {
+			t.Fatal(err)
+		}
+		message = serverMessage{}
+		if err := connection.ReadJSON(&message); err != nil || message.Code != tc.code {
+			t.Fatalf("want %s, got %+v, err=%v", tc.code, message, err)
+		}
+	}
+	broker.mu.Lock()
+	count := len(broker.streams)
+	broker.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("invalid requests allocated %d streams", count)
+	}
+	if err := connection.WriteJSON(clientMessage{Op: "subscribe", Channel: "bars", Symbol: "NSE:NIFTY50", Timeframe: "1m"}); err != nil {
+		t.Fatal(err)
+	}
+	message = serverMessage{}
+	if err := connection.ReadJSON(&message); err != nil || message.Op != "subscribed" {
+		t.Fatalf("valid stream rejected: %+v, err=%v", message, err)
+	}
+}
