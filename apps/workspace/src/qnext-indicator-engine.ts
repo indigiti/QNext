@@ -354,16 +354,17 @@ function calculateAdaptiveEmaSuffix(
   start: number,
   previous?: AdaptiveEmaCalculation,
   reuseMath = false,
+  trendStart = start,
 ): AdaptiveEmaCalculation {
   const source = reuseMath ? previous!.source : previous?.source.slice(0, start) ?? [];
   if (!reuseMath) for (let i = start; i < bars.length; i++) source.push(priceSourceValue(bars[i]!, settings.priceSource));
   const ema = reuseMath ? previous!.ema : emaSeries(source, settings.emaLength, start, previous?.ema);
   const stddev = reuseMath ? previous!.stddev : rollingStdev(ema, settings.lookbackPeriod, start, previous?.stddev);
   const atr = reuseMath ? previous!.atr : atrSeries(bars, settings.atrLength, start, previous?.atr);
-  const trend = previous?.trend.slice(0, start) ?? [];
+  const trend = previous?.trend.slice(0, trendStart) ?? [];
 
   let state = trend.at(-1) ?? 0;
-  for (let index = start; index < bars.length; index += 1) {
+  for (let index = trendStart; index < bars.length; index += 1) {
     const emaValue = ema[index];
     const sdValue = stddev[index];
     const atrValue = atr[index];
@@ -433,11 +434,13 @@ export function createAdaptiveEmaCalculator() {
           return next;
         }
       }
-      // Changed thresholds invalidate trend from zero; changed input data
-      // still uses the original exact suffix recurrence when settings match.
-      if (!sameThresholds || !sameMath) start = 0;
-      unchangedPrefix = start;
-      const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
+      // Thresholds affect only trend. Even when a candle changes in the
+      // same notification, retain the proven numeric recurrence prefix.
+      // The renderer must still invalidate its colors from the beginning.
+      if (!sameMath) start = 0;
+      const trendStart = sameThresholds ? start : 0;
+      unchangedPrefix = trendStart;
+      const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous, false, trendStart);
       revisions.capture(bars, start);
       previous = next;
       if (!sameMath || !sameThresholds) priorSettings = {...settings};
