@@ -3,13 +3,14 @@ package observability
 import "sync"
 
 type Snapshot struct {
-	Capture      any           `json:"capture,omitempty"`
-	Broker       any           `json:"broker,omitempty"`
-	Demand       any           `json:"demand,omitempty"`
-	History      any           `json:"history,omitempty"`
-	QuotePricing any           `json:"quote_pricing,omitempty"`
-	Subminute    any           `json:"subminute,omitempty"`
-	HTTPBars     HTTPBarsStats `json:"http_bars"`
+	Capture      any               `json:"capture,omitempty"`
+	Broker       any               `json:"broker,omitempty"`
+	Demand       any               `json:"demand,omitempty"`
+	History      any               `json:"history,omitempty"`
+	QuotePricing any               `json:"quote_pricing,omitempty"`
+	Subminute    any               `json:"subminute,omitempty"`
+	HTTPBars     HTTPBarsStats     `json:"http_bars"`
+	Process      *ProcessResources `json:"process,omitempty"`
 }
 
 var (
@@ -68,7 +69,7 @@ func Current() Snapshot {
 	subminute := subminuteSource
 	mu.RUnlock()
 
-	snapshot := Snapshot{HTTPBars: CurrentHTTPBars()}
+	snapshot := Snapshot{HTTPBars: CurrentHTTPBars(), Process: currentProcessResources()}
 	if capture != nil {
 		snapshot.Capture = capture()
 	}
