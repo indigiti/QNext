@@ -80,3 +80,11 @@ describe('live chart bar limit', () => {
     expect(trimLiveChartBars([1, 2], 2)).toEqual([1, 2]);
   });
 });
+
+it('retains newer canonical revisions across overlapping live and history windows', () => {
+  const live = [{...bar(100, 101),revision:2},{...bar(200,201),revision:1}];
+  const history = [{...bar(100,105),revision:3},{...bar(200,199),revision:0},{...bar(300,300),revision:0}];
+  expect(mergeHistoricalBars(live,history)).toEqual([history[0],live[1],history[2]]);
+  expect(mergeHistoricalBars(live,[{...bar(100,99),revision:2}])[0]).toBe(live[0]);
+  expect(applyRevisedHistoricalBar(live,{...bar(100,0),revision:Infinity})).toBe(false);
+});
