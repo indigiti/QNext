@@ -141,6 +141,10 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		go handler.RunSynPlusPriceCheckpoints(ctx, root, instrumentID, 15*time.Minute)
 	}
 
+	var optionalLane *research.OptionalResearchLane
+	if options != nil && parallelWrites {
+		optionalLane = research.NewOptionalResearchLane(options)
+	}
 	worker := research.NewSharedResearchSupervisor(func(worker *research.SharedLiveResearch) {
 		worker.ValidateDemand = func(demand map[string]upstox.SubscriptionMode) error {
 			return upstox.ValidateSharedCapacity(poolPolicy, upstox.SharedSubscriptionDemand{
@@ -158,6 +162,11 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["configured_keys_per_connection"] = poolPolicy.KeysPerConnection
 		status["parallel_boundary_writes"] = parallelWrites && optionalRecording
 		status["optional_recording_active"] = optionalRecording
+		if optionalLane != nil {
+			state := optionalLane.Status()
+			status["optional_recording_lane"] = state
+			status["optional_recording_active"] = state["failed"] != true && state["closed"] != true
+		}
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
@@ -170,7 +179,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	wire.OnEnvelope = worker.Offer
 	go func() {
 		defer store.Close()
-		if options != nil {
+		if optionalLane != nil {
+			defer optionalLane.Close()
+		} else if options != nil {
 			defer options.Close()
 		}
 		defer plus.Close()
@@ -179,10 +190,12 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			if options == nil {
 				return research.NewResearchStateHub(plus)
 			}
-			options.ResetLiveState()
-			if parallelWrites {
-				return research.NewParallelResearchStateHub(options, plus)
+			if optionalLane != nil {
+				optionalLane.ResetLiveState()
+				// Mandatory pricing goes first; optional disk stalls never hold it.
+				return research.NewResearchStateHub(plus, optionalLane)
 			}
+			options.ResetLiveState()
 			return research.NewResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
