@@ -246,3 +246,45 @@ func TestPersistenceLagExcludesIdleTimeAndPreservesAdmissionFailure(t *testing.T
 		t.Fatalf("primary replay concealed admission failure: %+v", stats)
 	}
 }
+
+type admissionQueueProbe struct{ admitted int }
+
+func (p *admissionQueueProbe) Admit(domain.Bar) error { p.admitted++; return nil }
+func (*admissionQueueProbe) ReplayOneStrict(func(domain.Bar) error) (bool, error) { return false, nil }
+func (p *admissionQueueProbe) Pending() int { return p.admitted }
+func (*admissionQueueProbe) VerifyCanonical() error { return nil }
+func (*admissionQueueProbe) Close() error { return nil }
+
+func TestIndependentAdmissionRejectsFullRAMQueueBeforeJournalWrite(t *testing.T) {
+	store := New(t.TempDir())
+	at := time.Date(2026, 12, 10, 3, 45, 0, 0, time.UTC)
+	fixedCurrentDay(store, at)
+	probe := &admissionQueueProbe{}
+	store.admission = probe
+	writer := &AsyncWriter{store: store, queue: make(chan persistRequest, 1),
+		closing: make(chan struct{}), writeFn: store.appendBarDisk}
+	bar := testBar(at, 100, 0)
+	writer.queue <- persistRequest{bar: bar}
+	done := make(chan error, 1)
+	go func() { done <- writer.AppendBar(bar) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("full queue acknowledged another final")
+		}
+	case <-time.After(time.Second):
+		<-writer.queue
+		<-done
+		t.Fatal("independent admission waited on saturated primary replay queue")
+	}
+	if probe.admitted != 0 || writer.Stats().Enqueued != 0 {
+		t.Fatal("rejected candle changed durable or RAM admission")
+	}
+	<-writer.queue
+	if err := writer.AppendBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	if probe.admitted != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError != "" {
+		t.Fatalf("available queue slot did not restore admission: %+v", writer.Stats())
+	}
+}
