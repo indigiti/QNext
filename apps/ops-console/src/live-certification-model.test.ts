@@ -91,3 +91,36 @@ it('distinguishes active storage configuration from actual omitted records and r
   expect(row('omission', { feed: { ...loaded, storage_runtime: { ...loaded.storage_runtime, omitted_records: 2 } } }).state).toBe('live');
   expect(row('recovery', { feed: { ...loaded, storage_runtime: { ...loaded.storage_runtime, independent_active: false } } }).state).toBe('fault');
 });
+
+it('flags calendar renewal and expiry independently of selected market session', () => {
+  const calendar_expiry = ['NSE_EQ','NSE_FO','BSE_EQ','BSE_FO'].map(calendar_id => ({
+    calendar_id, certified_until: '2027-01-01', days_remaining: 17, status: 'WARNING',
+  }));
+  const evidence = (): FlowFeed => ({ telemetry: { system_flow: { market_session: { calendar_expiry } } } });
+  expect(row('calendar', { feed: evidence(), health: {...health, status: 'CLOSED'} }).state).toBe('degraded');
+  calendar_expiry[0]!.status = 'EXPIRED';
+  calendar_expiry[0]!.days_remaining = 0;
+  expect(row('calendar', { feed: evidence() }).state).toBe('fault');
+  calendar_expiry.shift();
+  expect(row('calendar', { feed: evidence() }).state).toBe('unknown');
+});
+
+it('exposes optional recording faults without claiming mandatory data loss', () => {
+  const evidence: FlowFeed = { telemetry: { system_flow: { shared_research: {
+    optional_recording_active: false,
+    optional_recording_lane: { failed: true, discarded: 2, error: 'disk unavailable' },
+  } } } };
+  expect(row('optional', { feed: evidence }).state).toBe('degraded');
+  expect(row('optional', { feed: evidence }).detail).toContain('2 discarded');
+  expect(row('optional', { feed: { telemetry: { system_flow: { shared_research: { optional_recording_active: false } } } } }).state).toBe('closed');
+});
+
+it('detects oldest stalled write and cache pressure, not just recent flush lag', () => {
+  const evidence: FlowFeed = { telemetry: { runtime: { history: {
+    cache: { budget_exceeded: true, bars: 100, pinned_bars: 50 },
+    persistence: { pending: 1, queued: 0, capacity: 4096, flush_lag_ms: 1, oldest_pending_age_ms: 31_000 },
+  } } } };
+  expect(row('queue', { feed: evidence }).state).toBe('degraded');
+  expect(row('cache', { feed: evidence }).state).toBe('degraded');
+  expect(row('cache', { feed: undefined }).state).toBe('unknown');
+});

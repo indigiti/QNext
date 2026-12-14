@@ -24,7 +24,15 @@ export function filterRows(rows: readonly DirectoryRow[], search: string, family
 
 export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: readonly DirectoryRow[]): DirectoryRow[] {
   const rows = new Map(candidates.map(row => [row.name.toLowerCase(), row]));
-  for (const row of evidence) rows.set(row.name.toLowerCase(), row);
+  for (const row of evidence) {
+    const key = row.name.toLowerCase();
+    const prior = rows.get(key);
+    // Observed quotes do not replace saved configuration evidence or its
+    // management route. Preserve both without asserting live certification.
+    rows.set(key, prior?.state === 'Configured' && row.state === 'Observed'
+      ? {...prior, detail: prior.detail + ' · ' + row.detail}
+      : row);
+  }
   return Array.from(rows.values()).sort((a,b) =>
     Number(a.state === 'Candidate') - Number(b.state === 'Candidate') || a.name.localeCompare(b.name));
 }
@@ -37,6 +45,12 @@ export function marketScopeFor(exchange: string, mode?: string): MarketScope {
 }
 
 // Desired configuration never implies an active subscription or fresh bars.
+export function registeredSymbolRoute(id: string, exchange: string, mode: string | undefined, directIDs: ReadonlySet<string>): Pick<DirectoryRow, 'route' | 'scope'> {
+  if (directIDs.has(id)) return {route: 'direct-editor', scope: 'other'};
+  const scope = marketScopeFor(exchange, mode);
+  return {route: scope === 'nse-minute' ? 'minute-editor' : 'market', scope};
+}
+
 export function configuredSymbolRows(rows: DirectoryRow[], direct?: DirectFeedConfig, minute?: MinuteWatchlist): DirectoryRow[] {
   const byID = new Map(rows.map(row => [row.name,row]));
   function add(name: string, detail: string, route: 'direct-editor' | 'minute-editor', scope: MarketScope) {

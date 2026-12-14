@@ -57,6 +57,19 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   add('session', 'Instrument session', session, session === 'unknown' ? 'Session evidence unavailable' :
     session === 'live' ? 'Regular session' : session === 'closed' ? 'Outside regular session' : 'Awaiting completed bucket');
 
+  // Calendar coverage is an operational gate even outside the trading session.
+  // Never interpret a missing segment or malformed expiry as certified.
+  const calendars = feed?.telemetry?.system_flow?.market_session?.calendar_expiry;
+  const segments = ['NSE_EQ', 'NSE_FO', 'BSE_EQ', 'BSE_FO'];
+  const calendarRows = segments.map(id => calendars?.find(c => c.calendar_id === id));
+  const calendarValid = calendarRows.every(c => c && Number.isInteger(c.days_remaining) &&
+    typeof c.certified_until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.certified_until) &&
+    ['CERTIFIED', 'RENEWAL_DUE', 'WARNING', 'CRITICAL', 'EXPIRED'].includes(c.status ?? ''));
+  const calendarState: FlowState = calendarRows.some(c => c?.status === 'EXPIRED' || (typeof c?.days_remaining === 'number' && c.days_remaining <= 0)) ? 'fault' :
+    !calendarValid ? 'unknown' : calendarRows.some(c => c!.days_remaining! <= 30 || ['CRITICAL', 'WARNING'].includes(c!.status!)) ? 'degraded' : 'live';
+  add('calendar', 'Indian exchange calendar coverage', calendarState, calendarRows.map((c, i) =>
+    segments[i] + ': ' + (c?.certified_until ?? 'unverified') + (Number.isInteger(c?.days_remaining) ? ' (' + c!.days_remaining + 'd)' : '')).join(' · '));
+
   const nodes = input.flowNodes ?? buildFlow(feed, health, symbol, now);
   const node = (id: string) => nodes.find(n => n.id === id);
   const sessionGated = (state: FlowState): FlowState => session === 'live' ? state : session;
@@ -107,10 +120,21 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     add('queue', 'History persistence queue', 'unknown', 'Queue counters unavailable');
   } else {
     const issue = ((persistence.pending! > 0 || persistence.independent_admission) && Boolean(persistence.last_error)) ||
-      persistence.flush_lag_ms! >= 30_000 || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
+      Math.max(persistence.flush_lag_ms!, persistence.oldest_pending_age_ms ?? 0) >= 30_000 || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
     add('queue', 'History persistence queue', issue ? 'degraded' : 'live',
-      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag');
+      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : ''));
   }
+  const cache = feed?.telemetry?.runtime?.history?.cache;
+  add('cache', 'Current-day cache budget', typeof cache?.budget_exceeded !== 'boolean' ? 'unknown' :
+    cache.budget_exceeded ? 'degraded' : 'live', typeof cache?.budget_exceeded !== 'boolean' ? 'Cache budget evidence unavailable' :
+    (cache.bars ?? '—') + ' resident bars · ' + (cache.pinned_bars ?? '—') + ' pinned · ' + (cache.budget_exceeded ? 'budget exceeded' : 'within cache budget; not total RSS'));
+  const optional = feed?.telemetry?.system_flow?.shared_research;
+  const lane = optional?.optional_recording_lane;
+  add('optional', 'Optional research recording', lane?.failed ? 'degraded' :
+    optional?.optional_recording_active === false ? 'closed' : lane?.failed === false && !lane.closed && optional?.optional_recording_active === true ? 'live' : 'unknown',
+    lane?.failed ? 'Halted · ' + (lane.error ?? 'recording failure') + ' · ' + (lane.discarded ?? '—') + ' discarded' :
+    optional?.optional_recording_active === false ? 'Disabled or inactive; separate from mandatory SYN+ journal' :
+    lane ? (lane.queued ?? '—') + '/' + (lane.capacity ?? '—') + ' queued; process-local optional data' : 'Independent optional lane not observed');
   const broker = feed?.telemetry?.runtime?.broker;
   const http = feed?.telemetry?.runtime?.http_bars;
   add('wss', 'WebSocket counters', 'unknown', valid(broker?.websocket_connections) && valid(broker?.websocket_write_errors) ?
