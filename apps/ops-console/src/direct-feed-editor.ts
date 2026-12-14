@@ -16,7 +16,7 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.className = 'direct-feed-editor';
   panel.innerHTML = `
-    <summary>Direct feeds — manage OKX and Bitunix</summary>
+    <summary>Direct feeds — manage supported adapters</summary>
     <p class="muted">5s / 1m protected. 1s optional. Bitunix staging pairs require verification at restart; no 5s backfill. Save, then restart. History retained.</p>
     <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Contracts / staging candidates <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Desired enabled</th><th>Recent data</th><th>1s</th><th>Remove config</th></tr></thead><tbody data-direct="rows"></tbody></table></div>
@@ -83,12 +83,10 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
       }
       config = settings.status === 'fulfilled' ? settings.value : undefined;
       const discovered: DirectCatalog = discovery.status === 'fulfilled' ? discovery.value : {adapter:'okx-linear-swap',discovered_at:'',instruments:[]};
-      catalog = {...discovered,instruments:[...discovered.instruments,...['BTCUSDT','ETHUSDT'].map(key=>({
-        adapter:'bitunix-perpetual' as const,instrument_id:'BITUNIX:'+key,provider_key:key,candidate:true
-      }))]};
+      catalog = discovered;
       dirty = false; loaded = true;
       status(!config ? 'Configuration unavailable or externally managed.' :
-        config.feeds.length + '/' + config.max_feeds + ' configured · ' + (discovery.status === 'fulfilled' ? discovered.instruments.length + ' discovered OKX' : 'OKX discovery unavailable') + ' · 2 Bitunix staging pairs');
+        config.feeds.length + '/' + config.max_feeds + ' configured · ' + (discovery.status === 'fulfilled' && discovered.discovery_status !== 'unavailable' ? discovered.instruments.filter(row => !row.candidate).length + ' discovered contracts' : 'Discovery unavailable') + ' · ' + discovered.instruments.filter(row => row.candidate).length + ' staging candidates');
     } finally {busy = false; render();}
   }
   panel.addEventListener('toggle', () => {if (panel.open && !loaded) void load();});
