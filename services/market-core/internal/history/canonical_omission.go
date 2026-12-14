@@ -25,11 +25,8 @@ type canonicalOmission struct {
 	equal       func(domain.Bar, domain.Bar) bool
 	permanent   bool
 	utcIDs      map[string]bool
-	refs        map[omissionLane]liveReferenceLane
+	proofs      [8]omissionProofState
 
-	mu      sync.Mutex
-	day     time.Time
-	sources map[omissionLane]*durableSourceLane
 	omitted atomic.Uint64
 	held    atomic.Uint64
 
@@ -41,6 +38,25 @@ type canonicalOmission struct {
 	proofLockCount atomic.Uint64
 	proofLockWait  atomic.Uint64
 	proofLockHold  atomic.Uint64
+}
+
+// All timeframes of the same physical instrument namespace share a proof
+// lock. Independent namespaces can progress without waiting for disk I/O on
+// another shard. The fixed array bounds lock and map cardinality.
+type omissionProofState struct {
+	mu      sync.Mutex
+	day     time.Time
+	sources map[omissionLane]*durableSourceLane
+	refs    map[omissionLane]liveReferenceLane
+}
+
+func (p *canonicalOmission) proofState(id string) *omissionProofState {
+	component := safeComponent(id)
+	hash := uint32(2166136261)
+	for i := 0; i < len(component); i++ {
+		hash = (hash ^ uint32(component[i])) * 16777619
+	}
+	return &p.proofs[hash%uint32(len(p.proofs))]
 }
 
 type omissionLane struct {
@@ -207,23 +223,24 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	if !needsProof {
 		return s.appendPhysicalBatch(bars)
 	}
+	state := p.proofState(first.InstrumentID)
 	lockStart := time.Now()
-	p.mu.Lock()
+	state.mu.Lock()
 	acquired := time.Now()
 	p.proofLockCount.Add(1)
 	p.proofLockWait.Add(uint64(acquired.Sub(lockStart)))
 	defer func() {
 		p.proofLockHold.Add(uint64(time.Since(acquired)))
-		p.mu.Unlock()
+		state.mu.Unlock()
 	}()
 	day := first.OpenTime.UTC().Truncate(24 * time.Hour)
-	if !s.isCurrentDay(first.OpenTime) || day.Before(p.day) {
+	if !s.isCurrentDay(first.OpenTime) || day.Before(state.day) {
 		return s.appendPhysicalBatch(bars)
 	}
-	if !day.Equal(p.day) {
-		p.day = day
-		p.sources = make(map[omissionLane]*durableSourceLane)
-		p.refs = make(map[omissionLane]liveReferenceLane)
+	if !day.Equal(state.day) {
+		state.day = day
+		state.sources = make(map[omissionLane]*durableSourceLane)
+		state.refs = make(map[omissionLane]liveReferenceLane)
 	}
 
 	// An existing or externally modified source partition is not exclusively
@@ -231,7 +248,7 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	var lane *durableSourceLane
 	if first.Timeframe == "5s" || first.Timeframe == "1m" {
 		key := omissionLane{first.InstrumentID, first.Timeframe}
-		lane = p.sources[key]
+		lane = state.sources[key]
 		if lane == nil {
 			lane = &durableSourceLane{blocked: !partitionMissing(path), step: 5 * time.Second}
 			size := 16
@@ -243,9 +260,9 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			} else if p.permanent {
 				// A bounded, stable physical source can be adopted after
 				// startup repair or restart. A failed proof stays blocked.
-				p.hydrateSource(s, path, first, lane, size)
+				p.hydrateSource(state, s, path, first, lane, size)
 			}
-			p.sources[key] = lane
+			state.sources[key] = lane
 		} else if !lane.blocked {
 			info, ok := derivedSourceFiles(path)
 			if !ok || !lane.info.equal(info) {
@@ -268,7 +285,7 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 	// mixed-day authority without scanning disk on each derived final.
 	allProven := lane == nil && partitionMissing(path)
 	if p.permanent && lane == nil {
-		allProven = p.liveReferenceEligible(s, path, first)
+		allProven = p.liveReferenceEligible(state, s, path, first)
 	}
 	var candidates uint64
 	var proofs []CanonicalDependency
@@ -280,7 +297,7 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 		if s.omissionCandidate(bar) {
 			candidates++
 			if allProven {
-				children := p.provenChildren(s, bar)
+				children := p.provenChildren(state, s, bar)
 				if len(children) == 0 {
 					allProven = false
 					holdReason = &p.heldSource
@@ -304,7 +321,7 @@ func (s *Store) appendVerifiedBatch(bars []domain.Bar) error {
 			p.omitted.Add(candidates)
 			return nil
 		}
-		written, err := p.appendLiveReference(s, path, bars, proofs)
+		written, err := p.appendLiveReference(state, s, path, bars, proofs)
 		if err != nil {
 			return err
 		}
@@ -354,12 +371,12 @@ func (l *durableSourceLane) slot(at time.Time) int {
 	return int((n%int64(len(l.bars)) + int64(len(l.bars))) % int64(len(l.bars)))
 }
 
-func (p *canonicalOmission) provenChildren(s *Store, target domain.Bar) []domain.Bar {
+func (p *canonicalOmission) provenChildren(state *omissionProofState, s *Store, target domain.Bar) []domain.Bar {
 	tf, supported := p.resolve(target.Timeframe)
 	if !supported {
 		return nil
 	}
-	lane := p.sources[omissionLane{target.InstrumentID, tf}]
+	lane := state.sources[omissionLane{target.InstrumentID, tf}]
 	if lane == nil || lane.blocked || len(lane.bars) == 0 {
 		return nil
 	}
@@ -372,7 +389,7 @@ func (p *canonicalOmission) provenChildren(s *Store, target domain.Bar) []domain
 	if width <= 0 || width%lane.step != 0 || width/lane.step > time.Duration(len(lane.bars)) {
 		return nil
 	}
-	if !target.CloseTime.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Equal(p.day) {
+	if !target.CloseTime.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour).Equal(state.day) {
 		return nil
 	}
 	children := make([]domain.Bar, 0, int(width/lane.step))
@@ -397,7 +414,7 @@ func (p *canonicalOmission) provenChildren(s *Store, target domain.Bar) []domain
 	return children
 }
 
-func (p *canonicalOmission) hydrateSource(s *Store, path string, first domain.Bar, lane *durableSourceLane, size int) {
+func (p *canonicalOmission) hydrateSource(state *omissionProofState, s *Store, path string, first domain.Bar, lane *durableSourceLane, size int) {
 	before, ok := derivedSourceFiles(path)
 	if !ok || before.plain == nil || before.compressed != nil {
 		return
@@ -416,7 +433,7 @@ func (p *canonicalOmission) hydrateSource(s *Store, path string, first domain.Ba
 	}
 	for _, bar := range all {
 		if bar.InstrumentID != first.InstrumentID || bar.Timeframe != first.Timeframe || !bar.Final ||
-			!bar.OpenTime.UTC().Truncate(24*time.Hour).Equal(p.day) {
+			!bar.OpenTime.UTC().Truncate(24*time.Hour).Equal(state.day) {
 			return
 		}
 		wanted[bar.OpenTime.UnixMilli()] = bar.Revision
