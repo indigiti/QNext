@@ -14,15 +14,6 @@ import (
 
 // Numeric process-only evidence; nil denotes unavailable, never fabricated zero.
 // Cache across feed-status consumers without a polling goroutine or tick-path I/O.
-type ProcessResources struct {
-	AtMS       int64   `json:"at_ms"`
-	CPUTimeUS  *uint64 `json:"cpu_time_us,omitempty"`
-	RSSBytes   *uint64 `json:"rss_bytes,omitempty"`
-	ReadBytes  *uint64 `json:"read_bytes,omitempty"`
-	WriteBytes *uint64 `json:"write_bytes,omitempty"`
-	Goroutines int     `json:"goroutines"`
-}
-
 var resourceCache struct {
 	sync.Mutex
 	at    time.Time
