@@ -146,6 +146,8 @@ export class QNextProvider {
   private socket?: WebSocketLike;
   private socketConnected = false;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnectFailures = 0;
+  private socketOpenedAt = 0;
   private readonly subscriptions = new Map<string, SharedBarSubscription>();
   private readonly streamToKey = new Map<string, string>();
   private readonly pendingUnsubscribes = new Set<string>();
@@ -494,6 +496,7 @@ export class QNextProvider {
         return;
       }
       this.socketConnected = true;
+      this.socketOpenedAt = Date.now();
       this.clearReconnectTimer();
       for (const subscription of this.subscriptions.values()) {
         this.stopPolling(subscription);
@@ -542,6 +545,7 @@ export class QNextProvider {
       if (this.socket !== socket) {
         return;
       }
+      if (this.socketConnected && Date.now() - this.socketOpenedAt >= 30_000) this.reconnectFailures = 0;
       this.socket = undefined;
       this.socketConnected = false;
       this.pendingUnsubscribes.clear();
@@ -801,10 +805,14 @@ export class QNextProvider {
     if (this.reconnectTimer !== undefined || this.subscriptions.size === 0) {
       return;
     }
+    const cap = Math.max(this.reconnectDelayMs, 30_000);
+    const delay = Math.min(cap, this.reconnectDelayMs * 2 ** Math.min(this.reconnectFailures++, 10));
+    // Equal jitter spreads reconnects; a short-lived connection does not reset the backoff.
+    const jittered = Math.max(1, Math.round(delay * (0.5 + Math.random() * 0.5)));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
       this.connectSharedSocket();
-    }, this.reconnectDelayMs);
+    }, jittered);
   }
 
   private clearReconnectTimer(): void {
@@ -819,6 +827,7 @@ export class QNextProvider {
       return;
     }
     this.clearReconnectTimer();
+    this.reconnectFailures = 0;
     const socket = this.socket;
     this.socket = undefined;
     this.socketConnected = false;
