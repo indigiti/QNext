@@ -410,10 +410,8 @@ final class OpsController
     public function directFeedCatalog(): array
     {
         $probe = $this->requestCore('/api/v1/direct-catalog', 'GET', null, 10.0);
-        if (!($probe['ok'] ?? false) || !is_array($probe['body'] ?? null)) {
-            throw new RuntimeException('OKX discovery unavailable');
-        }
-        return $probe['body'];
+        return DirectFeedConfig::catalog(($probe['ok'] ?? false) && is_array($probe['body'] ?? null)
+            ? $probe['body'] : null);
     }
 
     public function directFeedConfig(): array
