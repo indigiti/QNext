@@ -18,7 +18,7 @@ export function storageEscape(value: string): string {
 
 // Pure storage presentation: no network, DOM access or mutation authority.
 export function datedStorageMarkup(
-  full: NonNullable<StorageHealthSnapshot['full_inventory']>,
+  full: Pick<NonNullable<StorageHealthSnapshot['full_inventory']>, 'dated_market_data' | 'complete' | 'stale' | 'dated_market_data_truncated' | 'undated_storage_allocated_bytes'>,
   period: string, from: string, to: string, manual: boolean, now = new Date(),
 ): string | undefined {
   if (!full.dated_market_data) return undefined;
