@@ -12,6 +12,11 @@ export function addDirectSymbol(config: DirectFeedConfig, catalog: DirectCatalog
   return {...config, feeds: [...config.feeds, {adapter: item.adapter ?? catalog.adapter, instrument_id: id, provider_key: item.provider_key, enabled: false, record_1s: false}]};
 }
 
+export function setDirectFeedEnabled(config: DirectFeedConfig, enabled: boolean, adapter = ''): DirectFeedConfig {
+  if (!config.feeds.some(feed => (!adapter || feed.adapter === adapter) && feed.enabled !== enabled)) return config;
+  return {...config, feeds: config.feeds.map(feed => (!adapter || feed.adapter === adapter) && feed.enabled !== enabled ? {...feed, enabled} : feed)};
+}
+
 export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.className = 'direct-feed-editor';
@@ -41,11 +46,14 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
     if (!select.selectedOptions.length && select.options.length) select.options[0].selected = true;
     select.disabled = busy || !results.length;
     search.disabled = busy || !catalog;
-    adapter.disabled = busy || !catalog;
+    adapter.disabled = busy || (!catalog && !config);
     get<HTMLButtonElement>('add').disabled = busy || !config || !results.length || config.feeds.length >= config.max_feeds;
-    for (const name of ['on','off','save','reload']) get<HTMLButtonElement>(name).disabled = busy || (name !== 'reload' && (!config || (name === 'save' ? !dirty : !config.feeds.length)));
+    const scopedFeeds = (config?.feeds ?? []).filter(feed => !adapter.value || feed.adapter === adapter.value);
+    for (const name of ['on','off','save','reload']) get<HTMLButtonElement>(name).disabled = busy || (name !== 'reload' && (!config || (name === 'save' ? !dirty : !scopedFeeds.length)));
+    get('on').textContent = adapter.value ? 'Enable selected provider' : 'Enable all';
+    get('off').textContent = adapter.value ? 'Disable selected provider' : 'Disable all';
     const fragment = document.createDocumentFragment();
-    for (const feed of config?.feeds ?? []) {
+    for (const feed of scopedFeeds) {
       const row = document.createElement('tr');
       const name = document.createElement('td'); name.textContent = feed.instrument_id; row.append(name);
       for (const key of ['enabled','record_1s'] as const) {
@@ -89,6 +97,9 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
       const priorAdapter = adapter.value;
       const adapterNames = new Map<string, string>();
       for (const provider of catalog?.providers ?? []) adapterNames.set(provider.adapter, provider.exchange + ' · ' + provider.state);
+      for (const feed of config?.feeds ?? []) {
+        if (!adapterNames.has(feed.adapter)) adapterNames.set(feed.adapter, feed.adapter + ' · saved');
+      }
       for (const row of catalog?.instruments ?? []) {
         const name = row.adapter ?? catalog!.adapter;
         if (!adapterNames.has(name)) adapterNames.set(name, name);
@@ -119,7 +130,8 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   };
   for (const name of ['on','off']) get(name).onclick = () => {
     if (!config) return;
-    config.feeds.forEach(feed => {feed.enabled = name === 'on';}); changed();
+    const next = setDirectFeedEnabled(config, name === 'on', adapter.value);
+    if (next !== config) {config = next; changed();}
   };
   get('save').onclick = async () => {
     if (!config || busy || !dirty) return;
