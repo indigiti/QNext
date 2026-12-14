@@ -136,9 +136,19 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         const prior = rendered;
         const numericPrefix = prior && emitted
           ? Math.min(calculator.numericPrefix, prior.times.length, bars.length) : 0;
-        const prefix = prior && emitted && prior.upColor === settings.upColor &&
-          prior.downColor === settings.downColor && prior.colorBars === settings.colorBars
-          ? Math.min(calculator.unchangedPrefix, prior.times.length, bars.length) : 0;
+        const sameStyle = prior && emitted && prior.upColor === settings.upColor &&
+          prior.downColor === settings.downColor && prior.colorBars === settings.colorBars;
+        let prefix = sameStyle
+          ? Math.min(calculator.unchangedPrefix, prior!.times.length, bars.length) : 0;
+        // An input correction can change ATR diagnostics without changing
+        // the displayed EMA or trend. Extend only over exactly equal
+        // outputs, never mutate the previously published model.
+        if (sameStyle && prior && emitted) {
+          const limit = Math.min(prior.times.length, bars.length);
+          while (prefix < limit && Object.is(prior.times[prefix], bars[prefix]!.time) &&
+            Object.is(prior.emaPoints[prefix]?.value, result.ema[prefix] ?? null) &&
+            Object.is(emitted.trend[prefix] ?? 0, result.trend[prefix] ?? 0)) prefix++;
+        }
         // On unchanged complete notifications retain the entire immutable
         // model arrays. Palette-only changes can reuse price/time geometry.
         // Price anchors and timestamps have narrower dependencies than ATR
