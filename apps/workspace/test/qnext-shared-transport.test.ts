@@ -451,3 +451,36 @@ it('prevents a lower same-timestamp revision from repainting a corrected live ta
     expect(observer).toHaveBeenCalledTimes(5);
   } finally {stop();}
 });
+
+
+it('retains corrected historical revision fences after the tail advances', async () => {
+  const socket = new FakeSocket();
+  const scope = createQNextReadScope();
+  const consumer = vi.fn(), observer = vi.fn();
+  const provider = new QNextProvider({fetchImpl:jsonFetch(),webSocketFactory:()=>socket,readScope:scope,onDeliveredBar:observer});
+  const stop = provider.subscribe('NIFTY','15s',consumer);
+  try {
+    await waitFor(()=>socket.onopen!==null);
+    socket.open();
+    await waitFor(()=>socket.sent.length===1);
+    const stream_id = 'bars:NSE:NIFTY50:15s';
+    socket.message({op:'subscribed',stream_id,seq:0,symbol:'NSE:NIFTY50',timeframe:'15s'});
+    const send=(seq:number,time:number,revision:number,close:number)=>socket.message({
+      op:'update',stream_id,seq,bar:{time,revision,open:10,high:20,low:5,close}
+    });
+    send(1,100,3,15);
+    send(2,200,0,11);
+    const before = scope.historyRevision;
+    send(3,100,2,12);
+    send(4,100,0,10);
+    expect(scope.historyRevision).toBe(before);
+    send(5,100,4,17);
+    send(6,100,3,15);
+    send(7,50,0,9);
+    send(8,100,4,18);
+    expect(consumer.mock.calls.map(([bar])=>[bar.time,bar.revision,bar.close])).toEqual([
+      [100,3,15],[200,0,11],[100,4,17],[50,0,9],[100,4,18],
+    ]);
+    expect(observer).toHaveBeenCalledTimes(5);
+  } finally {stop();}
+});
