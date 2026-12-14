@@ -184,3 +184,33 @@ it('checks actual historical corrections on provider revision hints without rebu
   expect(session.notifyBars).toHaveBeenCalledTimes(1);
   active.stop();
 });
+
+it('recomputes a revised confirmed latest bar even before the next forming bar arrives', async () => {
+  let revision = 0;
+  const {engine, session, bars, request, handlers} = setup('FVG', () => revision);
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute', 'latest-final');
+  const active = engine.execute(request(prepared), handlers);
+  active.notifyBars('complete');
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  bars[0]!.volume = 11;
+  revision++;
+  active.notifyBars();
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.notifyBars('complete');
+  active.notifyBars('complete');
+  expect(session.notifyBars).toHaveBeenCalledTimes(3);
+  bars.push({...bars[0]!, time:30_000});
+  active.notifyBars();
+  bars[1]!.close = 2;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(4);
+  active.stop();
+  active.stop();
+  active.notifyBars('complete');
+  active.update({gapTf:'5'});
+  expect(session.stop).toHaveBeenCalledOnce();
+  expect(session.notifyBars).toHaveBeenCalledTimes(4);
+  expect(session.update).not.toHaveBeenCalled();
+});
