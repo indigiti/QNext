@@ -246,3 +246,42 @@ func TestPersistenceLagExcludesIdleTimeAndPreservesAdmissionFailure(t *testing.T
 		t.Fatalf("primary replay concealed admission failure: %+v", stats)
 	}
 }
+
+func TestIndependentAdmissionQueueFullRejectsBeforeDurableAppend(t *testing.T) {
+	store := New(t.TempDir())
+	at := time.Now().UTC().Truncate(30 * time.Second)
+	store.cache.now = func() time.Time { return at }
+	inbox := &fixtureLiveInbox{}
+	store.admission = inbox
+	// A deliberately stalled worker with one available queue slot.
+	writer := &AsyncWriter{store: store, queue: make(chan persistRequest, 1),
+		closing: make(chan struct{}), writeFn: store.appendBarDisk}
+	first := testBar(at, 100, 0)
+	if err := writer.AppendBar(first); err != nil {
+		t.Fatal(err)
+	}
+	next := testBar(at.Add(30*time.Second), 101, 0)
+	done := make(chan error, 1)
+	go func() { done <- writer.AppendBar(next) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("full independent queue acknowledged a new bar")
+		}
+	case <-time.After(time.Second):
+		// Unblock a regressed implementation before ending the test.
+		<-writer.queue
+		<-done
+		t.Fatal("independent admission waited on stalled primary queue")
+	}
+	if inbox.Pending() != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError == "" {
+		t.Fatalf("unadmitted bar entered durable queue: %+v", writer.Stats())
+	}
+	<-writer.queue
+	if err := writer.AppendBar(next); err != nil {
+		t.Fatal("queue did not resume after capacity became available", err)
+	}
+	if inbox.Pending() != 2 || writer.Stats().LastError != "" {
+		t.Fatal("successful retry did not restore admission")
+	}
+}
