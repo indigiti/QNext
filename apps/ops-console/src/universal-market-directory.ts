@@ -190,7 +190,7 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
       rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
     }
     const directIDs = new Set([
-      ...(feed.status === 'fulfilled' && feed.value.ok ? feed.value.body.direct_feeds?.feeds ?? [] : []).map(item => item.spec.instrument_id),
+      ...(feed.status === 'fulfilled' && feed.value.ok ? feed.value.body?.direct_feeds?.feeds ?? [] : []).map(item => item.spec.instrument_id),
       ...(direct.status === 'fulfilled' ? direct.value?.feeds ?? [] : []).map(item => item.instrument_id),
     ]);
     if (symbols.status === 'fulfilled') rows.symbols = symbols.value.map(symbol => ({
