@@ -122,6 +122,7 @@ interface SharedBarSubscription {
   pollRequest?: Promise<QNextBar[]>;
   lastPollSignature: string;
   latestDeliveredTime?: number;
+  latestDeliveredRevision?: number;
   pollTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -695,10 +696,19 @@ export class QNextProvider {
   }
 
   private deliver(subscription: SharedBarSubscription, bar: QNextBar): void {
-    if (subscription.latestDeliveredTime === undefined || bar.time < subscription.latestDeliveredTime || (bar.revision ?? 0) > 0) {
+    const latestTime = subscription.latestDeliveredTime;
+    const revision = barRevision(bar);
+    // A late replay or REST fallback must not replace a higher revision
+    // already painted at the tail. Older timestamps remain deliverable to
+    // consumers capable of reconciling them.
+    if (bar.time === latestTime && revision < (subscription.latestDeliveredRevision ?? 0)) return;
+    if (latestTime === undefined || bar.time < latestTime || revision > 0) {
       this.readScope.historyRevision++;
     }
-    subscription.latestDeliveredTime = Math.max(subscription.latestDeliveredTime ?? bar.time, bar.time);
+    if (latestTime === undefined || bar.time >= latestTime) {
+      subscription.latestDeliveredTime = bar.time;
+      subscription.latestDeliveredRevision = revision;
+    }
     try {
       this.onDeliveredBar?.(subscription.ticker, subscription.timeframe, bar);
     } catch (error) {
