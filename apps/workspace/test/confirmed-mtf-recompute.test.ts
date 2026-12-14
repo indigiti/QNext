@@ -4,7 +4,7 @@ import type {
 } from '@luxalgo/vela/plugin';
 import { withConfirmedMtfRecompute } from '../src/pine-engine';
 
-function setup(title = 'FVG', historyRevision?: () => number) {
+function setup(title = 'FVG', historyRevision?: () => number, correctionRevision?: () => number) {
   const session: ExecutionSession = {
     getContext: vi.fn(async () => null),
     update: vi.fn(),
@@ -22,7 +22,7 @@ function setup(title = 'FVG', historyRevision?: () => number) {
     capabilities: { streaming: true, inputs: true, visibleRange: true },
     prepare, execute,
   };
-  const engine = withConfirmedMtfRecompute(upstream, historyRevision);
+  const engine = withConfirmedMtfRecompute(upstream, historyRevision, correctionRevision);
   const bars: ExecutionRequest['bars'] = [
     { time: 15_000, open: 1, high: 1, low: 1, close: 1 },
   ];
@@ -276,3 +276,33 @@ it('releases deferred incremental history only on completion', async () => {
   expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
   active.stop();
 });
+
+
+it.each(['@qnext-confirmed-mtf-recompute','@qnext-incremental-mtf'])(
+  'refreshes unchanged primary snapshots on independent correction hints for %s',
+  async marker => {
+    let history = 0, correction = 0;
+    const {engine,session,request,handlers} = setup('FVG', () => history, () => correction);
+    const prepared = await engine.prepare('// '+marker, 'secondary-revision');
+    const active = engine.execute({...request(prepared),fetchSeries:async()=>[]},handlers);
+    try {
+      active.notifyBars('complete');
+      const before = vi.mocked(session.notifyBars).mock.calls.length;
+      history++;
+      active.notifyBars();
+      expect(session.notifyBars).toHaveBeenCalledTimes(before);
+      correction++;
+      active.notifyBars('complete');
+      expect(session.notifyBars).toHaveBeenCalledTimes(before+1);
+      expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+      active.notifyBars('complete');
+      expect(session.notifyBars).toHaveBeenCalledTimes(before+1);
+      correction++;
+      active.notifyBars();
+      expect(session.notifyBars).toHaveBeenCalledTimes(before+2);
+      expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+      active.notifyBars();
+      expect(session.notifyBars).toHaveBeenCalledTimes(before+2);
+    } finally {active.stop();}
+  },
+);
