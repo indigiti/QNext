@@ -18,6 +18,8 @@ def require_loopback(url):
         raise ValueError("Use a loopback HTTP origin")
     return url.rstrip("/")
 FRAMES = {"5s": 5000, "1m": 60000}
+DERIVED_FRAMES = {**{f"{n}s": ("5s", n*1000) for n in (10, 15, 30, 45)},
+                  **{f"{n}m": ("1m", n*60000) for n in (2, 3, 5, 10, 15, 30)}}
 MAX_SYMBOLS = 8
 MAX_RESPONSE = 4 * 1024 * 1024
 GOOD_QUALITY = {"GOOD", "RECOVERED"}
@@ -69,14 +71,22 @@ def validate_window(start, end, now):
             or not 120000 <= end - start <= 1800000 or end > now - 30000
             or now - start > 31 * 86400000):
         raise ValueError("Use a closed minute-aligned 2..30m window within 31 days, ending 30s ago")
-def calendar_allows(payload, start, end):
+def calendar_window(payload, start, end):
     windows = payload.get("windows")
     if (payload.get("session") != "regular" or not payload.get("version")
             or not isinstance(windows, list)):
-        return False
+        return None
     matches = [w for w in windows if isinstance(w, list) and len(w) == 2
                and all(integer(v) for v in w) and w[0] <= start < end <= w[1]]
-    return len(matches) == 1
+    return matches[0] if len(matches) == 1 else None
+def calendar_allows(payload, start, end):
+    return calendar_window(payload, start, end) is not None
+def complete_bucket_window(start, end, anchor, step):
+    # Exchange-relative alignment, not UTC wall-clock rounding. Only audit
+    # complete buckets wholly contained in the certified regular window.
+    first = anchor + ((start-anchor+step-1)//step)*step
+    last = anchor + ((end-anchor)//step)*step
+    return (first, last) if last > first else None
 def candle_sample(payload, start, end, step):
     bars = payload.get("bars")
     expected = (end - start) // step
@@ -153,17 +163,20 @@ def recovery_evidence(feed):
                  attempts=attempts, successes=successes, failures=failures,
                  exact_tick_replay=recovery.get("exact_tick_replay") is True,
                  automatic_repair_authorized=False)
-def inspect(get, manifest, expected_release, instruments, start, end, now, storage_root=None, one_second=()):
+def inspect(get, manifest, expected_release, instruments, start, end, now, storage_root=None, one_second=(), derived=()):
     validate_window(start, end, now)
     if (not 1 <= len(instruments) <= MAX_SYMBOLS or len(set(instruments)) != len(instruments)
             or any(not isinstance(i, str) or not i or len(i) > 128 for i in instruments)):
         raise ValueError("Supply 1..8 distinct canonical instrument IDs")
+    if len(set(derived)) != len(derived) or any(tf not in DERIVED_FRAMES for tf in derived):
+        raise ValueError("Unsupported or duplicate derived interval")
     if not set(one_second).issubset(instruments):
         raise ValueError("1s instruments must be in audit scope")
     rows = []
     report = {"schema": "QNEXT.LOCAL.ACCEPTANCE/1", "scope": "declared instrument/window chart API evidence",
               "window": {"from_ms": start, "to_ms": end}, "instrument_ids": instruments,
-              "generated_at_ms": now, "checks": rows, "full_live_certification": False}
+              "generated_at_ms": now, "checks": rows, "full_live_certification": False,
+              "derived_timeframes": list(derived)}
     try:
         version = get("/version")
         rows.append(identity(manifest, expected_release, version))
@@ -186,7 +199,8 @@ def inspect(get, manifest, expected_release, instruments, start, end, now, stora
             continue
         query = {"instrument_id": instrument, "from_ms": start, "to_ms": end}
         try:
-            if not calendar_allows(get("/api/v1/calendar", query), start, end):
+            window = calendar_window(get("/api/v1/calendar", query), start, end)
+            if window is None:
                 rows.append(check("calendar", "INCONCLUSIVE", "Not within one certified session", instrument_id=instrument))
                 continue
         except (OSError, ValueError, error.URLError):
@@ -213,6 +227,34 @@ def inspect(get, manifest, expected_release, instruments, start, end, now, stora
         for a, b in ([("1s","5s"), ("5s","1m")] if instrument in one_second else [("5s","1m")]):
             rows.append(dict(rollup_parity(samples.get((instrument,a), {}), samples.get((instrument,b), {}), FRAMES.get(a,1000), FRAMES[b]),
                              instrument_id=instrument, source=a, target=b))
+        for tf in derived:
+            source_tf, width = DERIVED_FRAMES[tf]
+            bounds = complete_bucket_window(start, end, window[0], width)
+            fields = {"instrument_id": instrument, "timeframe": tf}
+            if bounds is None:
+                rows.append(check("derived_coverage", "INCONCLUSIVE",
+                                  "No whole session-aligned bucket in audit window", **fields))
+                continue
+            first, last = bounds
+            began = time.monotonic()
+            try:
+                payload = get("/api/v1/bars", dict(query, timeframe=tf, from_ms=first,
+                              to_ms=last, limit=(last-first)//width))
+            except (OSError, ValueError, error.URLError):
+                rows.append(check("derived_coverage", "INCONCLUSIVE", "Derived endpoint unavailable", **fields))
+                continue
+            try:
+                seen, missing, degraded = candle_sample(payload, first, last, width)
+            except ValueError as exc:
+                rows.append(check("derived_coverage", "FAIL", str(exc), **fields))
+                continue
+            rows.append(check("derived_coverage", "FAIL" if missing else "INCONCLUSIVE" if degraded else "PASS",
+                              "Complete session-aligned derived API slots; not disk integrity",
+                              observed=len(seen), missing=missing, degraded=degraded,
+                              elapsed_ms=round((time.monotonic()-began)*1000, 2), **fields))
+            rows.append(dict(rollup_parity(samples.get((instrument,source_tf), {}), seen,
+                                           FRAMES[source_tf], width),
+                             instrument_id=instrument, source=source_tf, target=tf))
     source = feed.get("nifty_instrument_id")
     syn = feed.get("synthetic_instrument_id")
     plus = [r.get("instrument_id") for r in catalog if isinstance(r, dict)
@@ -252,6 +294,8 @@ def main(argv=None):
     p.add_argument("--expected-release", required=True)
     p.add_argument("--instrument", action="append", required=True)
     p.add_argument("--one-second", action="append", default=[], help="Also audit 1s for this instrument")
+    p.add_argument("--derived", action="append", choices=tuple(DERIVED_FRAMES), default=[],
+                   help="Audit a derived intraday interval against canonical source; repeat as needed")
     p.add_argument("--from-ms", required=True, type=int)
     p.add_argument("--to-ms", required=True, type=int)
     p.add_argument("--base-url", default="http://127.0.0.1:18080")
@@ -266,7 +310,7 @@ def main(argv=None):
         if not isinstance(manifest, dict):
             raise ValueError("invalid release manifest")
         report = inspect(client(args.base_url, 5), manifest, args.expected_release,
-                         args.instrument, args.from_ms, args.to_ms, int(time.time()*1000), args.storage_root, args.one_second)
+                         args.instrument, args.from_ms, args.to_ms, int(time.time()*1000), args.storage_root, args.one_second, args.derived)
         print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
         return {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}[report["status"]]
     except (ValueError, OSError, error.URLError):
