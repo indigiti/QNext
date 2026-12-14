@@ -238,7 +238,16 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 	// A successful submission in independent mode survives loss of the
 	// primary disk and process. A full/failed journal never acknowledges.
 	if w.store.admission != nil {
-		if err := w.store.admission.Admit(bar); err != nil {
+		// Under submitMu only this producer can add to the RAM queue.
+		// Reserve capacity before durable admission: a successfully admitted
+		// record must never wait for a primary-disk replay to free a slot.
+		var err error
+		if len(w.queue) == cap(w.queue) {
+			err = errors.New("independent history admission queue full")
+		} else {
+			err = w.store.admission.Admit(bar)
+		}
+		if err != nil {
 			w.errors.Add(1)
 			w.errMu.Lock()
 			w.admissionError = err.Error()
