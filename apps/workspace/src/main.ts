@@ -234,7 +234,8 @@ async function bootstrapVela(timeframes: string[]) {
       },
       pine: () => {
         const engine = withChartAlertSwitch(
-          withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace), () => readScope.historyRevision),
+          withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace),
+            () => readScope.historyRevision, () => readScope.correctionRevision),
           velaChartAlerts, indicatorLabMode,
         );
         return profile ? profile.wrap(engine, 'pine') : engine;
