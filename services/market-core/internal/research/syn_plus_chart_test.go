@@ -105,7 +105,8 @@ func TestSynPlusCollectorCanonicalSecondFormation(t *testing.T) {
 	defer store.Close()
 	id := "QNEXT:NIFTY-SYN+"
 	collector, err := NewSynPlusCollectorWithStore(store, SynPlusConfig{
-		InstrumentID: id, Version: "nifty-syn-plus-v1",
+		InstrumentID:    id,
+		Version:         "nifty-syn-plus-v1",
 		ChartTimeframes: []string{"10s", "45s", "1m"},
 	})
 	if err != nil {
@@ -115,9 +116,13 @@ func TestSynPlusCollectorCanonicalSecondFormation(t *testing.T) {
 	start := time.Date(2026, 11, 30, 3, 45, 1, 0, time.UTC)
 	for i := 0; i <= 12; i++ {
 		if err := collector.persist(SynPlusSnapshot{
-			Schema: SynPlusSnapshotSchema, InstrumentID: id, Version: "nifty-syn-plus-v1",
-			SnapshotAtMS: start.Add(time.Duration(i)*5*time.Second).UnixMilli(),
-			Value: 25000 + float64(i), Quality: "GOOD", ValidCandidates: 7,
+			Schema:          SynPlusSnapshotSchema,
+			InstrumentID:    id,
+			Version:         "nifty-syn-plus-v1",
+			SnapshotAtMS:    start.Add(time.Duration(i) * 5 * time.Second).UnixMilli(),
+			Value:           25000 + float64(i),
+			Quality:         "GOOD",
+			ValidCandidates: 7,
 		}); err != nil {
 			t.Fatal(err)
 		}
