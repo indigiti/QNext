@@ -94,7 +94,11 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain('await api.recycleStorage()');
     expect(indicatorPage).toContain('data.manual_actions_enabled ?? data.actions_enabled');
     expect(indicatorPage).toContain('data-dataset-remove');
-    expect(indicatorPage).toContain("key === 'raw' || key === 'options'");
+    // The pure storage renderer now owns the allowlist; retain the same guard.
+    const storagePresentation = readFileSync(new URL('../src/storage-presentation.ts', import.meta.url), 'utf8');
+    expect(indicatorPage).toContain('datedStorageMarkup(full,');
+    expect(storagePresentation).toContain('data-dataset-remove');
+    expect(storagePresentation).toContain("key === 'raw' || key === 'options'");
     expect(indicatorPage).toContain('api.removeStorageDay(scope, date, scope)');
     expect(indicatorPage).toContain('maintenance.research_backup_ready === true');
     expect(indicatorPage).toContain("option_sampling: 'off'");
