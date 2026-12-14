@@ -1,5 +1,5 @@
 import { PineEngine, PineWorkerEngine } from '@luxalgo/vela-pinets';
-import type { ExecutionRequest, PreparedScript, ScriptingEngine } from '@luxalgo/vela/plugin';
+import type { ExecutionRequest, ExecutionSession, PreparedScript, ScriptingEngine } from '@luxalgo/vela/plugin';
 import { BarRevisionIndex } from './bar-revision-index';
 import { VELA_MAX_HISTORY } from './charts/history-pagination';
 import type { VelaSignalTrace } from './charts/vela-signal-trace';
@@ -25,6 +25,7 @@ export function createQNextPineEngine(mode: QNextPineMode = 'worker', trace?: Ve
  */
 export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevision?: () => number): ScriptingEngine {
   const optedIn = new WeakSet<PreparedScript>();
+  const incremental = new WeakSet<PreparedScript>();
   // Different revisions of the same indicator may prepare concurrently.
   // Key by both instance and exact source so a newer draft cannot evict an
   // older in-flight preparation and cause duplicate compilation.
@@ -62,7 +63,12 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
         const explicit = /^[ \t]*\/\/[ \t]*@qnext-confirmed-mtf-recompute[ \t]*\r?$/m.test(source);
         const legacyTrinity = prepared.meta.title?.trim().toLowerCase() === 'trinity midpoint atr ribbon'
           && /\brequest\s*\.\s*security\s*\(/.test(source);
-        if (explicit || legacyTrinity) {
+        const streaming = /^[ \t]*\/\/[ \t]*@qnext-incremental-mtf[ \t]*\r?$/m.test(source);
+        // The confirmed snapshot marker wins if both policies are present.
+        // Explicit streaming is a separate staging policy, never implicit.
+        if (streaming && !explicit && engine.capabilities.streaming && !prepared.reactsToViewport) {
+          incremental.add(prepared);
+        } else if (explicit || legacyTrinity) {
           optedIn.add(prepared);
         }
         return prepared;
@@ -84,6 +90,9 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
       return promise;
     },
     execute(req, handlers) {
+      if (req.mode === 'live' && incremental.has(req.prepared) && !req.prepared.reactsToViewport) {
+        return revisionSafeLiveSession(req, engine.execute(req, handlers));
+      }
       if (req.mode !== 'live' || !optedIn.has(req.prepared)) {
         return engine.execute(req, handlers);
       }
@@ -108,12 +117,13 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
       let stopped = false;
       return {
         ...session,
-        update(inputs) {
+        update(inputs, props) {
           if (stopped) return;
           // A new input revision invalidates completion dedupe, even
           // if the price snapshot has not changed.
           lastComplete = lastCompleteSnapshot = undefined;
-          session.update(inputs);
+          if (props === undefined) session.update(inputs);
+          else session.update(inputs, props);
         },
         stop() {
           if (stopped) return;
@@ -171,6 +181,57 @@ export function withConfirmedMtfRecompute(engine: ScriptingEngine, historyRevisi
           session.notifyBars(reason);
         },
       };
+    },
+  };
+}
+
+/**
+ * Opt-in persistent MTF execution using the pinned public streaming port.
+ * The worker sends only bars at/after its previously shipped tail. Older
+ * edits, truncation and a backfill require a full restart via 'complete'.
+ * Compare exact mutable OHLCV snapshots; do not infer correction safety
+ * from a provider hint alone. Existing confirmed-only scripts stay static.
+ */
+function revisionSafeLiveSession(req: ExecutionRequest, session: ExecutionSession): ExecutionSession {
+  const revisions = new BarRevisionIndex(VELA_MAX_HISTORY, true);
+  const barsNow = () => req.getBars?.() ?? req.bars;
+  revisions.capture(barsNow());
+  let pendingBackfill = req.historyState === 'backfill';
+  let stopped = false;
+  return {
+    ...session,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      revisions.clear();
+      session.stop();
+    },
+    update(inputs, props) {
+      if (stopped) return;
+      if (props === undefined) session.update(inputs);
+      else session.update(inputs, props);
+    },
+    setVisibleRange(range) {
+      if (!stopped) session.setVisibleRange(range);
+    },
+    notifyBars(reason) {
+      if (stopped) return;
+      if (reason === 'backfill') {
+        pendingBackfill = true;
+        return;
+      }
+      if (pendingBackfill && reason !== 'complete') return;
+      const bars = barsNow();
+      const oldCount = revisions.length;
+      const prefix = revisions.prefix(bars);
+      const changed = prefix !== bars.length || oldCount !== bars.length;
+      // A bounded index overflow cannot prove tail-only changes.
+      const restart = pendingBackfill || bars.length > VELA_MAX_HISTORY ||
+        (changed && (oldCount === 0 || bars.length < oldCount || prefix < oldCount - 1));
+      if (!changed && !restart) return;
+      revisions.capture(bars, prefix);
+      pendingBackfill = false;
+      session.notifyBars(restart ? 'complete' : undefined);
     },
   };
 }
