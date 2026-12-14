@@ -123,3 +123,43 @@ func TestVerifiedOmissionRejectsChangedSourcePartition(t *testing.T) {
 		t.Fatal("externally changed source authorized omission")
 	}
 }
+
+func TestCanonicalProofIndependentInstrumentProgress(t *testing.T) {
+	store, day, _ := omissionFixture(t)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) == 0 {
+		t.Fatalf("missing fixture source: %v", err)
+	}
+	locked := store.omission.proofState(derivedFixtureID)
+	var other string
+	for _, id := range []string{"NSE:BANKNIFTY", "BSE:SENSEX", "QNEXT:BANKNIFTY-SYN", "NSE:FINNIFTY"} {
+		if store.omission.proofState(id) != locked {
+			other = id
+			break
+		}
+	}
+	if other == "" {
+		t.Fatal("fixture requires an independent shard")
+	}
+	store.omission.ids[other] = true
+	bar := source[0]
+	bar.InstrumentID = other
+	locked.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- store.AppendBar(bar) }()
+	select {
+	case err := <-done:
+		locked.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		locked.mu.Unlock()
+		<-done
+		t.Fatal("independent instrument waited for unrelated proof lock")
+	}
+	got, err := store.LoadDay(other, "1m", day)
+	if err != nil || len(got) != 1 || got[0].Close != bar.Close {
+		t.Fatalf("independent durable write mismatch: %+v %v", got, err)
+	}
+}
