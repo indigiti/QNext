@@ -468,6 +468,8 @@ export interface BackendPerformanceReport {
   counter_deltas?: Record<string, number | null>;
   persistence?: Record<string, number | null>;
   capture?: Record<string, number | null>;
+  process_resources?: Record<string, number | null>;
+  storage_runtime?: Record<string, number | boolean | null>;
   warnings?: string[];
   notes?: string[];
 }
