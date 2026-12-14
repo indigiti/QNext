@@ -377,6 +377,14 @@ func main() {
 	var capturedFlow orderflow.Recent
 	volumeLedger.SetObserver(capturedFlow.ObserveProxy)
 	streamHandler := stream.NewWebSocketHandler(broker).(*stream.WebSocketHandler)
+	streamTimeframes := make(map[string]bool, len(chartTimeframes))
+	for _, timeframe := range chartTimeframes {
+		streamTimeframes[timeframe] = true
+	}
+	streamHandler.AllowSubscription = func(id, timeframe string) bool {
+		instrument, ok := registry.Instrument(id)
+		return ok && instrument.Visible && instrument.ID == id && streamTimeframes[timeframe]
+	}
 	go streamHandler.RunCloseClock(ctx)
 	// Keep persistence opt-in until staging certifies durable canonical
 	// source parity. Retain the read cutover on rollback to fill mixed days.
