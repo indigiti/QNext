@@ -32,6 +32,15 @@ type closedRangeCache struct {
 	count   int
 }
 
+// The persistent 1s index only accepts ordinary physical partitions.
+// Keep this contract separate from the dependency-aware range identity.
+func ordinaryClosedIdentity(path string) (derivedSourceIdentity, bool) {
+	if _, err := os.Lstat(path + ".ref"); !os.IsNotExist(err) {
+		return derivedSourceIdentity{}, false
+	}
+	return derivedSourceFiles(path)
+}
+
 type closedRangeIdentity struct {
 	target derivedSourceIdentity
 	source derivedSourceIdentity
