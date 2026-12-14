@@ -4,7 +4,7 @@ QNext supports file-backed Pine Script v6 custom indicators and strategies in th
 
 ## Runtime
 
-The workspace registers `@luxalgo/vela-pinets@0.2.13` with Vela `0.7.7` using `PineWorkerEngine`. Pine source therefore executes off the browser UI thread while consuming the same canonical QNext bars used by native indicators.
+The workspace registers `@luxalgo/vela-pinets@0.3.4` with Vela `0.10.14` using `PineWorkerEngine`. Pine source therefore executes off the browser UI thread while consuming the same canonical QNext bars used by native indicators.
 
 The runtime stack is:
 
@@ -69,3 +69,26 @@ nor guarantee non-repainting semantics for developing HTF candles. Compare
 closed-bar plots with identical input settings, warm-up history, and OHLCV
 revisions before declaring refresh parity. The live deployed Pine script is
 admin-managed and may require its own confirmed-HTF expression correction.
+
+
+## Coordinated acceptance gates
+
+The packaged browser lab exercises both worker (production default) and
+main-thread (diagnostic) Pine execution against deterministic confirmed 5m
+secondary data on a 1m primary chart. Compare 100 finite HTF and EMA
+points before and after a changed secondary fixture in separate browser
+contexts. This is historical packaged-runtime evidence, not proof of
+persistent live-worker correction delivery or renderer-level deltas.
+
+The host-local chart acceptance probe accepts repeated `--derived`
+arguments for 10s, 15s, 30s, 45s, 2m, 3m, 5m, 10m, 15m and 30m. It
+checks whole session-relative buckets and canonical OHLCV rollup parity.
+An interval with no whole bucket in the declared 2–30m window is
+INCONCLUSIVE. It does not certify archive restore, production latency,
+disk savings, or authorize storage retirement. Keep independent storage
+and recovery gates intact.
+
+Direct exchange/provider directory management routes to the existing
+symbol workspace and feed editor. Candidate providers without supported
+adapters remain candidates. No entitlement or live availability claim
+follows from saved configuration.

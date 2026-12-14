@@ -63,6 +63,7 @@ export function installMarketDirectory(grid: HTMLElement): void {
     else if (button.id === 'universal-prev') {page = Math.max(0,page-1); renderDirectory();}
     else if (button.id === 'universal-next') {page++; renderDirectory();}
     else if (button.id === 'directory-open-okx' || button.dataset.directoryRoute === 'direct-editor') {
+      if (tab !== 'symbols') document.querySelector<HTMLButtonElement>('[data-ops-nav="symbols"]')?.click();
       const editor = section.querySelector<HTMLDetailsElement>('.direct-feed-editor');
       if (editor) {editor.open = true; editor.scrollIntoView({block: 'nearest'});}
     } else if (button.id === 'directory-open-india' || button.dataset.directoryRoute === 'minute-editor') {
