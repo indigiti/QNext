@@ -39,7 +39,10 @@ final class Auth
 
     public function replaceToken(string $token, string $reason = 'token_rotation'): void
     {
-        $this->writeToken($token, true, $reason);
+        AtomicFile::withLock($this->authPath, function () use ($token, $reason): array {
+            $this->writeToken($token, true, $reason);
+            return [];
+        });
     }
 
     public function authorized(?string $providedToken): bool
@@ -110,6 +113,11 @@ final class Auth
 
     public function generateRecoveryCode(): array
     {
+        return AtomicFile::withLock($this->authPath, fn (): array => $this->generateRecoveryCodeLocked());
+    }
+
+    private function generateRecoveryCodeLocked(): array
+    {
         if (!$this->initialized()) {
             throw new RuntimeException('admin authentication is not initialized');
         }
@@ -147,6 +155,15 @@ final class Auth
             return false;
         }
 
+        // Validate and consume the one-time code under the same mutation lock.
+        $result = AtomicFile::withLock($this->authPath, function () use ($recoveryCode, $newToken): array {
+            return ['recovered' => $this->recoverWithCodeLocked($recoveryCode, $newToken)];
+        });
+        return $result['recovered'];
+    }
+
+    private function recoverWithCodeLocked(string $recoveryCode, string $newToken): bool
+    {
         $payload = $this->persistedPayload();
         $expected = is_array($payload) ? ($payload['recovery_sha256'] ?? null) : null;
         if (!is_string($expected) || preg_match('/^[a-f0-9]{64}$/', $expected) !== 1) {
@@ -161,6 +178,14 @@ final class Auth
     }
 
     public function revokeRecoveryCode(): void
+    {
+        AtomicFile::withLock($this->authPath, function (): array {
+            $this->revokeRecoveryCodeLocked();
+            return [];
+        });
+    }
+
+    private function revokeRecoveryCodeLocked(): void
     {
         $payload = $this->persistedPayload();
         if (!is_array($payload)) {
