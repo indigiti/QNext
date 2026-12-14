@@ -1,7 +1,7 @@
 import { OpsAPI, type FeedStatusBody } from './api';
 import { installDirectFeedEditor } from './direct-feed-editor';
 import { installInstrumentSearch } from './instrument-search';
-import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, type DirectoryRow } from './universal-catalog';
+import { exchangeCandidates, providerCandidates, filterRows, mergeDirectory, marketScopeFor, configuredSymbolRows, directDirectoryEvidence, registeredSymbolRoute, type DirectoryRow } from './universal-catalog';
 
 type Tab = 'exchanges' | 'providers' | 'symbols';
 type RegisteredSymbol = { instrument_id: string; ticker?: string; symbol?: string; exchange?: string; asset_class?: string; type?: string; data_mode?: string; synthetic?: boolean };
@@ -189,13 +189,15 @@ export async function refreshMarketDirectory(force = false): Promise<void> {
       rows.exchanges = mergeDirectory(rows.exchanges, [{name: 'OKX', family: 'Crypto API', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
       rows.providers = mergeDirectory(rows.providers, [{name: 'OKX', family: 'Data provider', detail: 'Direct feed controls available', state: 'Configured', route: 'market', scope: 'other'}]);
     }
+    const directIDs = new Set([
+      ...(feed.status === 'fulfilled' && feed.value.ok ? feed.value.body.direct_feeds?.feeds ?? [] : []).map(item => item.spec.instrument_id),
+      ...(direct.status === 'fulfilled' ? direct.value?.feeds ?? [] : []).map(item => item.instrument_id),
+    ]);
     if (symbols.status === 'fulfilled') rows.symbols = symbols.value.map(symbol => ({
       name: symbol.instrument_id, family: symbol.exchange || symbol.instrument_id.split(':')[0] || 'Unknown',
       detail: [symbol.ticker ?? symbol.symbol, symbol.data_mode, symbol.asset_class ?? symbol.type].filter(Boolean).join(' · ') || 'Market Core registry',
       state: 'Registered',
-      route: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode) === 'nse-minute' ? 'minute-editor' :
-        (symbol.instrument_id.startsWith('BITUNIX:') || (symbol.instrument_id.startsWith('OKX:') && !['OKX:XAUUSD-XPERP','OKX:XAU-USDT-SWAP'].includes(symbol.instrument_id))) ? 'direct-editor' : 'market',
-      scope: marketScopeFor(symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode),
+      ...registeredSymbolRoute(symbol.instrument_id, symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode, directIDs),
     }));
     if (includeSettings) {
       rows.symbols = configuredSymbolRows(rows.symbols, direct.status === 'fulfilled' ? direct.value : undefined, minute.status === 'fulfilled' ? minute.value : undefined);
