@@ -148,7 +148,8 @@ func buildLiveDependency(target domain.Bar, children []domain.Bar) (CanonicalDep
 	if err != nil || got != want {
 		return CanonicalDependency{}, errors.New("frozen live dependency parity mismatch")
 	}
-	sourceHash, err := liveSourceDigest(children)
+	// The exact normalized children were already produced for reconstruction.
+	sourceHash, err := HistoryBarsDigest(normalized)
 	if err != nil {
 		return CanonicalDependency{}, err
 	}
