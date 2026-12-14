@@ -199,6 +199,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			return research.NewResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
+			if optionalLane != nil {
+				optionalLane.ResetLiveState()
+			}
 			log.Printf("shared SYN+ research recovering: %v", err)
 		}); err != nil && ctx.Err() == nil {
 			log.Printf("shared SYN+ supervisor stopped: %v", err)
