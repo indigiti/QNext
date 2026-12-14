@@ -815,13 +815,8 @@ func runMarket(
 		return err
 	}
 
-	// Preview only: the shared Indian cash/SYN pipeline keeps 10s/45s
-	// disk persistence. SYN+ recovery and direct feeds are unchanged.
-	if os.Getenv("QNEXT_CANONICAL_SECOND_ROLLUP_PREVIEW") == "1" {
-		if err := canonicalPipeline.EnableCanonicalSecondRollups(); err != nil {
-			return err
-		}
-	}
+	// All shared pipeline writers now use canonical 5s for 10s/45s.
+	// Physical write omission remains separately proof-gated.
 
 	subscriptions, err := upstox.NewSubscriptionState(
 		"qnext-market-core",
