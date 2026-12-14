@@ -1,9 +1,9 @@
 import type { DirectCatalog, DirectFeedConfig, OpsAPI } from './api';
 
-export function availableDirectSymbols(catalog: DirectCatalog, config: DirectFeedConfig, query: string) {
+export function availableDirectSymbols(catalog: DirectCatalog, config: DirectFeedConfig, query: string, adapter = '') {
   const used = new Set(config.feeds.map(feed => feed.instrument_id));
   const q = query.trim().toUpperCase();
-  return catalog.instruments.filter(row => !used.has(row.instrument_id) && row.instrument_id.includes(q)).slice(0, 50);
+  return catalog.instruments.filter(row => !used.has(row.instrument_id) && row.instrument_id.includes(q) && (!adapter || (row.adapter ?? catalog.adapter) === adapter)).slice(0, 50);
 }
 
 export function addDirectSymbol(config: DirectFeedConfig, catalog: DirectCatalog, id: string): DirectFeedConfig {
@@ -16,9 +16,9 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   const panel = document.createElement('details');
   panel.className = 'direct-feed-editor';
   panel.innerHTML = `
-    <summary>Direct feeds — manage OKX and Bitunix</summary>
-    <p class="muted">5s / 1m protected. 1s optional. Bitunix staging pairs require verification at restart; no 5s backfill. Save, then restart. History retained.</p>
-    <div class="universal-filters"><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Contracts / staging candidates <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
+    <summary>Direct feeds — provider configuration</summary>
+    <p class="muted">5s / 1m protected. 1s optional. Historical repair capabilities depend on the adapter. Staging candidates require verification at restart. Save, then restart. History retained.</p>
+    <div class="universal-filters"><label>Provider <select data-direct="adapter"><option value="">All providers</option></select></label><label>Find contract <input type="search" placeholder="BTC, ETH…" data-direct="search"></label><label>Contracts / staging candidates <select data-direct="catalog" multiple size="5" aria-label="Select one or more discovered contracts"></select></label><button type="button" data-direct="add">Add selected</button></div>
     <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Symbol</th><th>Desired enabled</th><th>Recent data</th><th>1s</th><th>Remove config</th></tr></thead><tbody data-direct="rows"></tbody></table></div>
     <div class="universal-tabs"><button type="button" data-direct="on">Enable all</button><button type="button" data-direct="off">Disable all</button><button type="button" data-direct="save">Save settings</button><button type="button" data-direct="reload" class="secondary">Reload</button></div>
     <p data-direct="status" role="status" class="muted">Open to load settings.</p>`;
@@ -31,14 +31,17 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
   const status = (message: string) => {get('status').textContent = message;};
   const select = get<HTMLSelectElement>('catalog');
   const search = get<HTMLInputElement>('search');
+  const adapter = get<HTMLSelectElement>('adapter');
   function render(): void {
     const previous = new Set(Array.from(select.selectedOptions, option => option.value));
-    const results = config && catalog ? availableDirectSymbols(catalog, config, search.value) : [];
-    select.replaceChildren(...results.map(row => new Option(row.instrument_id + (row.candidate ? ' · staging' : ''), row.instrument_id)));
+    const results = config && catalog ? availableDirectSymbols(catalog, config, search.value, adapter.value) : [];
+    select.replaceChildren(...results.map(row => new Option(row.instrument_id + (row.candidate ? ' · staging' : '') +
+      (row.history_timeframes?.length ? ' · repair ' + row.history_timeframes.join('/') : ''), row.instrument_id)));
     for (const option of Array.from(select.options)) option.selected = previous.has(option.value);
     if (!select.selectedOptions.length && select.options.length) select.options[0].selected = true;
     select.disabled = busy || !results.length;
     search.disabled = busy || !catalog;
+    adapter.disabled = busy || !catalog;
     get<HTMLButtonElement>('add').disabled = busy || !config || !results.length || config.feeds.length >= config.max_feeds;
     for (const name of ['on','off','save','reload']) get<HTMLButtonElement>(name).disabled = busy || (name !== 'reload' && (!config || (name === 'save' ? !dirty : !config.feeds.length)));
     const fragment = document.createDocumentFragment();
@@ -82,17 +85,26 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
         }
       }
       config = settings.status === 'fulfilled' ? settings.value : undefined;
-      const discovered: DirectCatalog = discovery.status === 'fulfilled' ? discovery.value : {adapter:'okx-linear-swap',discovered_at:'',instruments:[]};
-      catalog = {...discovered,instruments:[...discovered.instruments,...['BTCUSDT','ETHUSDT'].map(key=>({
-        adapter:'bitunix-perpetual' as const,instrument_id:'BITUNIX:'+key,provider_key:key,candidate:true
-      }))]};
+      catalog = discovery.status === 'fulfilled' ? discovery.value : undefined;
+      const priorAdapter = adapter.value;
+      const adapterNames = new Map<string, string>();
+      for (const provider of catalog?.providers ?? []) adapterNames.set(provider.adapter, provider.exchange + ' · ' + provider.state);
+      for (const row of catalog?.instruments ?? []) {
+        const name = row.adapter ?? catalog!.adapter;
+        if (!adapterNames.has(name)) adapterNames.set(name, name);
+      }
+      adapter.replaceChildren(new Option('All providers', ''), ...Array.from(adapterNames, ([value, label]) => new Option(label, value)));
+      if (adapterNames.has(priorAdapter)) adapter.value = priorAdapter;
       dirty = false; loaded = true;
+      const evidence = catalog?.providers?.map(p => p.exchange + ': ' + p.state + ' (' + p.count + ')').join(' · ') ??
+        (catalog ? catalog.instruments.length + ' catalog entries' : 'Provider discovery unavailable');
       status(!config ? 'Configuration unavailable or externally managed.' :
-        config.feeds.length + '/' + config.max_feeds + ' configured · ' + (discovery.status === 'fulfilled' ? discovered.instruments.length + ' discovered OKX' : 'OKX discovery unavailable') + ' · 2 Bitunix staging pairs');
+        config.feeds.length + '/' + config.max_feeds + ' configured · ' + evidence);
     } finally {busy = false; render();}
   }
   panel.addEventListener('toggle', () => {if (panel.open && !loaded) void load();});
   search.oninput = render;
+  adapter.onchange = render;
   get('reload').onclick = () => void load();
   get('add').onclick = () => {
     if (!config || !catalog) return;
