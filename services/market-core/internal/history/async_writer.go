@@ -238,12 +238,15 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 	// A successful submission in independent mode survives loss of the
 	// primary disk and process. A full/failed journal never acknowledges.
 	if w.store.admission != nil {
+		// Only this submitter can fill the queue while submitMu is held;
+		// the worker can only drain it. Reserve room before journal fsync.
+		// Never acknowledge a durable record and then block behind primary
+		// replay. A full queue is an explicit, unadmitted failure.
+		if len(w.queue) == cap(w.queue) {
+			return w.recordAdmissionError(errors.New("independent history admission queue full"))
+		}
 		if err := w.store.admission.Admit(bar); err != nil {
-			w.errors.Add(1)
-			w.errMu.Lock()
-			w.admissionError = err.Error()
-			w.errMu.Unlock()
-			return err
+			return w.recordAdmissionError(err)
 		}
 		w.errMu.Lock()
 		w.admissionError = ""
@@ -381,6 +384,14 @@ func (w *AsyncWriter) persist(request persistRequest) {
 		w.recordWriteSuccess(1)
 		return
 	}
+}
+
+func (w *AsyncWriter) recordAdmissionError(err error) error {
+	w.errors.Add(1)
+	w.errMu.Lock()
+	w.admissionError = err.Error()
+	w.errMu.Unlock()
+	return err
 }
 
 func (w *AsyncWriter) recordWriteSuccess(count uint64) {
