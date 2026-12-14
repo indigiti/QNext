@@ -768,4 +768,18 @@ try {
 expect($rejected && $flatController->minuteWatchlist() === $savedMinute, 'non-boolean symbol state rejected');
 $offMinute = $flatController->saveMinuteWatchlist(['expected_version' => $savedMinute['version'], 'enabled' => false, 'symbols' => [$stock]]);
 expect($offMinute['enabled'] === false && $offMinute['symbols'] === [$stock], 'disable preserves watchlist');
+$offlineCatalog = \QNext\Ops\DirectFeedConfig::catalog(null);
+expect($offlineCatalog['discovery_status'] === 'unavailable', 'provider outage must be visible');
+expect(count($offlineCatalog['instruments']) === 2 && $offlineCatalog['instruments'][0]['candidate'] === true, 'staging candidates remain labelled during outage');
+$onlineCatalog = \QNext\Ops\DirectFeedConfig::catalog([
+    'adapter' => 'okx-linear-swap', 'discovered_at' => 'fixture',
+    'instruments' => [
+        ['instrument_id' => 'OKX:BTC-USDT-SWAP', 'provider_key' => 'BTC-USDT-SWAP'],
+        ['instrument_id' => 'OKX:BTC-USDT-SWAP', 'provider_key' => 'BTC-USDT-SWAP'],
+        ['instrument_id' => 'OKX:XAU-USDT-SWAP', 'provider_key' => 'XAU-USDT-SWAP'],
+        ['instrument_id' => 'BITUNIX:UNKNOWN', 'provider_key' => 'ETH-USDT-SWAP'],
+    ],
+]);
+expect($onlineCatalog['discovery_status'] === 'available' && count($onlineCatalog['instruments']) === 3, 'catalog validates and deduplicates discovered contracts');
+expect($onlineCatalog['instruments'][0]['adapter'] === 'okx-linear-swap' && !$onlineCatalog['instruments'][0]['candidate'], 'discovered contract has explicit adapter evidence');
 echo "QNext Ops API smoke: PASS\n";
