@@ -14,6 +14,14 @@ function expect_session(bool $condition, string $message): void
     }
 }
 
+if (($argv[1] ?? '') === '--recovery-race') {
+    $worker = new Auth($argv[2]);
+    // Start both attempts together; fixtures contain no production secrets.
+    fgets(STDIN);
+    echo $worker->recoverWithCode($argv[3], $argv[4]) ? "won\n" : "lost\n";
+    exit(0);
+}
+
 $root = sys_get_temp_dir() . '/qnext-auth-session-' . bin2hex(random_bytes(4));
 mkdir($root, 0750, true);
 $authPath = $root . '/ops-auth.json';
@@ -98,5 +106,34 @@ expect_session(
     !$other->authorizedSession($legacySession, $issuedAt + 60),
     'session must be bound to current private auth material',
 );
+
+// Concurrent callers must not both consume a single recovery credential.
+$raceCode = $auth->generateRecoveryCode()['code'];
+$workers = [];
+foreach (['race-token-first-0123456789', 'race-token-second-0123456789'] as $candidate) {
+    $process = proc_open([PHP_BINARY, __FILE__, '--recovery-race', $authPath, $raceCode, $candidate],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    expect_session(is_resource($process), 'could not start recovery race fixture');
+    $workers[] = [$process, $pipes, $candidate];
+}
+foreach ($workers as [$process, $pipes]) {
+    fwrite($pipes[0], "start\n");
+    fclose($pipes[0]);
+}
+$winners = [];
+foreach ($workers as [$process, $pipes, $candidate]) {
+    $result = trim(stream_get_contents($pipes[1]));
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    expect_session(proc_close($process) === 0 && $errors === '', 'recovery worker failed: ' . $errors);
+    expect_session(in_array($result, ['won', 'lost'], true), 'unexpected worker result');
+    if ($result === 'won') {
+        $winners[] = $candidate;
+    }
+}
+expect_session(count($winners) === 1, 'one-time recovery code must have exactly one winner');
+expect_session($auth->authorized($winners[0]), 'winning credential must remain active');
+expect_session(!$auth->recoveryConfigured(), 'racing recovery must consume the code');
 
 echo "QNext Ops auth session + recovery: PASS\n";
