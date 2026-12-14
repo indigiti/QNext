@@ -187,8 +187,13 @@ function render(): void {
     canonicalActive === true ? 'Canonical active · ' + (selectedSynthetic?.recovery_snapshots ?? 0) + ' replayed snapshots' :
       selectedSynthetic?.canonical_activation_blocker ? 'Legacy retained · ' + selectedSynthetic.canonical_activation_blocker :
         canonicalActive === false ? 'Legacy active' : 'Not reported');
-  set('flow-research-writes', r?.parallel_boundary_writes === true ? 'Parallel durable writes active' :
-    r?.parallel_boundary_writes === false ? 'Serial durable writes active' : 'Not reported');
+  const optional = r?.optional_recording_lane;
+  set('flow-research-writes', optional?.failed ? 'Optional recorder HALTED · ' + (optional.discarded ?? 0) + ' discarded' :
+    optional?.closed ? 'Optional recorder stopped' :
+    optional && r?.optional_recording_active === true ? 'Optional FIFO active · ' + (optional.queued ?? 0) + '/' + (optional.capacity ?? '—') + ' queued' :
+    r?.optional_recording_active === false ? 'Optional recording off' :
+    r?.parallel_boundary_writes === true ? 'Parallel recording reported; isolation unverified' :
+    r?.parallel_boundary_writes === false ? 'Serial recording reported' : 'Not reported');
   const expiry = selectedSynthetic?.expiry;
   const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
   const sourceClose = isSynthetic
