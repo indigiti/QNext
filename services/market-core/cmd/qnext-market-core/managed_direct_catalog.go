@@ -9,8 +9,11 @@ import (
 )
 
 type managedCatalogInstrument struct {
-	Adapter string `json:"adapter"`
-	okx.CatalogInstrument
+	Adapter           string   `json:"adapter"`
+	InstrumentID      string   `json:"instrument_id"`
+	ProviderKey       string   `json:"provider_key"`
+	Base              string   `json:"base,omitempty"`
+	ContractSize      float64  `json:"contract_size,omitempty"`
 	Candidate         bool     `json:"candidate,omitempty"`
 	HistoryTimeframes []string `json:"history_timeframes"`
 }
@@ -40,14 +43,15 @@ func managedDirectCatalog(listOKX func(context.Context) (any, error)) func(conte
 					providers[0].State, providers[0].Count = "DISCOVERED", len(instruments)
 					for _, row := range instruments {
 						rows = append(rows, managedCatalogInstrument{Adapter: "okx-linear-swap",
-							CatalogInstrument: row, HistoryTimeframes: []string{"5s", "1m"}})
+							InstrumentID: row.InstrumentID, ProviderKey: row.ProviderKey, Base: row.Base, ContractSize: row.ContractSize,
+							HistoryTimeframes: []string{"5s", "1m"}})
 					}
 				}
 			}
 		}
 		for _, key := range bitunix.StagingSymbols() {
 			rows = append(rows, managedCatalogInstrument{Adapter: "bitunix-perpetual", Candidate: true,
-				CatalogInstrument: okx.CatalogInstrument{InstrumentID: "BITUNIX:" + key, ProviderKey: key},
+				InstrumentID: "BITUNIX:" + key, ProviderKey: key,
 				HistoryTimeframes: []string{"1m"}})
 			providers[1].Count++
 		}
