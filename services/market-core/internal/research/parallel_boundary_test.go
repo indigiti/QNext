@@ -9,7 +9,8 @@ import (
 )
 
 func TestParallelBoundaryPreservesDurableResearchRecords(t *testing.T) {
-	roots := []string{t.TempDir(), t.TempDir()}
+	t.Setenv("QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS", "1s+15s")
+	roots := []string{t.TempDir(), t.TempDir(), t.TempDir()}
 	plan := testPlan()
 	addContractPair(&plan, "p", 25000, plan.CurrentExpiry)
 	at := time.Date(2026, 9, 28, 4, 0, 0, 0, time.UTC)
@@ -25,8 +26,12 @@ func TestParallelBoundaryPreservesDurableResearchRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		hub := NewResearchStateHub(options, plus)
+		var lane *OptionalResearchLane
 		if i == 1 {
 			hub = NewParallelResearchStateHub(options, plus)
+		} else if i == 2 {
+			lane = NewOptionalResearchLane(options)
+			hub = NewResearchStateHub(plus, lane)
 		}
 		for tick := 0; tick <= 16; tick++ {
 			when := at.Add(time.Duration(tick) * time.Second)
@@ -34,7 +39,11 @@ func TestParallelBoundaryPreservesDurableResearchRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := options.Close(); err != nil {
+		if lane != nil {
+			if err := lane.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := options.Close(); err != nil {
 			t.Fatal(err)
 		}
 		if err := plus.Close(); err != nil {
@@ -47,12 +56,14 @@ func TestParallelBoundaryPreservesDurableResearchRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := os.ReadFile(filepath.Join(roots[1], path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("parallel boundary changed durable %s records", dataset)
+		for i, root := range roots[1:] {
+			got, err := os.ReadFile(filepath.Join(root, path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("research lane %d changed durable %s records", i+1, dataset)
+			}
 		}
 	}
 }
