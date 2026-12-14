@@ -19,6 +19,7 @@ import {
   type PreparedScript,
   type ScriptingEngine,
 } from '@luxalgo/vela/plugin';
+import { BarRevisionIndex } from './bar-revision-index';
 
 export interface AdaptiveEmaDefaults {
   priceSource: string;
@@ -397,10 +398,10 @@ function calculateAdaptiveEmaSuffix(
 const MAX_ADAPTIVE_CACHE_BARS = 12_000;
 export function createAdaptiveEmaCalculator() {
   let previous: AdaptiveEmaCalculation | undefined;
-  let priorBars: number[] = [];
+  const revisions = new BarRevisionIndex(MAX_ADAPTIVE_CACHE_BARS);
   let priorSettings: AdaptiveEmaDefaults | undefined;
   let unchangedPrefix = 0;
-  const clear = () => { previous = undefined; priorBars = []; priorSettings = undefined; unchangedPrefix = 0; };
+  const clear = () => { previous = undefined; revisions.clear(); priorSettings = undefined; unchangedPrefix = 0; };
   return {
     clear,
     get unchangedPrefix() { return unchangedPrefix; },
@@ -420,17 +421,8 @@ export function createAdaptiveEmaCalculator() {
         settings.atrMultiplier === priorSettings.atrMultiplier;
       let start = 0;
       if (previous && sameMath) {
-        const limit = Math.min(bars.length, priorBars.length / 5);
-        while (start < limit) {
-          const bar = bars[start]!, offset = start * 5;
-          if (!Object.is(bar.time, priorBars[offset]) ||
-              !Object.is(bar.open, priorBars[offset + 1]) ||
-              !Object.is(bar.high, priorBars[offset + 2]) ||
-              !Object.is(bar.low, priorBars[offset + 3]) ||
-              !Object.is(bar.close, priorBars[offset + 4])) break;
-          start++;
-        }
-        if (start === bars.length && priorBars.length === bars.length * 5) {
+        start = revisions.prefix(bars);
+        if (start === bars.length && revisions.length === bars.length) {
           if (sameThresholds) {
             unchangedPrefix = bars.length;
             return previous;
@@ -446,11 +438,7 @@ export function createAdaptiveEmaCalculator() {
       if (!sameThresholds || !sameMath) start = 0;
       unchangedPrefix = start;
       const next = calculateAdaptiveEmaSuffix(bars, settings, start, previous);
-      priorBars.length = start * 5;
-      for (let i = start; i < bars.length; i++) {
-        const bar = bars[i]!;
-        priorBars.push(bar.time, bar.open, bar.high, bar.low, bar.close);
-      }
+      revisions.capture(bars, start);
       previous = next;
       if (!sameMath || !sameThresholds) priorSettings = {...settings};
       return next;
