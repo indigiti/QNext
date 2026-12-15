@@ -1,5 +1,6 @@
 import { normalizeCatalog, resolveCatalogInstrument, type CatalogInstrument } from './symbol-catalog';
 import { liveWSSDispatchLatency, observeNextFrameOpportunity } from './live-latency';
+import { recordBrowserReceipt } from '../../shared/browser-receipt';
 
 import {
   CORE_GROUP_ID, CORE_GROUP_LABEL, OKX_GOLD_GROUP_ID, OKX_GOLD_GROUP_LABEL, NSE_MINUTE_GROUP_ID,
@@ -650,7 +651,9 @@ export class QNextProvider {
           return;
         }
         subscription.lastSeq = message.seq;
-        this.deliver(subscription, normalizeBar(message.bar));
+        const started = performance.now();
+        const bar = normalizeBar(message.bar);
+        this.deliver(subscription, bar, started);
         return;
       }
 
@@ -718,7 +721,7 @@ export class QNextProvider {
     }
   }
 
-  private deliver(subscription: SharedBarSubscription, bar: QNextBar): void {
+  private deliver(subscription: SharedBarSubscription, bar: QNextBar, receivedAt?: number): void {
     const latestTime = subscription.latestDeliveredTime;
     const revision = barRevision(bar);
     // Protect both the live tail and remembered historical corrections from
@@ -770,6 +773,7 @@ export class QNextProvider {
     for (const callback of subscription.callbacks) {
       callback(bar);
     }
+    if (receivedAt !== undefined && subscription.callbacks.size) recordBrowserReceipt(subscription.instrumentID, subscription.timeframe, bar.time, receivedAt);
   }
 
   private rememberHistoricalRevision(subscription: SharedBarSubscription, time: number, revision: number): void {
