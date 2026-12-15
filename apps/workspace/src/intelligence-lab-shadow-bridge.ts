@@ -29,6 +29,7 @@ interface ShadowTarget {
   feature_schema_version: string;
   horizon_bars: number;
   started_at_ms: number;
+  lifecycle_state?: 'SHADOW' | 'CERTIFIED';
 }
 
 type CanonicalBarFetcher = (
@@ -55,6 +56,14 @@ export function mountIntelligenceLabShadowBridge(
   let targetRefreshInFlight = false;
   let shadowInFlight = false;
   const lastQueued = loadLastQueued();
+  const advisory = document.createElement('aside');
+  advisory.hidden = true;
+  advisory.setAttribute('aria-label','Certified Intelligence advisory');
+  advisory.style.cssText='position:fixed;right:16px;bottom:72px;z-index:1000;max-width:300px;padding:10px;border:1px solid #64748b;border-radius:8px;background:#111827;color:#f1f5f9;font:12px system-ui';
+  document.body.append(advisory);
+  let lastAdvisoryFetch = 0;
+  const hideAdvisory = () => { advisory.hidden=true; advisory.textContent=''; };
+
 
   const refreshTargets = async () => {
     if (stopped || targetRefreshInFlight) return;
@@ -69,6 +78,7 @@ export function mountIntelligenceLabShadowBridge(
         },
       );
       if (response.status === 403) {
+        hideAdvisory();
         targets = [];
         return;
       }
@@ -93,19 +103,17 @@ export function mountIntelligenceLabShadowBridge(
     if (stopped || shadowInFlight) return;
     shadowInFlight = true;
     try {
-      if (targets.length === 0) return;
+      if (document.visibilityState !== 'visible' || targets.length === 0) { hideAdvisory(); return; }
 
       const active = activeMarket(workspace.getState());
-      if (!active) return;
+      if (!active) { hideAdvisory(); return; }
       const instrumentID = await resolveInstrumentID(active.symbol);
       const matching = targets.filter(
         (target) =>
           target.instrument_id === instrumentID &&
           target.timeframe === active.timeframe,
       );
-      if (matching.length === 0) {
-        return;
-      }
+      if (matching.length === 0) { hideAdvisory(); return; }
 
       const stepMs = timeframeMs(active.timeframe);
       const now = Date.now();
@@ -134,9 +142,10 @@ export function mountIntelligenceLabShadowBridge(
           latest.time >= target.started_at_ms - timeframeMs(active.timeframe) &&
           (lastQueued[target.experiment_id] ?? 0) < latest.time,
       );
-      if (pendingTargets.length === 0) {
-        return;
-      }
+      const advisoryTargets=matching.filter(target=>target.lifecycle_state==='CERTIFIED');
+      const readAdvisory=advisoryTargets.length>0 && now-lastAdvisoryFetch>=15000;
+      if (pendingTargets.length === 0 && !readAdvisory) return;
+
 
       let snapshot = await captureActiveChartLabSnapshot(
         workspace,
@@ -150,6 +159,26 @@ export function mountIntelligenceLabShadowBridge(
       );
       if (needsPineContract) {
         snapshot = await augmentPineIntelligenceContracts(snapshot, fetchBars);
+      }
+
+      if(readAdvisory) {
+        lastAdvisoryFetch=now;
+        hideAdvisory();
+        for(const target of advisoryTargets.slice(0,4)) {
+          if(snapshot.indicator_configuration_hash!==target.indicator_configuration_hash || snapshot.feature_schema_version!==target.feature_schema_version) continue;
+          const response=await fetch('/qnext/admin/api/index.php?route='+encodeURIComponent('/intelligence-lab/advisory/'+target.experiment_id),
+            {credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});
+          if(!response.ok) continue;
+          const data=await response.json(), item=data?.advisory;
+          const current=activeMarket(workspace.getState());
+          if(stopped || current?.symbol!==active.symbol || current.timeframe!==active.timeframe) break;
+          if(item?.instrument_id!==instrumentID || item.timeframe!==active.timeframe || item.indicator_configuration_hash!==snapshot.indicator_configuration_hash ||
+            item.feature_schema_version!==snapshot.feature_schema_version || !['BUY','SELL','NO_TRADE'].includes(item.decision) ||
+            !Number.isFinite(item.as_of_time_ms) || item.as_of_time_ms>now || now-item.as_of_time_ms>Math.max(stepMs*8,300000)) continue;
+          advisory.textContent='Certified Intelligence · '+item.decision+' · '+new Date(item.as_of_time_ms).toLocaleTimeString()+' · advisory only';
+          advisory.hidden=false;
+          break;
+        }
       }
 
       const rows = snapshot.feature_rows
@@ -176,6 +205,7 @@ export function mountIntelligenceLabShadowBridge(
             headers: {
               Accept: 'application/json',
               'Content-Type': 'application/json',
+              'X-QNext-Admin-Request': '1',
             },
             body: JSON.stringify({
               experimentId: target.experiment_id,
@@ -216,6 +246,7 @@ export function mountIntelligenceLabShadowBridge(
 
   return () => {
     stopped = true;
+    advisory.remove();
     if (targetRefreshTimer !== undefined) clearTimeout(targetRefreshTimer);
     if (shadowTimer !== undefined) clearTimeout(shadowTimer);
   };
