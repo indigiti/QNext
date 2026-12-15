@@ -422,3 +422,32 @@ it('reuses complete styled arrays on diagnostic-only revisions without hiding up
     expect(handlers.onError).not.toHaveBeenCalled();
   } finally {session.stop();}
 });
+
+
+it('uses live native capability and exact range tokens, revalidating historical corrections', async () => {
+  let revision=0;
+  const engine=new QNextIndicatorEngine(()=>revision);
+  expect(engine.capabilities.streaming).toBe(true);
+  const prepared=await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'range');
+  const bars=Array.from({length:100},(_,i)=>({time:(i+1)*5000,open:100,high:102,low:98,close:100}));
+  const handlers={onModel:vi.fn(),onError:vi.fn()};
+  const active=engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  const key=Symbol.for('qnext.renderer.range.v1');
+  try {
+    const first=handlers.onModel.mock.calls[0]![0];
+    bars.at(-1)!.close=101;
+    active.notifyBars();
+    const next=handlers.onModel.mock.calls.at(-1)![0];
+    expect(next[key].previous).toBe(first[key].token);
+    expect(next[key].from).toBe(bars.at(-1)!.time);
+    expect(next[key].to).toBe(bars.at(-1)!.time);
+    expect(first.series[0].points.at(-1).value).toBe(100);
+    bars[4]!.close=99;
+    revision++;
+    active.notifyBars();
+    const correction=handlers.onModel.mock.calls.at(-1)![0];
+    expect(correction[key].from).toBe(bars[4]!.time);
+    expect(correction.series[0].points.map((p:{value:number})=>p.value)).toEqual(calculateAdaptiveEma(bars,settings).ema);
+    expect(handlers.onError).not.toHaveBeenCalled();
+  } finally {active.stop();}
+});
