@@ -176,6 +176,10 @@ final class StoragePolicy
             && trim((string) @file_get_contents($marker, false, null, 0, 256)) === 'OPTION RECORDING OFF; CLOSED OPTION READERS AND WRITERS VERIFIED';
         $result['candle_compression'] = $this->readStatus('candle-compression.json');
         $result['candle_retirement'] = $this->readStatus('candle-retirement.json');
+        $result['candle_backup_ready'] = $this->separateBackupReady('candle-backup-root');
+        $retireMarker = $this->root . '/config/candle-retirement-enabled';
+        $result['candle_retirement_certified'] = !is_link(dirname($retireMarker)) && !is_link($retireMarker) && is_file($retireMarker)
+            && trim((string) @file_get_contents($retireMarker, false, null, 0, 128)) === 'CANDLE RETIREMENT READERS BACKUP AND ROLLBACK VERIFIED';
         $expiry = $this->root . '/config/candle-expiry-30d-enabled';
         $result['candle_expiry_configured'] = !is_link(dirname($expiry)) && !is_link($expiry) && is_file($expiry)
             && trim((string) @file_get_contents($expiry, false, null, 0, 128)) === '30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED';
@@ -191,7 +195,12 @@ final class StoragePolicy
     // independently verifies the backup device, each checksum and offline state.
     private function researchBackupReady(): bool
     {
-        $config = $this->root . '/config/research-backup-root';
+        return $this->separateBackupReady('research-backup-root');
+    }
+
+    private function separateBackupReady(string $name): bool
+    {
+        $config = $this->root . '/config/' . $name;
         if (is_link(dirname($config)) || is_link($config) || !is_file($config)) return false;
         $raw = @file_get_contents($config, false, null, 0, 4097);
         if ($raw === false || strlen($raw) > 4096) return false;
