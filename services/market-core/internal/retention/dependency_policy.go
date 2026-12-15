@@ -40,14 +40,17 @@ func DependencyCutover(root string) (bool, time.Time, error) {
 			return true, time.Time{}, errors.New("storage policy unreadable")
 		}
 		var policy struct {
-			Schema string `json:"schema"`
-			From   string `json:"canonical_dependency_from_utc"`
+			Schema string          `json:"schema"`
+			From   json.RawMessage `json:"canonical_dependency_from_utc"`
 		}
-		policy.From = "inherit"
 		if json.Unmarshal(raw, &policy) != nil || policy.Schema != "QNEXT.STORAGE.POLICY/1" {
 			return true, time.Time{}, errors.New("invalid storage policy")
 		}
-		value = policy.From
+		if len(policy.From) > 0 {
+			if string(policy.From) == "null" || json.Unmarshal(policy.From, &value) != nil {
+				return true, time.Time{}, errors.New("invalid canonical dependency policy")
+			}
+		}
 	} else if !os.IsNotExist(err) {
 		return true, time.Time{}, err
 	}
