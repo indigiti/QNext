@@ -336,7 +336,11 @@ export class QNextIndicatorEngine implements ScriptingEngine {
           warnings: [],
         };
 
-        handlers.onModel(model);
+        // ATR/diagnostic-only changes can update context without handing an
+        // identical geometry model to Vela again. Input edits and explicit
+        // completions still emit. The public port requires complete models
+        // when geometry actually changes.
+        if (!(skipUnchanged && allStyled && allPrices && allTimes)) handlers.onModel(model);
         emitted = result;
         rendered = {emaPoints, pricePoints, times, colors, barColors, colorCounts,
           upColor: settings.upColor, downColor: settings.downColor, colorBars: settings.colorBars};
