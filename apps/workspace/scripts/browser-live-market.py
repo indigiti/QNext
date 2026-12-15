@@ -32,7 +32,7 @@ def main():
                             page = browser.new_page(viewport={"width":1280,"height":900})
                             try:
                                 anchor = int(time.time()*1000)//step*step
-                                history, sockets, errors = [], [], []
+                                history, sockets, errors, requests, warnings = [], [], [], [], []
                                 def bar(at, close):
                                     return {"time":at,"open":close-1,"high":close+2,"low":close-3,
                                             "close":close,"volume":42,"final":True,"quality":"GOOD","revision":1}
@@ -41,6 +41,7 @@ def main():
                                     url = urlparse(route.request.url)
                                     name = url.path.rstrip("/").split("/")[-1]
                                     q = parse_qs(url.query)
+                                    requests.append((name, q))
                                     data = {}
                                     if name == "symbols": data = {"symbols":symbols}
                                     elif name == "timeframes": data = {"timeframes":["5s","1m"],"server_time_ms":int(time.time()*1000)}
@@ -64,8 +65,13 @@ def main():
                                         ws.send(json.dumps({"op":"subscribed","symbol":msg["symbol"],"timeframe":msg["timeframe"],"stream_id":stream,"seq":0}))
                                     ws.on_message(on_message)
                                 page.on("pageerror", lambda error: errors.append(str(error)))
-                                page.add_init_script("window.__QNEXT_CONFIG__="+json.dumps({"chartEngine":"vela","symbol":ident,"timeframe":frame}))
+                                page.on("console", lambda msg: warnings.append(msg.text) if msg.type in ("warning", "error") else None)
+                                # Vela native picker uses prefix:ticker, while the provider resolves
+                                # the canonical instrument ID for history and WebSocket requests.
+                                chart_symbol = ident.split(":")[0] + ":" + ticker
+                                page.add_init_script("window.__QNEXT_CONFIG__="+json.dumps({"chartEngine":"vela","symbol":chart_symbol,"timeframe":frame}))
                                 page.route("**/qnext/api/v1/**", api)
+                                page.route("**/qnext/admin/api/index.php?route=*", lambda route: route.fulfill(json={"targets": []}))
                                 page.route_web_socket("**/api/v1/stream*", on_socket)
                                 page.goto(f"http://127.0.0.1:{server.server_port}/qnext/")
                                 page.wait_for_function("Boolean(window.__QNEXT_WORKSPACE__?.chart) && [...document.querySelectorAll('#app canvas')].some(c=>c.width>100&&c.height>100)",timeout=30000)
@@ -75,7 +81,7 @@ def main():
                                     match = next((s for s in sockets if s[:2]==(ident,frame)),None)
                                     if match and (ident,frame) in history: break
                                     page.wait_for_timeout(100)
-                                assert match and (ident,frame) in history, (ident,frame,history,[s[:3] for s in sockets])
+                                assert match and (ident,frame) in history, (ident,frame,history,[s[:3] for s in sockets],requests[-20:],errors,warnings[-20:],page.evaluate("window.__QNEXT_WORKSPACE__.chart.market"))
                                 match[3].send(json.dumps({"op":"update","stream_id":match[2],"seq":1,"bar":bar(anchor,25124.56)}))
                                 page.wait_for_function("""([id,tf,at])=>{try{const r=JSON.parse(localStorage.getItem('qnext.browser-receipt.v1'));return r?.instrument_id===id&&r.timeframe===tf&&r.open_ms===at;}catch{return false}}""",
                                     arg=[ident,frame,anchor],timeout=15000)
