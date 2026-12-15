@@ -41,6 +41,21 @@ export class BarRevisionIndex {
     return limit;
   }
 
+  // The caller must establish that the prefix preceding index is unchanged.
+  // Exact tail comparison avoids allocating a second revision array.
+  matchesAt(bars: readonly RevisionBar[], index: number): boolean {
+    const bar = bars[index];
+    if (!bar || index < 0 || index >= this.count) return false;
+    const offset = index * this.stride;
+    return Object.is(bar.time, this.data[offset]) &&
+      Object.is(bar.open, this.data[offset + 1]) &&
+      Object.is(bar.high, this.data[offset + 2]) &&
+      Object.is(bar.low, this.data[offset + 3]) &&
+      Object.is(bar.close, this.data[offset + 4]) &&
+      (!this.includeVolume || ((bar.volume === undefined ? 0 : 1) === this.data[offset + 5] &&
+        Object.is(bar.volume ?? 0, this.data[offset + 6])));
+  }
+
   capture(bars: readonly RevisionBar[], prefix = 0, count = bars.length): void {
     if (count > this.maxBars) { this.clear(); return; }
     const start = Math.max(0, Math.min(prefix, count, this.count));
