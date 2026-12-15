@@ -1,0 +1,37 @@
+name: Inspect pinned Vela bundle contract
+on:
+  push:
+    branches: [feat/final-runtime-efficiency-and-retirement-evidence]
+    paths: ['.github/workflows/qnext-inspect-vela.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/workspace
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Inspect exact installed renderer and orchestrator
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const root='node_modules/@luxalgo/vela/dist';
+          for (const name of fs.readdirSync(root,{recursive:true})) {
+            if (!name.endsWith('.js')) continue;
+            const text=fs.readFileSync(path.join(root,name),'utf8');
+            for(const needle of ['function modelToValuePatch(', 'function applyPatch(', 'modelToValuePatch(model)', 'mountIndicator(model)', 'class NativeRenderer']) {
+              const index=text.indexOf(needle);
+              if(index>=0) console.log('VELA_CONTRACT '+JSON.stringify({name,needle,text:text.slice(Math.max(0,index-100),index+4000)}));
+            }
+          }
+          JS
