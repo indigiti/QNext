@@ -46,7 +46,7 @@ describe('stable overlay price-scale label policy', () => {
     const raw = model();
     expect(applyIndicatorPriceLabels(raw, true)).toBe(raw);
     expect(raw.series[1]!.display?.priceScale).toBe(false);
-    const pane = { ...raw, overlay: false, paneHint: undefined };
+    const pane: IndicatorModel = { ...raw, overlay: false, paneHint: 'new' };
     expect(applyIndicatorPriceLabels(pane, false)).toBe(pane);
   });
   it('guards initial and repeated models including a replacement session without changing other sinks', async () => {
