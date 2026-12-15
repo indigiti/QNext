@@ -180,7 +180,6 @@ async function bootstrapVela(timeframes: string[]) {
     registerVelaScreenAwakeAction, installVelaWheelZoomControl, registerVelaZoomSettings,
     registerIndicatorTemplates, registerVelaChartAlertAction, syncVelaChartAlertAction,
     velaChartAlerts, withChartAlertSwitch,
-    readIndicatorPriceLabels, registerIndicatorPriceLabelAction, withIndicatorPriceLabels,
   } = await import('./vela-runtime');
   const pineTrace = runtime.pineTrace === true || new URLSearchParams(window.location.search).get('pine_trace') === '1'
     ? new VelaSignalTrace()
@@ -217,8 +216,6 @@ async function bootstrapVela(timeframes: string[]) {
       if (!event.persisted) void clockCorrection.setServerTimeSource(null);
     }, {once:true});
   }
-  const indicatorPriceLabels = readIndicatorPriceLabels();
-  registerIndicatorPriceLabelAction(indicatorPriceLabels);
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
   if (!indicatorLabMode) registerVelaScreenAwakeAction(screenAwake);
@@ -252,8 +249,7 @@ async function bootstrapVela(timeframes: string[]) {
     engines: {
       qnext: () => {
         const engine = withChartAlertSwitch(new QNextIndicatorEngine(() => readScope.historyRevision), velaChartAlerts, indicatorLabMode);
-        const guarded = withIndicatorPriceLabels(engine, indicatorPriceLabels);
-        return profile ? profile.wrap(guarded, 'qnext') : guarded;
+        return profile ? profile.wrap(engine, 'qnext') : engine;
       },
       pine: () => {
         const mode = resolveQNextPineMode(runtime.pineEngine);
@@ -271,8 +267,7 @@ async function bootstrapVela(timeframes: string[]) {
             }),
           velaChartAlerts, indicatorLabMode,
         );
-        const guarded = withIndicatorPriceLabels(engine, indicatorPriceLabels);
-        return profile ? profile.wrap(guarded, 'pine') : guarded;
+        return profile ? profile.wrap(engine, 'pine') : engine;
       },
     },
     indicators: loadCustomIndicators,
@@ -280,7 +275,7 @@ async function bootstrapVela(timeframes: string[]) {
     topbar: {
       left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo'] : ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
       // Zoom action sits immediately before the Data Window / Object Tree buttons.
-      right: indicatorLabMode ? ['qnext.price-labels.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'] : ['qnext.price-labels.toggle', 'actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'],
+      right: indicatorLabMode ? ['qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'] : ['actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'],
     },
   });
 
