@@ -19,7 +19,7 @@ func TestResilienceAuthorityPlanKeepsUnmappedPrimaryMarkets(t *testing.T) {
 		ActiveMarkets: []string{"NIFTY", "SENSEX"},
 	}
 	cfg := resilience.Config{MaxStalenessMS: 5000, Instruments: []resilience.InstrumentMapping{
-		{InstrumentID: "NSE:NIFTY50", DhanProviderKey: "IDX_I|13", Recoverable: true},
+		{InstrumentID: "NSE:NIFTY50", DhanProviderKey: "IDX_I|13|INDEX", Recoverable: true},
 	}}
 	policy, recoverable, keys, err := resilienceAuthorityPlan(market, cfg)
 	if err != nil {
