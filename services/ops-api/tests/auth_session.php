@@ -148,4 +148,20 @@ $newSession = $bound->issueSessionForToken('bound-new-token-0123456789', $issued
 expect_session(is_string($newSession) && $bound->authorizedSession($newSession, $issuedAt + 1), 'new token must issue current session');
 expect_session($bound->issueSessionForToken('wrong-token-0123456789', $issuedAt) === null, 'wrong token must not issue session');
 
+// New long tokens must compare all bytes, not just bcrypt's first 72.
+$long = new Auth($root . '/long.json');
+$prefix = str_repeat('a', 72);
+$long->initialize($prefix . '-correct');
+expect_session($long->authorized($prefix . '-correct'), 'long credential should authorize');
+expect_session(!$long->authorized($prefix . '-wrong'), 'truncated credential alias accepted');
+expect_session(!$long->authorized(str_repeat('a', 513)), 'oversized credential accepted');
+
+$oldPath = $root . '/old-format.json';
+file_put_contents($oldPath, json_encode(['schema'=>'QNEXT.AUTH/2', 'token_hash'=>password_hash($token, PASSWORD_DEFAULT), 'legacy_disabled'=>true]));
+expect_session((new Auth($oldPath))->authorized($token), 'existing bcrypt credential compatibility broken');
+file_put_contents($oldPath, '{broken');
+$broken = new Auth($oldPath, $token);
+expect_session($broken->initialized() && !$broken->authorized($token), 'damaged credential reopened legacy or setup access');
+expect_session(!$broken->authorizedSession($session, $issuedAt+1), 'damaged auth accepted session');
+
 echo "QNext Ops auth session + recovery: PASS\n";
