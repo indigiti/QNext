@@ -47,12 +47,19 @@ function respond(int $status, array $payload): never
 
 function request_body(): array
 {
-    $raw = file_get_contents('php://input');
-    if ($raw === false || trim($raw) === '') {
-        return [];
+    // Bound request memory before parsing, including chunked requests.
+    // Large indicator imports still have a generous 2 MiB envelope.
+    $limit = 2 * 1024 * 1024;
+    $length = $_SERVER['CONTENT_LENGTH'] ?? '';
+    if (is_string($length) && ctype_digit($length) && (float) $length > $limit) {
+        respond(413, ['error' => 'request body too large']);
     }
-    $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-    if (!is_array($decoded)) {
+    $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
+    if ($raw === false) throw new RuntimeException('cannot read request body');
+    if (strlen($raw) > $limit) respond(413, ['error' => 'request body too large']);
+    if (trim($raw) === '') return [];
+    $decoded = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
+    if (!is_array($decoded) || !str_starts_with(ltrim($raw), '{')) {
         throw new RuntimeException('request body must be a JSON object');
     }
     return $decoded;
