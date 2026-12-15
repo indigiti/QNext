@@ -1164,7 +1164,7 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   const maintenance = response.maintenance;
   const expiry = maintenance.candle_retirement as Record<string, unknown> | undefined;
   document.getElementById('candle-expiry-state')!.textContent =
-    maintenance.permanent_market_history === true ? 'Permanent history protected. Candle expiry and recycle held.' : p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
+    maintenance.permanent_market_history === true ? 'Canonical history protected. Derived retirement: ' + (maintenance.candle_backup_ready !== true ? 'separate backup missing' : maintenance.candle_retirement_certified !== true ? 'restore certification missing' : 'backup gate ready; stopped runtime required') + '. ' + String(expiry?.state ?? 'NOT_RUN') + ' · ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0)) + ' reclaimed last pass.' : p.online_recycle_daily === true ? 'Automatic daily 30-day recycle enabled. Live writer and lock checks apply; see Recycle status.' : maintenance.candle_expiry_configured === true
       ? '30-day expiry configured; runtime restart and stopped maintenance window required. Latest: ' + String(expiry?.state ?? 'NOT_RUN') + '. Reclaimed last pass: ' + formatStorageBytes(Number(expiry?.reclaimed_bytes ?? 0))
       : 'Daily automatic recycle is OFF. Manual expired-history Recycle remains available.';
   const retirement = maintenance.research_retirement as Record<string, unknown> | undefined;
