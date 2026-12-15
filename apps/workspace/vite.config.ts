@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
+import { velaRangePatch } from './scripts/vela-range-patch';
 
 export default defineConfig({
+  plugins: [velaRangePatch()],
   base: '/qnext/',
   server: {
     fs: { allow: ['.', '../shared'] },
