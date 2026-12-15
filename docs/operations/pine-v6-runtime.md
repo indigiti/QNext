@@ -4,7 +4,7 @@ QNext supports file-backed Pine Script v6 custom indicators and strategies in th
 
 ## Runtime
 
-The workspace registers `@luxalgo/vela-pinets@0.3.4` with Vela `0.10.14` using `PineWorkerEngine`. Pine source therefore executes off the browser UI thread while consuming the same canonical QNext bars used by native indicators.
+The workspace registers `@luxalgo/vela-pinets@0.3.6` with Vela `0.11.2` using `PineWorkerEngine`. Pine source therefore executes off the browser UI thread while consuming the same canonical QNext bars used by native indicators.
 
 The runtime stack is:
 
