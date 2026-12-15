@@ -342,3 +342,24 @@ it('falls back to global invalidation when a dependency cannot be resolved', asy
   await Promise.resolve();
   expect(tracker.relevant(0)).toBe(true);
 });
+
+
+it('uses fenced tail updates and rechecks the full index on provider revision', async () => {
+  let revision = 0;
+  const {engine, session, bars, request, handlers} = setup('MTF', () => revision);
+  bars.push(...[30_000,45_000,60_000].map(time=>({...bars[0]!,time})));
+  const prepared = await engine.prepare('// @qnext-incremental-mtf','fenced-tail');
+  const active = engine.execute(request(prepared),handlers);
+  bars.at(-1)!.close = 2;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith(undefined);
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  bars[0]!.volume = 9;
+  revision++;
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  active.notifyBars();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  active.stop();
+});
