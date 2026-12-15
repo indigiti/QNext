@@ -35,6 +35,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
 	"github.com/indigiti/QNext/services/market-core/internal/resilience"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 	qruntime "github.com/indigiti/QNext/services/market-core/internal/runtime"
 	"github.com/indigiti/QNext/services/market-core/internal/stream"
 	"github.com/indigiti/QNext/services/market-core/internal/symbol"
@@ -205,8 +206,9 @@ func main() {
 	store.EnablePersistentSecondIndex(os.Getenv("QNEXT_PERSISTENT_SECOND_INDEX") == "1")
 	store.EnableCanonicalWriteAudit()
 	store.ConfigureRetiredReconstruction(pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
-	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
-		from, err := time.Parse("2006-01-02", os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC"))
+	dependencyRequested, from, dependencyErr := retention.DependencyCutover(storageRoot)
+	if dependencyRequested {
+		err := dependencyErr
 		ids, utcIDs := make(map[string]bool), make(map[string]bool)
 		if config != nil {
 			for _, market := range config.EffectiveMarkets() {
@@ -403,7 +405,7 @@ func main() {
 	}
 	var indianDerivedFrom time.Time
 	indianOmissionRequested := os.Getenv("QNEXT_INDIAN_VERIFIED_OMISSION") == "1"
-	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
+	if dependencyRequested {
 		// A requested proof cutover must never fall back to the legacy
 		// pre-storage suppression path if its prerequisites are missing.
 		directCanonicalFrom = time.Time{}
@@ -562,7 +564,7 @@ func main() {
 				"nse_1m":                  nseMinuteStatus(nseMinuteSync),
 				"storage_runtime": map[string]any{
 					"permanent_history_active": store.PermanentHistoryActive(),
-					"dependency_requested":     os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1",
+					"dependency_requested":     dependencyRequested,
 					"dependency_active":        store.VerifiedCanonicalOmissionStats().DurableDependencies,
 					"omitted_records":          store.VerifiedCanonicalOmissionStats().Omitted,
 					"held_records":             store.VerifiedCanonicalOmissionStats().Held,
