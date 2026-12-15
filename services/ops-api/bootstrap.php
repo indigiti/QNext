@@ -12,3 +12,8 @@ require_once __DIR__ . '/src/PerformanceReport.php';
 require_once __DIR__ . '/src/OpsController.php';
 require_once __DIR__ . '/src/StorageHealth.php';
 require_once __DIR__ . '/src/StorageDays.php';
+
+require_once __DIR__ . '/src/InviteApprovalStore.php';
+require_once __DIR__ . '/src/AccessPolicy.php';
+require_once __DIR__ . '/src/AccessGovernance.php';
+require_once __DIR__ . '/src/FeatureEntitlements.php';
