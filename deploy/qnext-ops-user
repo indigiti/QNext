@@ -325,9 +325,11 @@ load_runtime_environment() {
   export QNEXT_ONLINE_RETENTION_V1=1
   # Validated tokens; inherit on restart.
   local storage_policy_values raw_days option_sampling raw_capture
+  QNEXT_ADMIN_CANONICAL_CUTOVER=inherit
   if [[ -f "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" ]]; then
     if storage_policy_values="$(python3 "$PAYLOAD_PRIVATE/deploy/qnext-storage-maintenance" "$PRIVATE_ROOT" runtime-env 2>/dev/null)"; then
-      read -r raw_days option_sampling raw_capture <<< "$storage_policy_values"
+      read -r raw_days option_sampling raw_capture QNEXT_ADMIN_CANONICAL_CUTOVER <<< "$storage_policy_values"
+      QNEXT_ADMIN_CANONICAL_CUTOVER="${QNEXT_ADMIN_CANONICAL_CUTOVER:-inherit}"
       case "$raw_days" in 0|7|15|30|90) export QNEXT_RAW_RETENTION_DAYS="$raw_days" ;; esac
       case "$option_sampling" in off|15s|1s+15s) export QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS="$option_sampling" ;; esac
       case "$raw_capture" in
@@ -337,7 +339,8 @@ load_runtime_environment() {
     elif [[ -e "$PRIVATE_ROOT/config/storage-policy.json" || -L "$PRIVATE_ROOT/config/storage-policy.json" ]]; then
       # Invalid policy disables capture and cleanup.
       export QNEXT_RAW_RETENTION_DAYS=0 QNEXT_RAW_CAPTURE=0 QNEXT_DATA_COLLECTOR_RAW_CAPTURE=0 QNEXT_RESEARCH_OPTION_SNAPSHOT_INTERVALS=off
-      echo "Invalid storage policy; optional recording and raw cleanup disabled" >&2
+      QNEXT_ADMIN_CANONICAL_CUTOVER=off
+      echo "Invalid storage policy; optional recording, raw cleanup and dependency omission disabled" >&2
     fi
   fi
 
@@ -487,6 +490,22 @@ configure_managed_storage_profile() {
      [[ "$QNEXT_SHARED_UPSTOX" == "1" && "${QNEXT_DIRECT_CANONICAL_ONLY:-0}" != "1" ]]; then
     default_omission=1
   fi
+  # Resolve the Admin request before comparing the managed profile receipt.
+  # Invalid/unavailable prerequisites hold omission without stopping ordinary writes.
+  case "${QNEXT_ADMIN_CANONICAL_CUTOVER:-inherit}" in
+    inherit) ;;
+    off) export QNEXT_PERMANENT_DEPENDENCY_OMISSION=0; unset QNEXT_PERMANENT_DEPENDENCY_FROM_UTC ;;
+    *)
+      if [[ "$default_omission" == "1" ]]; then
+        export QNEXT_PERMANENT_DEPENDENCY_OMISSION=1
+        export QNEXT_PERMANENT_DEPENDENCY_FROM_UTC="$QNEXT_ADMIN_CANONICAL_CUTOVER"
+      else
+        export QNEXT_PERMANENT_DEPENDENCY_OMISSION=0
+        unset QNEXT_PERMANENT_DEPENDENCY_FROM_UTC
+        echo "Admin canonical cutover held: shared ownership and permanent protection required" >&2
+      fi
+      ;;
+  esac
   export QNEXT_PERMANENT_DEPENDENCY_OMISSION="${QNEXT_PERMANENT_DEPENDENCY_OMISSION:-$default_omission}"
   case "$QNEXT_PERMANENT_DEPENDENCY_OMISSION" in
     0) ;;
@@ -505,6 +524,8 @@ configure_managed_storage_profile() {
       ;;
     *) echo "QNEXT_PERMANENT_DEPENDENCY_OMISSION must be 0 or 1" >&2; return 2 ;;
   esac
+  # Both writers consume the same supervisor-resolved startup snapshot.
+  export QNEXT_CANONICAL_POLICY_MANAGED=1
   export QNEXT_BOUNDED_CURRENT_DAY_CACHE="${QNEXT_BOUNDED_CURRENT_DAY_CACHE:-1}"
   case "$QNEXT_BOUNDED_CURRENT_DAY_CACHE" in
     0|1) ;;
