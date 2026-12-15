@@ -220,7 +220,7 @@ final class Auth
         if (strlen($token) > 512) {
             throw new RuntimeException('admin token is too long');
         }
-        if (str_contains($token, "\n") || str_contains($token, "\r") || str_contains($token, "\0")) {
+        if (preg_match('/[\x00-\x1f\x7f]/', $token)) {
             throw new RuntimeException('admin token contains invalid control characters');
         }
 
