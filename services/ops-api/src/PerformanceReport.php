@@ -134,6 +134,12 @@ final class PerformanceReport
         $history = is_array($runtime['history'] ?? null) ? $runtime['history'] : [];
         $persistence = is_array($history['persistence'] ?? null) ? $history['persistence'] : [];
         $capture = is_array($runtime['capture'] ?? null) ? $runtime['capture'] : [];
+        $process = is_array($runtime['process'] ?? null) ? $runtime['process'] : [];
+        $storage = is_array($feed['storage_runtime'] ?? null) ? $feed['storage_runtime'] : [];
+        $storageEvidence = self::selectNumbers($storage, ['omitted_records', 'held_records']);
+        foreach (['permanent_history_active', 'dependency_requested', 'dependency_active', 'independent_requested', 'independent_active'] as $field) {
+            $storageEvidence[$field] = is_bool($storage[$field] ?? null) ? $storage[$field] : null;
+        }
 
         return [
             'at_ms' => $nowMS,
@@ -142,6 +148,8 @@ final class PerformanceReport
             'provider_observations' => $observed,
             'persistence' => self::selectNumbers($persistence, ['queued', 'pending', 'errors', 'flush_lag_ms', 'durable_batches', 'batched_records']),
             'capture' => self::selectNumbers($capture, ['dropped', 'errors', 'queued']),
+            'process' => self::selectNumbers($process, ['at_ms', 'cpu_time_us', 'rss_bytes', 'read_bytes', 'write_bytes', 'goroutines']),
+            'storage_runtime' => $storageEvidence,
         ];
     }
 
@@ -236,6 +244,22 @@ final class PerformanceReport
                 $warnings[] = $name . ' reset (possible process restart)';
             }
         }
+        $startProcess = $first['process'] ?? [];
+        $endProcess = $last['process'] ?? [];
+        $duration = self::delta($startProcess['at_ms'] ?? null, $endProcess['at_ms'] ?? null);
+        $cpu = self::delta($startProcess['cpu_time_us'] ?? null, $endProcess['cpu_time_us'] ?? null);
+        $resources = [
+            'sample_duration_ms' => $duration,
+            'cpu_pct_one_core' => $duration > 0 && $cpu !== null && $cpu >= 0 ? round($cpu / ($duration * 10), 2) : null,
+            'rss_bytes' => $endProcess['rss_bytes'] ?? null,
+            'goroutines' => $endProcess['goroutines'] ?? null,
+            'read_bytes_delta' => null,
+            'write_bytes_delta' => null,
+        ];
+        foreach (['read_bytes', 'write_bytes'] as $field) {
+            $delta = self::delta($startProcess[$field] ?? null, $endProcess[$field] ?? null);
+            $resources[$field . '_delta'] = $duration > 0 && $delta !== null && $delta >= 0 ? $delta : null;
+        }
         return [
             'schema' => 'QNEXT.PERFORMANCE/1',
             'status' => $stale ? 'stale' : ($ready ? 'ready' : 'warming'),
@@ -251,11 +275,13 @@ final class PerformanceReport
             'provider_observations_delta' => $providerDelta,
             'persistence' => $last['persistence'],
             'capture' => $last['capture'],
+            'process_resources' => $resources,
+            'storage_runtime' => $last['storage_runtime'] ?? [],
             'counter_deltas' => $counters,
             'warnings' => $warnings,
             'notes' => [
                 'Percentiles are cumulative log2 histogram upper bounds, not window percentiles',
-                'No exchange-to-browser latency, browser paint, or CPU profiler measured',
+                'Process CPU is percentage of one core; disk I/O is process-accounted bytes, not filesystem capacity. No browser paint measured',
                 'No WebSocket subscriptions created and no candle or persistence modifications',
             ],
         ];

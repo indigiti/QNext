@@ -27,6 +27,9 @@ function syntheticFeed(int $observed, int $samples, int $errors = 0): array
         ];
     }
     return [
+        'storage_runtime' => ['permanent_history_active' => true, 'dependency_requested' => true,
+            'dependency_active' => true, 'omitted_records' => $observed, 'held_records' => 3,
+            'independent_requested' => true, 'independent_active' => false, 'secret' => 'SECRET'],
         'telemetry' => [
             'providers' => ['upstox-secret-account' => ['observed' => $observed]],
             'instruments' => ['QNEXT:SECRET' => ['price' => 1234]],
@@ -44,6 +47,10 @@ function syntheticFeed(int $observed, int $samples, int $errors = 0): array
                     'errors' => $errors, 'pending' => 0, 'last_error' => 'UPSTOX_ACCESS_TOKEN=private',
                 ]],
                 'capture' => ['errors' => 0, 'dropped' => 0],
+                'process' => ['at_ms' => 1_800_000_000_000 + $observed * 500,
+                    'cpu_time_us' => $observed * 50000, 'rss_bytes' => 20971520,
+                    'read_bytes' => $observed * 4096, 'write_bytes' => $observed * 8192,
+                    'goroutines' => 12, 'private' => 'SECRET'],
             ],
         ],
     ];
@@ -73,6 +80,11 @@ assertPerformance($report['provider_observations_delta'] === 120, 'incorrect pro
 assertPerformance($report['latencies']['publish_latency']['new_samples'] === 144, 'incorrect sample delta');
 assertPerformance($report['latencies']['publish_latency']['latest_p99_us'] === 64, 'incorrect quantile');
 assertPerformance($report['broker']['streams'] === 29, 'broker totals missing');
+assertPerformance($report['process_resources']['cpu_pct_one_core'] === 10.0, 'CPU interval conversion incorrect');
+assertPerformance($report['process_resources']['rss_bytes'] === 20971520, 'RSS unavailable');
+assertPerformance($report['process_resources']['read_bytes_delta'] === 491520, 'read interval incorrect');
+assertPerformance($report['process_resources']['write_bytes_delta'] === 983040, 'write interval incorrect');
+assertPerformance($report['storage_runtime']['dependency_active'] === true && $report['storage_runtime']['omitted_records'] === 220, 'storage evidence missing');
 assertPerformance($report['release']['commit'] === $release['commit'], 'release mismatch');
 assertPerformance(is_file($file), 'private baseline not written');
 assertPerformance((fileperms($file) & 0777) === 0600, 'private report permissions are not 0600');
@@ -94,6 +106,11 @@ $restarted = $collector->capture(static fn (): array => [
 ], $first + 75_000);
 assertPerformance($restarted['status'] === 'warming' && $restarted['window']['collected_samples'] === 1,
     'process restart must clear prior measurements');
+assertPerformance($restarted['process_resources']['cpu_pct_one_core'] === null && $restarted['process_resources']['write_bytes_delta'] === null, 'restart must not fabricate interval metrics');
+$missing = syntheticFeed(10, 5);
+unset($missing['telemetry']['runtime']['process'], $missing['storage_runtime']);
+$clean = PerformanceReport::sanitize($missing, $first);
+assertPerformance($clean['process']['rss_bytes'] === null && $clean['storage_runtime']['dependency_active'] === null, 'missing evidence must remain unknown');
 
 try {
     PerformanceReport::sanitize(['telemetry' => ['runtime' => ['broker' => []]]], $first);

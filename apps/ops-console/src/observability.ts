@@ -29,6 +29,8 @@ function renderBackendReport(report: BackendPerformanceReport): void {
     `Subscriptions: ${broker.subscribers ?? '—'} · WSS connections: ${broker.websocket_connections ?? '—'}`,
     `Provider observations: +${report.provider_observations_delta ?? '—'} · Slow disconnects: +${report.counter_deltas?.slow_disconnects_delta ?? '—'}`,
     ...rows,
+    'Process: ' + Object.entries(report.process_resources ?? {}).map(([k,v]) => k + '=' + (v ?? '—')).join(' · '),
+    'Storage: ' + Object.entries(report.storage_runtime ?? {}).map(([k,v]) => k + '=' + (v ?? '—')).join(' · '),
   ].join('\n') + warnings;
 }
 
