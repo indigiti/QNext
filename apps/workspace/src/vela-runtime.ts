@@ -17,4 +17,3 @@ export {
   velaChartAlerts, withChartAlertSwitch,
 } from './vela-alert-toggle';
 
-export { readIndicatorPriceLabels, registerIndicatorPriceLabelAction, withIndicatorPriceLabels } from './vela-price-labels';
