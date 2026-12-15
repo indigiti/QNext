@@ -763,7 +763,7 @@ def main():
             print(json.dumps(report))
             return 0 if report["state"] == "CANDLE_PARITY_PASSED" else 3
         if args.action == "runtime-env":
-            print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"], p["raw_capture"])
+            print("inherit" if p["raw_days"] is None else p["raw_days"], p["option_sampling"], p["raw_capture"], p["canonical_dependency_from_utc"])
         elif args.action == "rotate-closed-logs":
             rotate_closed_logs(root, p, now, archive_helpers())
         elif args.action in ("retire-backed-up-research", "retire-after-close"):
