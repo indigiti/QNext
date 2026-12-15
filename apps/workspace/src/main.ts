@@ -246,7 +246,7 @@ async function bootstrapVela(timeframes: string[]) {
     },
     engines: {
       qnext: () => {
-        const engine = withChartAlertSwitch(new QNextIndicatorEngine(), velaChartAlerts, indicatorLabMode);
+        const engine = withChartAlertSwitch(new QNextIndicatorEngine(() => readScope.historyRevision), velaChartAlerts, indicatorLabMode);
         return profile ? profile.wrap(engine, 'qnext') : engine;
       },
       pine: () => {
