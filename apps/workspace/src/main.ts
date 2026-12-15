@@ -238,6 +238,10 @@ async function bootstrapVela(timeframes: string[]) {
             () => readScope.historyRevision, () => readScope.correctionRevision, {
               resolveKey: async (symbol, timeframe) => correctionKey(await catalogProvider.resolveInstrumentID(symbol), timeframe),
               changedSince: (keys, since) => hasScopedCorrection(readScope, keys, since),
+              subscribeCorrections: listener => {
+                readScope.correctionListeners.add(listener);
+                return () => { readScope.correctionListeners.delete(listener); };
+              },
             }),
           velaChartAlerts, indicatorLabMode,
         );
