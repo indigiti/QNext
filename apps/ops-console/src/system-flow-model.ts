@@ -14,6 +14,7 @@ export type StorageRuntime = {
   omitted_records?: number; held_records?: number; independent_requested?: boolean; independent_active?: boolean;
 };
 export type FlowFeed = {
+  direct_feeds?: { feeds?: { spec: { instrument_id: string; enabled: boolean } }[] };
   storage_runtime?: StorageRuntime;
   live_configured?: boolean;
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
