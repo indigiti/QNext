@@ -163,6 +163,7 @@ root.innerHTML = `
 <p class="muted">Changes to raw retention and sampling apply after restart. Log rotation and research retirement require a stopped runtime.</p>
 <div class="status-grid">
 <label><input id="policy-daily-recycle" type="checkbox"/> Automatically recycle expired history daily (30 days, online)</label>
+<label>Canonical write cutover (UTC) <input id="policy-canonical" maxlength="10" placeholder="inherit / off / YYYY-MM-DD" value="inherit"/><small id="policy-canonical-state"></small></label>
 <label>Raw capture <select id="policy-capture"><option value="inherit">Inherit runtime</option><option value="off">OFF</option><option value="on">Market Core ON</option></select></label>
 <label>Raw retention <select id="policy-raw"><option value="inherit">Inherit runtime</option><option value="0">No automatic expiry</option><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
 <label>Option research sampling <select id="policy-sampling"><option value="inherit">Inherit runtime</option><option value="1s+15s">1s + 15s</option><option value="15s">15s only</option><option value="off">OFF — no optional snapshots</option></select></label>
@@ -1146,6 +1147,8 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policySampling.value = p.option_sampling;
   policyArchive.checked = p.archive_enabled;
   document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked = p.online_recycle_daily === true;
+  document.querySelector<HTMLInputElement>('#policy-canonical')!.value = p.canonical_dependency_from_utc ?? 'inherit';
+  document.getElementById('policy-canonical-state')!.textContent = response.maintenance.canonical_activation_ready === true ? 'Permanent protection verified; restart and inspect live counters.' : 'Permanent protection prerequisite not verified.';
   policyArchiveDays.value = String(p.archive_after_days);
   policyRetire.checked = p.research_auto_retire;
   policyLogs.checked = p.log_rotation_enabled;
@@ -1284,7 +1287,7 @@ policySave.addEventListener('click', () => {
   const daily = document.querySelector<HTMLInputElement>('#policy-daily-recycle')!.checked;
   if (window.prompt('Review storage settings. Daily Recycle, if enabled, permanently deletes expired candles, journals and optional captures every UTC day, retaining Keep pins and overlapping calendar periods. Other runtime settings may require restart. Type APPLY STORAGE POLICY.') !== 'APPLY STORAGE POLICY') return;
   void savePolicy({
-    schema: 'QNEXT.STORAGE.POLICY/1', online_recycle_daily: daily, raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
+    schema: 'QNEXT.STORAGE.POLICY/1', online_recycle_daily: daily, canonical_dependency_from_utc: document.querySelector<HTMLInputElement>('#policy-canonical')!.value.trim(), raw_days: raw, raw_capture: policyCapture.value as 'inherit' | 'off' | 'on',
     option_sampling: policySampling.value as 'inherit' | '1s+15s' | '15s' | 'off',
     archive_enabled: policyArchive.checked, archive_after_days: Number(policyArchiveDays.value),
     research_auto_retire: policyRetire.checked, chart_cleanup: savedPolicy.policy.chart_cleanup, chart_cleanup_run: savedPolicy.policy.chart_cleanup_run, log_rotation_enabled: policyLogs.checked,
