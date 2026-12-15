@@ -72,10 +72,12 @@ const PRICE_SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'] a
 export class QNextIndicatorEngine implements ScriptingEngine {
   readonly language = 'qnext';
   readonly capabilities = {
-    streaming: false,
+    streaming: true,
     visibleRange: false,
     inputs: true,
   };
+
+  constructor(private readonly readHistoryRevision?: () => number) {}
 
   prepare(source: string, instanceId: string): Promise<PreparedScript> {
     const definition = parseDefinition(source);
@@ -111,6 +113,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     const calculator = createAdaptiveEmaCalculator();
     let emitted: AdaptiveEmaCalculation | undefined;
     let deliveryToken: object | undefined;
+    let observedHistory: number | undefined;
     let rendered: {
       emaPoints: LineLikeSeries['points'];
       pricePoints: LineLikeSeries['points'];
@@ -126,12 +129,18 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     const priceId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'Price', ordinal: 1});
     const fillId = stableSeriesId({instanceId: prepared.instanceId, kind: 'fill', title: 'EMA Price Fill', ordinal: 0});
 
-    const run = (skipUnchanged = false): void => {
+    const run = (skipUnchanged = false, ordinaryTick = false): void => {
       if (stopped) return;
 
       try {
         const bars = req.getBars?.() ?? req.bars;
-        const result = calculator.calculate(bars, settings);
+        const revision = this.readHistoryRevision?.();
+        const fencedTail = ordinaryTick && revision !== undefined && revision === observedHistory &&
+          !!rendered && rendered.times.length === bars.length && bars.length > 0 &&
+          Object.is(rendered.times[0], bars[0]?.time) &&
+          Object.is(rendered.times.at(-1), bars.at(-1)?.time);
+        const result = calculator.calculate(bars, settings, fencedTail);
+        observedHistory = revision;
         if (skipUnchanged && result === emitted) return;
         // Preserve immutable point objects from the proven unchanged prefix.
         // Vela still receives a complete model; no unsupported delta API.
@@ -392,7 +401,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        run(req.mode === 'live' && reason !== 'complete');
+        run(req.mode === 'live' && reason !== 'complete', req.mode === 'live' && reason === undefined);
       },
     };
   }
@@ -467,7 +476,7 @@ export function createAdaptiveEmaCalculator() {
     clear,
     get unchangedPrefix() { return unchangedPrefix; },
     get numericPrefix() { return numericPrefix; },
-    calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
+    calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults, fencedTail = false): AdaptiveEmaCalculation {
       unchangedPrefix = numericPrefix = 0;
       if (bars.length > MAX_ADAPTIVE_CACHE_BARS) {
         clear();
@@ -483,7 +492,9 @@ export function createAdaptiveEmaCalculator() {
         settings.atrMultiplier === priorSettings.atrMultiplier;
       let start = 0;
       if (previous && sameMath) {
-        start = revisions.prefix(bars);
+        start = fencedTail && revisions.length === bars.length && bars.length > 0
+          ? (revisions.matchesAt(bars, bars.length - 1) ? bars.length : bars.length - 1)
+          : revisions.prefix(bars);
         numericPrefix = start;
         if (start === bars.length && revisions.length === bars.length) {
           if (sameThresholds) {
