@@ -10,6 +10,7 @@ export type QNextPineMode = 'worker' | 'main';
 export interface MtfCorrectionScope {
   resolveKey(symbol: string, timeframe: string): Promise<string>;
   changedSince(keys: ReadonlySet<string>, since: number): boolean;
+  subscribeCorrections?(listener: () => void): () => void;
 }
 
 // Track the primary market and actual fetchSeries calls, not guessed Pine
@@ -140,7 +141,8 @@ export function withConfirmedMtfRecompute(
       const tracked = correctionScope && req.fetchSeries ? trackMtfCorrections(req, correctionScope) : undefined;
       req = tracked?.request ?? req;
       if (streaming) {
-        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision, tracked?.relevant, historyRevision);
+        return wakeOnMtfCorrection(revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision, tracked?.relevant, historyRevision),
+          correctionRevision, tracked?.relevant, correctionScope?.subscribeCorrections);
       }
       // Rebuild from the latest candle snapshot rather than mutating a cached
       // secondary Pine context. Input changes still trigger a run immediately.
@@ -165,7 +167,7 @@ export function withConfirmedMtfRecompute(
       let lastComplete: Array<number | undefined> | undefined;
       let lastCompleteSnapshot: Array<number | undefined> | undefined;
       let stopped = false;
-      return {
+      const active: ExecutionSession = {
         ...session,
         update(inputs, props) {
           if (stopped) return;
@@ -236,8 +238,43 @@ export function withConfirmedMtfRecompute(
           session.notifyBars(secondaryChanged ? 'complete' : reason);
         },
       };
+      return wakeOnMtfCorrection(active, correctionRevision, tracked?.relevant, correctionScope?.subscribeCorrections);
     },
   };
+}
+
+// A correction to an already subscribed secondary series must wake an idle
+// primary session. Defer until the provider's synchronous chart callback
+// completes, and avoid a duplicate rerun if that callback already notified us.
+export function wakeOnMtfCorrection(session: ExecutionSession,
+  read?: () => number, relevant?: (since: number) => boolean,
+  subscribe?: (listener: () => void) => () => void,
+): ExecutionSession {
+  if (!read || !relevant || !subscribe) return session;
+  let observed = read();
+  let queued = false;
+  let stopped = false;
+  const notify = (reason?: Parameters<ExecutionSession['notifyBars']>[0]) => {
+    if (stopped) return;
+    observed = read();
+    session.notifyBars(reason);
+  };
+  const off = subscribe(() => {
+    if (queued || stopped) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (stopped) return;
+      if (read() !== observed && relevant(observed)) notify('complete');
+      else observed = read();
+    });
+  });
+  return {...session, notifyBars: notify, stop() {
+    if (stopped) return;
+    stopped = true;
+    off();
+    session.stop();
+  }};
 }
 
 /**
