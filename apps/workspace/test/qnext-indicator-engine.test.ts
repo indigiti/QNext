@@ -198,6 +198,10 @@ describe('IP unchanged native model deduplication', () => {
     expect(handlers.onModel).toHaveBeenCalledTimes(1);
     bars[0]!.high += 2;
     session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    expect((await session.getContext!())?.plots.PRICE.map(p=>p.value)).toEqual([10,12,15]);
+    bars[0]!.close += 1;
+    session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
     expect(handlers.onModel).toHaveBeenCalledTimes(2);
     session.update({upColor:'#112233'});
     expect(handlers.onModel).toHaveBeenCalledTimes(3);
