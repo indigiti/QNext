@@ -233,11 +233,14 @@ async function bootstrapVela(timeframes: string[]) {
         return profile ? profile.wrap(engine, 'qnext') : engine;
       },
       pine: () => {
+        const mode = resolveQNextPineMode(runtime.pineEngine);
         const engine = withChartAlertSwitch(
-          withConfirmedMtfRecompute(createQNextPineEngine(resolveQNextPineMode(runtime.pineEngine), pineTrace),
+          withConfirmedMtfRecompute(createQNextPineEngine(mode, pineTrace),
             () => readScope.historyRevision, () => readScope.correctionRevision, {
               resolveKey: async (symbol, timeframe) => correctionKey(await catalogProvider.resolveInstrumentID(symbol), timeframe),
-              changedSince: (keys, since) => hasScopedCorrection(readScope, keys, since),
+              // The worker shares fetchSeries across sessions; its callbacks
+              // cannot identify the requesting script. Be conservative there.
+              changedSince: (keys, since) => mode === 'worker' || hasScopedCorrection(readScope, keys, since),
               subscribeCorrections: listener => {
                 readScope.correctionListeners.add(listener);
                 return () => { readScope.correctionListeners.delete(listener); };
