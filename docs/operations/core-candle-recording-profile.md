@@ -91,3 +91,12 @@ The two writers read the same saved policy at startup. Check actual
 dependency activation and omitted/held counters in Admin. Off disables
 the permanent dependency writer after restart; pre-existing live
 references remain readable and legacy direct-feed settings are separate.
+
+
+Managed startup resolves the saved Admin cutover before computing its
+storage-profile receipt. The supervisor retains its shared-owner and
+permanent-marker prerequisites. Both writers consume that same frozen
+environment snapshot rather than rereading a potentially changed policy
+mid-startup. A held Admin cutover leaves ordinary physical recording
+enabled. Independent backup, per-partition parity and offline
+retirement gates remain unchanged.

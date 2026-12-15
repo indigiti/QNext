@@ -82,6 +82,7 @@ func TestWorkspaceSymbolsAndCalendarEndpoints(t *testing.T) {
 		t.Fatalf("unexpected symbol ordering: %+v", symbols.Symbols)
 	}
 
+	beforeClock := time.Now().UnixMilli()
 	timeframeRequest := httptest.NewRequest(http.MethodGet, "/api/v1/timeframes", nil)
 	timeframeRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(timeframeRecorder, timeframeRequest)
@@ -91,6 +92,9 @@ func TestWorkspaceSymbolsAndCalendarEndpoints(t *testing.T) {
 	var timeframes timeframesResponse
 	if err := json.Unmarshal(timeframeRecorder.Body.Bytes(), &timeframes); err != nil {
 		t.Fatal(err)
+	}
+	if timeframes.ServerTimeMS < beforeClock || timeframes.ServerTimeMS > time.Now().UnixMilli() || timeframeRecorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("invalid uncached server clock: %+v", timeframes)
 	}
 	if len(timeframes.Timeframes) != 11 || timeframes.Timeframes[0] != "5s" || timeframes.Timeframes[3] != "1m" || timeframes.Timeframes[10] != "1D" {
 		t.Fatalf("unexpected enabled timeframes: %+v", timeframes.Timeframes)

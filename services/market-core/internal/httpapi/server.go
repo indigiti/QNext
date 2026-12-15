@@ -102,7 +102,8 @@ type calendarResponse struct {
 }
 
 type timeframesResponse struct {
-	Timeframes []string `json:"timeframes"`
+	Timeframes   []string `json:"timeframes"`
+	ServerTimeMS int64    `json:"server_time_ms"`
 }
 
 func New(history HistoryReader, options Options) http.Handler {
@@ -215,8 +216,10 @@ func (s *Server) timeframes(w http.ResponseWriter, r *http.Request) {
 	if !requireGET(w, r) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, timeframesResponse{
-		Timeframes: append([]string(nil), s.options.ChartTimeframes...),
+		Timeframes:   append([]string(nil), s.options.ChartTimeframes...),
+		ServerTimeMS: time.Now().UnixMilli(),
 	})
 }
 

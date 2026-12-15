@@ -75,7 +75,7 @@ type BarsResponse = { ok: true; payload: BarsPayload } | { ok: false; status: nu
 // Explicitly shared only within one workspace and one auth/fetch context.
 // No completed candle data is retained and each consumer normalizes its own copy.
 export function createQNextReadScope() {
-  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0, correctionRevision: 0, correctionFloor: 0, correctionKeys: new Map<string, number>()};
+  return {history: new Map<string, Promise<BarsResponse>>(), symbols: new Map<string, Promise<QNextSymbol[]>>(), calendars: new Map<string, Promise<CalendarPayload>>(), historyRevision: 0, correctionRevision: 0, correctionFloor: 0, correctionKeys: new Map<string, number>(), correctionListeners: new Set<() => void>()};
 }
 
 // Canonical identity keeps Pine aliases (60/60m/1h, bare/qualified
@@ -748,6 +748,13 @@ export class QNextProvider {
           scope.correctionFloor = Math.max(scope.correctionFloor, oldest.value[1]);
           scope.correctionKeys.delete(oldest.value[0]);
         }
+      }
+    }
+    if (revision > 0 || (latestTime !== undefined && bar.time < latestTime)) {
+      // Notify after the synchronous provider delivery stack has settled.
+      // Listeners coalesce their own refresh and are removed on session stop.
+      for (const listener of this.readScope.correctionListeners) {
+        try { listener(); } catch { /* passive invalidation */ }
       }
     }
     if (latestTime === undefined || bar.time >= latestTime) {
