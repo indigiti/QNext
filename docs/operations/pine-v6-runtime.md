@@ -117,3 +117,28 @@ and separate numerical and visual acceptance.
 Live Vela time chrome uses the uncached server_time_ms from the existing
 timeframe endpoint through clockCorrection.setServerTimeSource. Vela
 owns its resync and retry cadence; historical Indicator Lab is unaffected.
+
+
+## Native changed-range delivery and bounded GPU overlay
+
+QNext's native Adaptive EMA declares live streaming and uses the shared
+provider history-revision fence for ordinary unchanged-window forming
+ticks. Input edits, backfills, corrections and unknown callers retain exact
+prefix verification. Complete models remain immutable.
+
+The pinned Vela 0.11.2 build adapter modifies only the verified distributed
+model-to-value-patch function. Native deliveries carry a non-enumerable
+identity-fenced changed range; unchanged lanes are omitted and changed
+lanes retain their complete immutable array references. The native renderer
+replaces these references in constant time, so no historical series is
+truncated. Other engines and mismatched delivery tokens keep the upstream
+full scan. Vela still schedules a normal light repaint: this is changed-range
+patch construction, not a claim of partial GPU buffer uploads or measured
+frame latency. Future Vela upgrades fail the build until the adapter and
+contract test are reviewed.
+
+The optional CaliCells empirical reversal-probability heatmap uses the
+public Vela heatmap renderer (automatic WebGL2 / canvas fallback), up to 400
+verified readings, actual close prices and explicit bar-end boundaries.
+It never paints an unobserved reading or bridges a market-session gap.
+The original CaliCells candle visualization remains unchanged.
