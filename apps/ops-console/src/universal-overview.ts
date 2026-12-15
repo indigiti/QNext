@@ -15,7 +15,7 @@ export function universalOverviewMarkup(): string {
     <div class="overview-workspace">
       <section class="overview-market"><header class="universal-head"><h3>Market activity</h3><button class="secondary" data-flow-route="symbols">All symbols</button></header>
       <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Instrument</th><th>Provider</th><th>Quality</th><th>Last event</th></tr></thead><tbody id="universal-market-activity"></tbody></table></div>
-      <p class="universal-note">Reported observations, not subscription or recording certification.</p></section>
+      <p class="universal-note">Enabled core markets and configured direct feeds; missing observations remain visible.</p></section>
       <section class="overview-operations"><h3>Operational controls</h3>
     <div class="universal-workflow" aria-label="System ownership">
       <span>Providers</span><span aria-hidden="true">→</span><span>Go Market Core</span><span aria-hidden="true">→</span><span>Canonical candles</span><span aria-hidden="true">→</span><span>Storage / Vela</span>
@@ -50,9 +50,22 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
   set('universal-pending', String(feed?.telemetry?.runtime?.history?.persistence?.pending ?? '—'));
   const body = document.getElementById('universal-market-activity');
   if (body) {
-    const observations = Object.entries(feed?.telemetry?.instruments ?? {}).sort(([a], [b]) => a.localeCompare(b));
-    const values = observations.slice(0, 8).map(([id, tick]) => [id, tick.provider ?? '—', tick.quality ?? '—',
-      tick.last_event_time_ms && Number.isFinite(tick.last_event_time_ms) ? new Date(tick.last_event_time_ms).toLocaleString() : '—']);
+    // Core markets first, including missing observations. Never fill the
+    // landing page with alphabetically first transient option legs.
+    const ids = new Set<string>();
+    for (const market of feed?.markets ?? []) {
+      ids.add(market.underlying_instrument_id);
+      ids.add(market.synthetic_instrument_id);
+      if (market.symbol==='NIFTY') ids.add('QNEXT:NIFTY-SYN+');
+    }
+    for (const direct of feed?.direct_feeds?.feeds ?? []) if(direct.spec.enabled) ids.add(direct.spec.instrument_id);
+    const values = [...ids].filter(Boolean).slice(0,32).map(id=>{
+      const tick=feed?.telemetry?.instruments?.[id];
+      const syn=feed?.telemetry?.synthetics?.[id];
+      const at=tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
+      return [id,tick?.provider ?? '—',tick?.quality ?? syn?.quality ?? '—',
+        at && Number.isFinite(at) ? new Date(at).toLocaleString() : '—'];
+    });
     const signature = JSON.stringify(values);
     if (body.dataset.signature !== signature) {
       body.dataset.signature = signature;
