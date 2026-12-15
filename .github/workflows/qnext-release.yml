@@ -96,6 +96,7 @@ jobs:
           bash tests/certification/qnext-stage-release.sh
           bash -n deploy/qnext-intelligence-lab-python
           php services/ops-api/tests/smoke.php
+          php services/ops-api/tests/access_smoke.php
           php services/ops-api/tests/storage_health.php
           php services/ops-api/tests/storage_days.php
           php services/ops-api/tests/storage_policy.php
