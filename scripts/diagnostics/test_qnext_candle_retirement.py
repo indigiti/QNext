@@ -134,6 +134,21 @@ managed_storage_profile_identity
         with patch.object(Path, "lstat", side_effect=PermissionError("fixture")):
             self.assertTrue(retirement.permanent_market_history(self.root))
 
+    def test_bounded_batch_keeps_originals_without_backup_certificate(self):
+        second = self.source.with_name("2026-10-02.jsonl")
+        second.write_bytes(self.raw)
+        os.utime(second, (self.now.timestamp()-172800,)*2)
+        with patch.object(retirement, "certify", return_value=self.audit) as audit:
+            report = retirement.sweep(self.root, "fixture", self.now, "", self.h, max_days=8)
+        self.assertEqual(audit.call_count, 2)
+        self.assertEqual(report["processed_days"], 2)
+        self.assertEqual(report["eligible_candidates_at_scan"], 2)
+        self.assertEqual(report["retired_days"], 0)
+        self.assertEqual(report["reclaimed_bytes"], 0)
+        self.assertEqual(report["states"], {"PARITY_CERTIFIED_AWAITING_BACKUP_GATE": 2})
+        self.assertTrue(self.source.exists())
+        self.assertTrue(second.exists())
+
     def test_parity_and_backup_gate_then_restore_with_overlay(self):
         with patch.object(retirement, "certify", return_value={"retire_eligible": False}):
             report = retirement.sweep(self.root, "fixture", self.now, "", self.h)

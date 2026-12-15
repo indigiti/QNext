@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 TARGETS = ("10s", "15s", "30s", "45s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h")
 MAX_BYTES = 32 * 1024 * 1024
@@ -1051,7 +1052,7 @@ def manual_remove_pass(root, now, h, online=False, schedule_daily=False):
         return True
 
 
-def sweep(root, binary, now, cursor, h):
+def sweep(root, binary, now, cursor, h, max_days=1):
     h["check_offline"](root / "run")
     with os.fdopen(os.open(root / "run/storage-days.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640), "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1061,27 +1062,46 @@ def sweep(root, binary, now, cursor, h):
                 return expiry
         rows = candidates(root, now, h)
         if not rows:
-            return {"state": "NO_ELIGIBLE_DATA", "cursor": ""}
-        key, source, date = next((row for row in rows if row[0] > cursor), rows[0])
-        report = {"state": "AUDIT_FAILED", "cursor": key, "candidate": key, "reclaimed_bytes": 0}
-        try:
-            before = h["identity"](source.lstat())
-            audit = certify(root, binary, source, date, h)
-            report["certification"] = audit
-            if audit.get("retire_eligible") is not True:
-                report["state"] = "PARITY_NOT_CERTIFIED"
-            elif not configured(root, h):
-                report["state"] = "PARITY_CERTIFIED_AWAITING_BACKUP_GATE"
-            elif source.relative_to(root / "storage/market").parts[1] == "1s":
-                days = one_second_days(root, h)
-                if days is None or date >= now.date() - dt.timedelta(days=days - 1) or audit.get("canonical_exact") is not False:
-                    report["state"] = "1S_ARCHIVE_GATE_BLOCKED"
+            return {"state": "NO_ELIGIBLE_DATA", "cursor": "", "reclaimed_bytes": 0, "processed_days": 0}
+        # Scan once per stopped maintenance pass. Rotate the stable cursor;
+        # never revisit the same candidate within this pass.
+        index = next((i for i, row in enumerate(rows) if row[0] > cursor), 0)
+        selected = (rows[index:] + rows[:index])[:max(1, min(8, max_days))]
+        deadline = time.monotonic() + 12
+        reports = []
+        for key, source, date in selected:
+            if reports and time.monotonic() >= deadline:
+                break
+            h["check_offline"](root / "run")
+            report = {"state": "AUDIT_FAILED", "cursor": key, "candidate": key, "reclaimed_bytes": 0}
+            try:
+                before = h["identity"](source.lstat())
+                audit = certify(root, binary, source, date, h)
+                report["certification"] = audit
+                if audit.get("retire_eligible") is not True:
+                    report["state"] = "PARITY_NOT_CERTIFIED"
+                elif not configured(root, h):
+                    report["state"] = "PARITY_CERTIFIED_AWAITING_BACKUP_GATE"
+                elif source.relative_to(root / "storage/market").parts[1] == "1s":
+                    days = one_second_days(root, h)
+                    if days is None or date >= now.date() - dt.timedelta(days=days - 1) or audit.get("canonical_exact") is not False:
+                        report["state"] = "1S_ARCHIVE_GATE_BLOCKED"
+                    else:
+                        report.update(retire(root, source, before, audit, h))
                 else:
                     report.update(retire(root, source, before, audit, h))
-            else:
-                report.update(retire(root, source, before, audit, h))
-        except (OSError, ValueError, EOFError, subprocess.SubprocessError) as exc:
-            report["error"] = str(exc)[:500]
+            except (OSError, ValueError, EOFError, subprocess.SubprocessError) as exc:
+                report["error"] = str(exc)[:500]
+            reports.append(report)
+        # Keep the existing last-candidate report contract and a bounded
+        # aggregate of verified savings for the entire pass.
+        report = reports[-1]
+        report["processed_days"] = len(reports)
+        report["eligible_candidates_at_scan"] = len(rows)
+        report["retired_days"] = sum(item["state"] == "RETIRED_WITH_VERIFIED_BACKUP" for item in reports)
+        report["reclaimed_bytes"] = sum(item.get("reclaimed_bytes", 0) for item in reports)
+        report["states"] = {state: sum(item["state"] == state for item in reports)
+                            for state in sorted({item["state"] for item in reports})}
         return report
 
 
@@ -1212,7 +1232,7 @@ def main():
         previous = json.loads(read_small(status, h, 65536))
     cursor = previous.get("cursor", "") if isinstance(previous, dict) else ""
     try:
-        report = sweep(root, binary, now, cursor, h)
+        report = sweep(root, binary, now, cursor, h, max_days=8)
     except (OSError, ValueError) as exc:
         report = {"state": "FAILED", "error": str(exc)[:500], "cursor": cursor}
     report["checked_at"] = now.isoformat()

@@ -100,3 +100,16 @@ environment snapshot rather than rereading a potentially changed policy
 mid-startup. A held Admin cutover leaves ordinary physical recording
 enabled. Independent backup, per-partition parity and offline
 retirement gates remain unchanged.
+
+
+## Bounded closed-day retirement batches
+
+The stopped maintenance worker scans candidates once per pass and processes
+up to eight distinct closed partitions within a 12-second soft scheduling
+budget. Each partition still requires exact parity, the existing restore
+certificate, stable file identity, independent mounted backup, successful
+gzip/checksum roundtrip and a verified stopped runtime. No core candle
+retention or deletion permission changes. Admin reports the separate backup
+and restore-certificate gates and actual reclaimed bytes from the last pass.
+Physical storage savings remain unverified until a deployed worker publishes
+a successful receipt and an updated filesystem inventory.

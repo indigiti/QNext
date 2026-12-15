@@ -395,16 +395,23 @@ jobs:
           import io
           from pathlib import Path
           import tokenize
-          root = Path("release/private/deploy")
-          for name in ("qnext-storage-inventory", "qnext-research-archive",
-                       "qnext-storage-maintenance", "qnext-candle-compression",
-                       "qnext-candle-retirement"):
-              path = root / name
+          root = Path("release/private")
+          paths = [root / "deploy" / name for name in
+                   ("qnext-storage-inventory", "qnext-research-archive",
+                    "qnext-storage-maintenance", "qnext-candle-compression",
+                    "qnext-candle-retirement")]
+          # Apply the same AST-equivalence packing to the two shipped
+          # Python packages, not just maintenance tools.
+          paths += sorted((root / "intelligence/qnext_intelligence").rglob("*.py"))
+          paths += sorted((root / "strategy-lab/qnext_strategy_lab").rglob("*.py"))
+          for path in paths:
+              name = str(path)
               original = path.read_text(encoding="utf-8")
               lines = original.splitlines(keepends=True)
               for token in tokenize.generate_tokens(io.StringIO(original).readline):
                   row, col = token.start
-                  if token.type == tokenize.COMMENT and row > 2 and not token.string.startswith("# type:"):
+                  if (token.type == tokenize.COMMENT and row > 2
+                          and not any(marker in token.string.lower() for marker in ("type:", "copyright", "license", "spdx"))):
                       line = lines[row - 1]
                       lines[row - 1] = line[:col].rstrip() + ("\n" if line.endswith("\n") else "")
               packed = "".join(lines)
@@ -542,6 +549,9 @@ jobs:
           PYTHONPATH=release/private/intelligence python3 -m compileall -q release/private/intelligence/qnext_intelligence
           PYTHONPATH=release/private/intelligence python3 -m qnext_intelligence.learning_cli --help >/dev/null
           PYTHONPATH=release/private/intelligence python3 -m qnext_intelligence.lab_worker --help >/dev/null
+          # Exercise the exact packed packages against the existing suites.
+          PYTHONPATH="$(pwd)/release/private/strategy-lab" python3 -m unittest discover -s services/strategy-lab/tests -v
+          PYTHONPATH="$(pwd)/release/private/intelligence" python3 -m unittest discover -s services/intelligence/tests -v
           test -s release/private/config/intelligence-lab-ml.requirements.lock
           test ! -e release/private/intelligence-lab-wheels
           # Core-only deployment remains fully usable via Ridge before the optional

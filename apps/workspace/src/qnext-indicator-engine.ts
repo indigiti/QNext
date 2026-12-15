@@ -20,6 +20,7 @@ import {
   type ScriptingEngine,
 } from '@luxalgo/vela/plugin';
 import { BarRevisionIndex } from './bar-revision-index';
+import { tagNativeRenderRange } from './charts/qnext-renderer-range';
 
 export interface AdaptiveEmaDefaults {
   priceSource: string;
@@ -71,10 +72,12 @@ const PRICE_SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'] a
 export class QNextIndicatorEngine implements ScriptingEngine {
   readonly language = 'qnext';
   readonly capabilities = {
-    streaming: false,
+    streaming: true,
     visibleRange: false,
     inputs: true,
   };
+
+  constructor(private readonly readHistoryRevision?: () => number) {}
 
   prepare(source: string, instanceId: string): Promise<PreparedScript> {
     const definition = parseDefinition(source);
@@ -109,6 +112,8 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
     let emitted: AdaptiveEmaCalculation | undefined;
+    let deliveryToken: object | undefined;
+    let observedHistory: number | undefined;
     let rendered: {
       emaPoints: LineLikeSeries['points'];
       pricePoints: LineLikeSeries['points'];
@@ -124,12 +129,18 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     const priceId = stableSeriesId({instanceId: prepared.instanceId, kind: 'line', title: 'Price', ordinal: 1});
     const fillId = stableSeriesId({instanceId: prepared.instanceId, kind: 'fill', title: 'EMA Price Fill', ordinal: 0});
 
-    const run = (skipUnchanged = false): void => {
+    const run = (skipUnchanged = false, ordinaryTick = false): void => {
       if (stopped) return;
 
       try {
         const bars = req.getBars?.() ?? req.bars;
-        const result = calculator.calculate(bars, settings);
+        const revision = this.readHistoryRevision?.();
+        const fencedTail = ordinaryTick && revision !== undefined && revision === observedHistory &&
+          !!rendered && rendered.times.length === bars.length && bars.length > 0 &&
+          Object.is(rendered.times[0], bars[0]?.time) &&
+          Object.is(rendered.times.at(-1), bars.at(-1)?.time);
+        const result = calculator.calculate(bars, settings, fencedTail);
+        observedHistory = revision;
         if (skipUnchanged && result === emitted) return;
         // Preserve immutable point objects from the proven unchanged prefix.
         // Vela still receives a complete model; no unsupported delta API.
@@ -340,7 +351,19 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         // identical geometry model to Vela again. Input edits and explicit
         // completions still emit. The public port requires complete models
         // when geometry actually changes.
-        if (!(skipUnchanged && allStyled && allPrices && allTimes)) handlers.onModel(model);
+        if (!(skipUnchanged && allStyled && allPrices && allTimes)) {
+          const firstChanged = Math.min(prefix, pricePrefix, timePrefix);
+          const changedFrom = Math.min(times[firstChanged] ?? Infinity, prior?.times[firstChanged] ?? Infinity);
+          const changedTo = Math.max(times.at(-1) ?? -Infinity, prior?.times.at(-1) ?? -Infinity);
+          // Explicit completions and input changes deliberately use Vela's full
+          // structural path. Only the proven ordinary native suffix is tagged.
+          const token = tagNativeRenderRange(model, skipUnchanged && prior ? deliveryToken : undefined,
+            Number.isFinite(changedFrom) ? changedFrom : times[0] ?? 0,
+            Number.isFinite(changedTo) ? changedTo : 0,
+            [...(allStyled ? [emaId] : []), ...(allPrices ? [priceId] : [])]);
+          handlers.onModel(model);
+          deliveryToken = token;
+        }
         emitted = result;
         rendered = {emaPoints, pricePoints, times, colors, barColors, colorCounts,
           upColor: settings.upColor, downColor: settings.downColor, colorBars: settings.colorBars};
@@ -350,6 +373,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         calculator.clear();
         emitted = undefined;
         rendered = undefined;
+        deliveryToken = undefined;
         handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
       }
     };
@@ -367,6 +391,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         calculator.clear();
         emitted = undefined;
         rendered = undefined;
+        deliveryToken = undefined;
         snapshot = null;
       },
       update: (next) => {
@@ -376,7 +401,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
       },
       setVisibleRange: () => {},
       notifyBars: (reason) => {
-        run(req.mode === 'live' && reason !== 'complete');
+        run(req.mode === 'live' && reason !== 'complete', req.mode === 'live' && reason === undefined);
       },
     };
   }
@@ -451,7 +476,7 @@ export function createAdaptiveEmaCalculator() {
     clear,
     get unchangedPrefix() { return unchangedPrefix; },
     get numericPrefix() { return numericPrefix; },
-    calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults): AdaptiveEmaCalculation {
+    calculate(bars: readonly OHLCV[], settings: AdaptiveEmaDefaults, fencedTail = false): AdaptiveEmaCalculation {
       unchangedPrefix = numericPrefix = 0;
       if (bars.length > MAX_ADAPTIVE_CACHE_BARS) {
         clear();
@@ -467,7 +492,9 @@ export function createAdaptiveEmaCalculator() {
         settings.atrMultiplier === priorSettings.atrMultiplier;
       let start = 0;
       if (previous && sameMath) {
-        start = revisions.prefix(bars);
+        start = fencedTail && revisions.length === bars.length && bars.length > 0
+          ? (revisions.matchesAt(bars, bars.length - 1) ? bars.length : bars.length - 1)
+          : revisions.prefix(bars);
         numericPrefix = start;
         if (start === bars.length && revisions.length === bars.length) {
           if (sameThresholds) {
