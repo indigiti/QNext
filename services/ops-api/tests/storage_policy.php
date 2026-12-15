@@ -28,6 +28,8 @@ try {
     $policy->save(['raw_capture' => 'off', 'option_sampling' => 'off', 'confirm' => 'APPLY STORAGE POLICY'], false);
     storagePolicyAssert($policy->read()['raw_capture'] === 'off');
     storagePolicyAssert($policy->status()['research_backup_ready'] === false);
+    storagePolicyAssert($policy->status()['candle_backup_ready'] === false);
+    storagePolicyAssert($policy->status()['candle_retirement_certified'] === false);
     rejected(fn() => $policy->save(['raw_days' => 7, 'confirm' => 'APPLY STORAGE POLICY'], false));
     rejected(fn() => $policy->save(['archive_enabled' => true], true));
     rejected(fn() => $policy->save(['research_auto_retire' => true, 'confirm' => 'APPLY STORAGE POLICY'], false));
