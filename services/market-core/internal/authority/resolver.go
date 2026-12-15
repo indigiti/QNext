@@ -86,6 +86,19 @@ func NewResolver(registry *symbol.Registry, policy map[string][]Preference) (*Re
 	}, nil
 }
 
+// SetPolicy validates the new provider bindings before publishing under the
+// same lock used by Resolve. Never mutate a reader-visible slice in place.
+func (r *Resolver) SetPolicy(instrumentID string, preferences []Preference) error {
+	validated, err := NewResolver(r.registry, map[string][]Preference{instrumentID: preferences})
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.policy[instrumentID] = validated.policy[instrumentID]
+	return nil
+}
+
 func (r *Resolver) UpdateState(instrumentID, provider string, state ProviderState) error {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if instrumentID == "" || provider == "" {
