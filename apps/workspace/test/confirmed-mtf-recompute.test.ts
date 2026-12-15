@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ExecutionRequest, ExecutionSession, PreparedScript, ScriptingEngine,
 } from '@luxalgo/vela/plugin';
-import { trackMtfCorrections, withConfirmedMtfRecompute } from '../src/pine-engine';
+import { trackMtfCorrections, wakeOnMtfCorrection, withConfirmedMtfRecompute } from '../src/pine-engine';
 
 function setup(title = 'FVG', historyRevision?: () => number, correctionRevision?: () => number) {
   const session: ExecutionSession = {
@@ -362,4 +362,35 @@ it('uses fenced tail updates and rechecks the full index on provider revision', 
   active.notifyBars();
   expect(session.notifyBars).toHaveBeenCalledTimes(2);
   active.stop();
+});
+
+
+it('wakes idle secondary corrections once and disposes the listener', async () => {
+  const {session} = setup();
+  let epoch = 0, relevant = true;
+  const listeners = new Set<() => void>();
+  const active = wakeOnMtfCorrection(session, () => epoch, () => relevant, listener => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  });
+  const correction = () => { epoch++; listeners.forEach(f => f()); };
+  correction(); correction();
+  await Promise.resolve();
+  expect(session.notifyBars).toHaveBeenCalledTimes(1);
+  expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  correction();
+  active.notifyBars();
+  await Promise.resolve();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  relevant = false;
+  correction();
+  await Promise.resolve();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  relevant = true;
+  correction();
+  active.stop();
+  await Promise.resolve();
+  expect(session.notifyBars).toHaveBeenCalledTimes(2);
+  expect(listeners.size).toBe(0);
+  expect(session.stop).toHaveBeenCalledOnce();
 });
