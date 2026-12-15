@@ -18,7 +18,7 @@ import tempfile
 import time
 import uuid
 
-DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit", "online_recycle_daily": False,
+DEFAULT = {"schema": "QNEXT.STORAGE.POLICY/1", "raw_days": None, "raw_capture": "inherit", "online_recycle_daily": False, "canonical_dependency_from_utc": "inherit",
            "option_sampling": "inherit", "archive_enabled": False,
            "archive_after_days": 7, "research_auto_retire": False, "chart_cleanup": "off", "chart_cleanup_run": "", "log_rotation_enabled": True, "log_expiry_enabled": False,
            "log_keep_days": 30, "quant_quarantine_days": None, "lab_quarantine_days": None,
@@ -28,6 +28,15 @@ LOG_NAMES = ("market-core.log", "data-collector.log", "intelligence.log", "intel
 LOG_PATTERN = re.compile(r"(?:market-core|data-collector|intelligence|intelligence-lab)\.log\.\d{8}T\d{6}Z\.[a-f0-9]{32}\.closed")
 MIN_FREE = 10 * 1024**3
 MAX_ENTRIES = 10000
+
+
+def valid_dependency_cutover(value):
+    if value in ("inherit", "off"):
+        return True
+    try:
+        return isinstance(value, str) and dt.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def policy(root):
@@ -48,6 +57,7 @@ def policy(root):
             or (p["raw_days"] is not None and (type(p["raw_days"]) is not int or p["raw_days"] not in (0, *DAYS)))
             or p["raw_capture"] not in ("inherit", "off", "on")
             or p["option_sampling"] not in ("inherit", "1s+15s", "15s", "off")
+            or not valid_dependency_cutover(p["canonical_dependency_from_utc"])
             or type(p["online_recycle_daily"]) is not bool
             or type(p["archive_enabled"]) is not bool
             or type(p["research_auto_retire"]) is not bool
