@@ -1,3 +1,4 @@
+import type { BrowserReceipt } from '../../shared/browser-receipt';
 export type FlowState = 'live' | 'fault' | 'waiting' | 'unknown' | 'closed' | 'degraded';
 export type FlowNode = { id: string; title: string; state: FlowState; detail: string; route: string };
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
@@ -43,7 +44,7 @@ function freshness(at: number | undefined, now: number, closed: boolean, limit =
   return now - at <= limit && at <= now + 5_000 ? 'live' : 'fault';
 }
 
-export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number): FlowNode[] {
+export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number, receipt?: BrowserReceipt): FlowNode[] {
   const t = feed?.telemetry;
   const w = t?.system_flow?.upstox;
   const r = t?.system_flow?.shared_research;
@@ -105,6 +106,6 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
     n('storage', 'Canonical persistence', persistState, (health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
-    n('chart', 'Browser chart', 'unknown', 'Chart receipt not instrumented; broker publish is not delivery proof', 'diagnostics'),
+    n('chart', 'Browser callback', receipt ? 'live' : 'unknown', receipt ? 'Local WSS callback · ' + receipt.dispatch_us + 'µs dispatch' + (receipt.next_frame_us === undefined ? '' : ' · ' + receipt.next_frame_us + 'µs next-frame opportunity') + ' · not paint proof' : 'No matching recent local callback; broker publish is not delivery proof', 'diagnostics'),
   ];
 }
