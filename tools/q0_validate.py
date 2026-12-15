@@ -52,4 +52,17 @@ actual_syn = statistics.median(values)
 if actual_syn != syn["expected_synthetic"]:
     raise SystemExit(f"synthetic median mismatch: {actual_syn}")
 
+# The supported runtime defaults must not silently drift back to the
+# old 8080 listener. Explicit operator overrides are unaffected.
+for relative in (
+    "deploy/qnext-ops-helper",
+    "deploy/qnext-runtime.env.example",
+    "deploy/qnext-ops.env.example",
+    "services/ops-api/src/OpsConfig.php",
+    "apps/workspace/vite.config.ts",
+):
+    source = (ROOT / relative).read_text()
+    if "127.0.0.1:8080" in source or "127.0.0.1:18080" not in source:
+        raise SystemExit(f"legacy or missing Market Core port default: {relative}")
+
 print("Q0 fixture/contract validation: PASS")
