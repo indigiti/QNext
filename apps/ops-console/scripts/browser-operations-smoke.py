@@ -139,8 +139,10 @@ def main():
                                  "underlying_instrument_id": "NSE:NIFTY50",
                                  "synthetic_instrument_id": "QNEXT:NIFTY-SYN"}],
                     "direct_feeds": {"feeds": [
-                        {"spec": {"instrument_id": "OKX:XAU-USDT-SWAP", "enabled": True}},
-                        {"spec": {"instrument_id": "OKX:DISABLED", "enabled": False}}
+                        {"spec": {"instrument_id": "OKX:XAU-USDT-SWAP", "adapter": "okx-swap", "enabled": True},
+                         "exchange": "OKX", "provider": "OKX", "active": True},
+                        {"spec": {"instrument_id": "OKX:DISABLED", "adapter": "okx-swap", "enabled": False},
+                         "exchange": "OKX", "provider": "OKX", "active": False}
                     ]},
                     "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": "GOOD",
                         "last_event_time_ms": 1797033600000}}, "runtime": {"history": {"persistence": {"pending": 0}}}}
