@@ -173,7 +173,7 @@ function resolveInitialTimeframe(timeframes: string[]): string {
 async function bootstrapVela(timeframes: string[]) {
   // Vela, its scripting engine and integrations belong to this runtime only.
   const {
-    registerIcon, registerWidgetAction, VelaWorkspace,
+    registerIcon, registerWidgetAction, VelaWorkspace, clockCorrection,
     createQNextPineEngine, resolveQNextPineMode, withConfirmedMtfRecompute,
     VELA_INITIAL_HISTORY, installVelaPanHistory, VelaSignalTrace, installVelaSignalTrace,
     QNextIndicatorEngine, mountIntelligenceLabShadowBridge, registerVelaAppearanceAction,
@@ -196,6 +196,23 @@ async function bootstrapVela(timeframes: string[]) {
       { name: 'Captured Footprint', load: async () => (await import('./charts/calicells/vela-footprint')).registerCapturedFootprint },
       { name: 'CaliTrend', load: async () => (await import('./charts/calicells/vela-trend')).registerCaliTrend },
     ], (name, error) => console.warn(`QNext optional chart extension unavailable: ${name}`, error));
+  }
+  if (!indicatorLabMode) {
+    // Vela owns the bounded sync/retry cadence; never poll per candle.
+    const base = (runtime.apiBase ?? defaultApiBase).replace(/\/+$/, '');
+    void clockCorrection.setServerTimeSource(async () => {
+      const response = await fetch(base + '/api/v1/timeframes/', {
+        cache: 'no-store', signal: AbortSignal.timeout(4000),
+        headers: {Accept:'application/json'},
+      });
+      if (!response.ok) throw Error('Server clock unavailable');
+      const payload = await response.json();
+      if (!Number.isSafeInteger(payload.server_time_ms) || payload.server_time_ms < 1e12) throw Error('Invalid server clock');
+      return payload.server_time_ms;
+    });
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted) void clockCorrection.setServerTimeSource(null);
+    }, {once:true});
   }
   registerVelaAppearanceAction();
   registerVelaZoomSettings();
