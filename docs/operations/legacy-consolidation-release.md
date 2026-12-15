@@ -16,3 +16,7 @@ One coordinated candidate, not ten separate releases. Base 841070653f8f. No prod
 | #58 | Immutable guarded Strategy Lab lifecycle and protected-change tests; no automated order or live promotion integration. |
 
 Existing production and single-admin behavior preserved unless explicitly changed above. Browser receipts are local diagnostic claims and must never authorize operations. All older branches remain open until specific replacement functionality is certified. Do not equate repository/CI success with production resource or storage evidence.
+
+## Release package budget decision
+
+Exact-head PR verification run [49458862724](https://github.com/indigiti/QNext/actions/runs/49458862724) for `af589d600faa` passed all six built Vela live-market fixture combinations but rejected the assembled 21,580,467-byte runtime. This candidate explicitly increases the total ceiling from 21,500,000 to 21,600,000 bytes (+100,000 bytes, 0.465%; measured headroom 19,533 bytes). This is a bounded allowance for consolidated functionality, not a performance improvement. Component limits are reallocated from unused collector allowance: +42,000 Market Core, +11,000 Ops API, +1,000 Admin, -54,000 collector; aggregate component limits are unchanged. Workspace gzip, symbol-browser gzip, benchmark thresholds, inventory verification and all release gates remain unchanged. The prior measured baseline remains intact. Fresh exact-head artifact certification is mandatory; production CPU/RAM/latency and storage savings remain unverified.
