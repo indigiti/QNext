@@ -1,6 +1,6 @@
 // Loaded only for the selected Vela workspace. Keep this module free of
 // bootstrap side effects; registration and construction stay in main.ts.
-export { registerIcon, registerWidgetAction } from '@luxalgo/vela/plugin';
+export { registerIcon, registerWidgetAction, clockCorrection } from '@luxalgo/vela/plugin';
 export { VelaWorkspace } from '@luxalgo/vela/workspace';
 export { createQNextPineEngine, resolveQNextPineMode, withConfirmedMtfRecompute } from './pine-engine';
 export { VELA_INITIAL_HISTORY } from './charts/history-pagination';
