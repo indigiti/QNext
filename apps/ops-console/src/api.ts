@@ -488,7 +488,7 @@ export type DirectFeed = {
 export type DirectFeedConfig = { version: string; max_feeds: number; feeds: DirectFeed[]; activation: 'restart_required' };
 export type DirectCatalog = {
   adapter: DirectFeed['adapter']; discovered_at: string;
-  providers?: { adapter: DirectFeed['adapter']; exchange: string; state: 'DISCOVERED' | 'STAGING' | 'UNAVAILABLE'; count: number }[];
+  providers?: { adapter: DirectFeed['adapter']; exchange: string; state: 'DISCOVERED' | 'STAGING' | 'UNAVAILABLE'; count: number; history_timeframes?: string[]; discovery?: string }[];
   instruments: { instrument_id: string; provider_key: string; adapter?: DirectFeed['adapter']; candidate?: boolean; history_timeframes?: string[] }[];
 };
 
@@ -501,7 +501,7 @@ export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{p
 // Coalesce only concurrent read-only telemetry on the same authenticated
 // browser transport. Never cache results or join mutations/credential flows.
 const sharedReads = new Map<string, Promise<unknown>>();
-const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair']);
+const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair', '/direct-feed-catalog', '/direct-feeds', '/minute-watchlist', '/active-markets', '/okx-xauusd', '/okx-xauusdt']);
 
 export class OpsAPI {
   private readonly base: string;

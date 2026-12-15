@@ -33,3 +33,35 @@ describe('pinned Vela actual bundle range adapter', () => {
     expect(()=>patchVelaRange(installed.replace('function modelToValuePatch(model)', 'function incompatible(model)'))).toThrow(/contract changed/);
   });
 });
+
+
+it('uploads only changed geometry words to the actual pinned GL buffer adapter', () => {
+  const code=patchVelaRange(readFileSync(new URL('../node_modules/@luxalgo/vela/dist/'+VELA_RANGE_CHUNK,import.meta.url),'utf8'));
+  const start=code.indexOf('const qnextGeometryShadow = new WeakMap();');
+  const end=code.indexOf('function modelToValuePatch(model, previous)',start);
+  expect(start).toBeGreaterThan(0);
+  const upload=new Function(code.slice(start,end)+'\nreturn qnextUploadGeometry;')();
+  const calls: Array<{offset:number;bytes:number}>=[];
+  const gl={ARRAY_BUFFER:1,DYNAMIC_DRAW:2,
+    bufferData(_target:number,view:Float32Array){calls.push({offset:0,bytes:view.byteLength});},
+    bufferSubData(_target:number,offset:number,view:Float32Array){calls.push({offset,bytes:view.byteLength});}};
+  const buffer={}, nextBuffer={};
+  const vertices=new Float32Array(4096);
+  upload(gl,buffer,vertices);
+  upload(gl,buffer,vertices);
+  expect(calls).toEqual([{offset:0,bytes:16384}]);
+  vertices[4090]=3;
+  upload(gl,buffer,vertices);
+  expect(calls.at(-1)).toEqual({offset:4090*4,bytes:4});
+  vertices[4090]=0;
+  upload(gl,buffer,vertices);
+  expect(calls.at(-1)).toEqual({offset:4090*4,bytes:4});
+  vertices.fill(4);
+  upload(gl,buffer,vertices);
+  expect(calls.at(-1)).toEqual({offset:0,bytes:16384});
+  upload(gl,nextBuffer,vertices);
+  expect(calls.at(-1)).toEqual({offset:0,bytes:16384});
+  upload(gl,nextBuffer,vertices.subarray(0,2000));
+  expect(calls.at(-1)).toEqual({offset:0,bytes:8000});
+  expect(calls).toHaveLength(6);
+});

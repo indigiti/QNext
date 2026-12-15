@@ -46,3 +46,17 @@ func TestManagedDirectCatalogProviderIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedCatalogCapabilitiesSurviveDiscoveryFailure(t *testing.T) {
+	list := managedDirectCatalog(func(context.Context) (any, error) { return nil, errors.New("offline") })
+	raw, err := list(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := raw.(map[string]any)["providers"].([]managedCatalogProvider)
+	if providers[0].Discovery != "public_catalog" || len(providers[0].HistoryTimeframes) != 2 ||
+		providers[0].State != "UNAVAILABLE" || providers[1].Discovery != "staging_allowlist" ||
+		len(providers[1].HistoryTimeframes) != 1 || providers[1].HistoryTimeframes[0] != "1m" {
+		t.Fatalf("incorrect declared capability: %+v", providers)
+	}
+}

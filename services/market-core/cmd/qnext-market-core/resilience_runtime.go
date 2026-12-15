@@ -19,19 +19,26 @@ import (
 )
 
 func requiredInstrumentIDs(config marketconfig.Config) []string {
-	ids := make([]string, 0, 1+len(config.Synthetic.Legs))
-	ids = append(ids, config.Nifty.InstrumentID)
-	for _, leg := range config.Synthetic.Legs {
-		ids = append(ids, leg.InstrumentID)
+	ids := make([]string, 0)
+	seen := make(map[string]bool)
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, market := range config.EffectiveMarkets() {
+		add(market.Underlying.InstrumentID)
+		for _, leg := range market.Synthetic.Legs {
+			add(leg.InstrumentID)
+		}
 	}
 	return ids
 }
 
 func registerDhanMappings(marketConfig marketconfig.Config, config resilience.Config, registry *symbol.Registry) error {
-	required := requiredInstrumentIDs(marketConfig)
-	if err := config.RequireCoverage(required); err != nil {
-		return err
-	}
+	// Dhan is optional per active instrument; unbound instruments retain
+	// their Upstox authority. Reject invalid supplied mappings as before.
 	for _, mapping := range config.Instruments {
 		key, err := dhan.ParseInstrumentKey(mapping.DhanProviderKey)
 		if err != nil {
@@ -49,6 +56,31 @@ func registerDhanMappings(marketConfig marketconfig.Config, config resilience.Co
 		}
 	}
 	return nil
+}
+
+func resilienceAuthorityPlan(marketConfig marketconfig.Config, config resilience.Config) (map[string][]authority.Preference, map[string]bool, []dhan.InstrumentKey, error) {
+	policy := make(map[string][]authority.Preference)
+	recoverable := make(map[string]bool)
+	dhanKeys := make([]dhan.InstrumentKey, 0, len(config.Instruments))
+	for _, instrumentID := range requiredInstrumentIDs(marketConfig) {
+		policy[instrumentID] = []authority.Preference{
+			{Provider: upstox.ProviderName, Priority: 10, MaxStaleness: config.MaxStaleness()},
+		}
+		mapping, ok := config.Mapping(instrumentID)
+		if !ok {
+			continue
+		}
+		key, err := dhan.ParseInstrumentKey(mapping.DhanProviderKey)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		policy[instrumentID] = append(policy[instrumentID], authority.Preference{
+			Provider: dhan.ProviderName, Priority: 20, MaxStaleness: config.MaxStaleness(),
+		})
+		dhanKeys = append(dhanKeys, key)
+		recoverable[instrumentID] = mapping.Recoverable
+	}
+	return policy, recoverable, dhanKeys, nil
 }
 
 func runResilientMarket(
@@ -74,24 +106,9 @@ func runResilientMarket(
 		metrics = resilience.NewMetrics()
 	}
 
-	policy := make(map[string][]authority.Preference)
-	recoverable := make(map[string]bool)
-	dhanKeys := make([]dhan.InstrumentKey, 0, len(config.Instruments))
-	for _, instrumentID := range requiredInstrumentIDs(marketConfig) {
-		policy[instrumentID] = []authority.Preference{
-			{Provider: upstox.ProviderName, Priority: 10, MaxStaleness: config.MaxStaleness()},
-			{Provider: dhan.ProviderName, Priority: 20, MaxStaleness: config.MaxStaleness()},
-		}
-		mapping, ok := config.Mapping(instrumentID)
-		if !ok {
-			return fmt.Errorf("missing Dhan resilience mapping for %s", instrumentID)
-		}
-		key, err := dhan.ParseInstrumentKey(mapping.DhanProviderKey)
-		if err != nil {
-			return err
-		}
-		dhanKeys = append(dhanKeys, key)
-		recoverable[instrumentID] = mapping.Recoverable
+	policy, recoverable, dhanKeys, err := resilienceAuthorityPlan(marketConfig, config)
+	if err != nil {
+		return err
 	}
 
 	resolver, err := authority.NewResolver(registry, policy)
@@ -144,8 +161,7 @@ func runResilientMarket(
 	router.SetTransitionSink(resilience.NewTransitionStore(env("QNEXT_STORAGE_ROOT", "./storage")).Append)
 	onTick := func(tick domain.Tick) error {
 		if marketConfig.AutoLegsEnabled() &&
-			tick.Provider == upstox.ProviderName &&
-			tick.InstrumentID != marketConfig.Nifty.InstrumentID {
+			tick.Provider == upstox.ProviderName && len(policy[tick.InstrumentID]) == 0 {
 			// Dynamic option legs are currently Upstox-only synthetic inputs.
 			// They bypass provider-authority routing while the underlying NIFTY
 			// continues through the certified Upstox/Dhan authority state machine.
@@ -180,9 +196,11 @@ func runResilientMarket(
 	go runProviderLoop(ctx, upstox.ProviderName, metrics, func() error {
 		return upstoxSupervisor.Run(ctx, upstoxAccessToken, upstoxRequest, onTick)
 	})
-	go runProviderLoop(ctx, dhan.ProviderName, metrics, func() error {
-		return dhanPoller.Run(ctx, onTick)
-	})
+	if len(dhanKeys) > 0 {
+		go runProviderLoop(ctx, dhan.ProviderName, metrics, func() error {
+			return dhanPoller.Run(ctx, onTick)
+		})
+	}
 
 	<-ctx.Done()
 	return ctx.Err()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/provider/bitunix"
@@ -19,43 +20,81 @@ type managedCatalogInstrument struct {
 }
 
 type managedCatalogProvider struct {
-	Adapter  string `json:"adapter"`
-	Exchange string `json:"exchange"`
-	State    string `json:"state"`
-	Count    int    `json:"count"`
+	Adapter           string   `json:"adapter"`
+	Exchange          string   `json:"exchange"`
+	State             string   `json:"state"`
+	Count             int      `json:"count"`
+	HistoryTimeframes []string `json:"history_timeframes"`
+	Discovery         string   `json:"discovery"`
 }
 
-// Independent discovery status is part of the result. An unavailable OKX
-// catalog must not erase the separately implemented Bitunix staging lane.
-// No candidate becomes registered or enabled by this read-only operation.
-func managedDirectCatalog(listOKX func(context.Context) (any, error)) func(context.Context) (any, error) {
+// Every source exposes its own discovery and history capability. A failed
+// source must never suppress the independent sources or start ingestion.
+type managedCatalogSource struct {
+	provider managedCatalogProvider
+	list     func(context.Context) ([]managedCatalogInstrument, time.Time, error)
+}
+
+func combineManagedCatalog(sources []managedCatalogSource) func(context.Context) (any, error) {
 	return func(ctx context.Context) (any, error) {
 		rows := make([]managedCatalogInstrument, 0)
-		providers := []managedCatalogProvider{
-			{Adapter: "okx-linear-swap", Exchange: "OKX", State: "UNAVAILABLE"},
-			{Adapter: "bitunix-perpetual", Exchange: "BITUNIX", State: "STAGING"},
-		}
+		providers := make([]managedCatalogProvider, 0, len(sources))
 		var discoveredAt time.Time
-		if result, err := listOKX(ctx); err == nil {
-			if catalog, ok := result.(map[string]any); ok {
-				if instruments, ok := catalog["instruments"].([]okx.CatalogInstrument); ok {
-					discoveredAt, _ = catalog["discovered_at"].(time.Time)
-					providers[0].State, providers[0].Count = "DISCOVERED", len(instruments)
-					for _, row := range instruments {
-						rows = append(rows, managedCatalogInstrument{Adapter: "okx-linear-swap",
-							InstrumentID: row.InstrumentID, ProviderKey: row.ProviderKey, Base: row.Base, ContractSize: row.ContractSize,
-							HistoryTimeframes: []string{"5s", "1m"}})
-					}
+		for _, source := range sources {
+			provider := source.provider
+			found, at, err := source.list(ctx)
+			if err != nil {
+				provider.State = "UNAVAILABLE"
+			} else {
+				provider.Count = len(found)
+				rows = append(rows, found...)
+				if at.After(discoveredAt) {
+					discoveredAt = at
 				}
 			}
-		}
-		for _, key := range bitunix.StagingSymbols() {
-			rows = append(rows, managedCatalogInstrument{Adapter: "bitunix-perpetual", Candidate: true,
-				InstrumentID: "BITUNIX:" + key, ProviderKey: key,
-				HistoryTimeframes: []string{"1m"}})
-			providers[1].Count++
+			providers = append(providers, provider)
 		}
 		return map[string]any{"adapter": "okx-linear-swap", "discovered_at": discoveredAt,
 			"instruments": rows, "providers": providers}, nil
 	}
+}
+
+func managedDirectCatalog(listOKX func(context.Context) (any, error)) func(context.Context) (any, error) {
+	return combineManagedCatalog([]managedCatalogSource{
+		{
+			provider: managedCatalogProvider{Adapter: "okx-linear-swap", Exchange: "OKX", State: "DISCOVERED",
+				HistoryTimeframes: []string{"5s", "1m"}, Discovery: "public_catalog"},
+			list: func(ctx context.Context) ([]managedCatalogInstrument, time.Time, error) {
+				result, err := listOKX(ctx)
+				if err != nil {
+					return nil, time.Time{}, err
+				}
+				catalog, ok := result.(map[string]any)
+				instruments, valid := catalog["instruments"].([]okx.CatalogInstrument)
+				if !ok || !valid {
+					return nil, time.Time{}, fmt.Errorf("invalid OKX discovery response")
+				}
+				at, _ := catalog["discovered_at"].(time.Time)
+				rows := make([]managedCatalogInstrument, 0, len(instruments))
+				for _, row := range instruments {
+					rows = append(rows, managedCatalogInstrument{Adapter: "okx-linear-swap",
+						InstrumentID: row.InstrumentID, ProviderKey: row.ProviderKey, Base: row.Base, ContractSize: row.ContractSize,
+						HistoryTimeframes: []string{"5s", "1m"}})
+				}
+				return rows, at, nil
+			},
+		},
+		{
+			provider: managedCatalogProvider{Adapter: "bitunix-perpetual", Exchange: "BITUNIX", State: "STAGING",
+				HistoryTimeframes: []string{"1m"}, Discovery: "staging_allowlist"},
+			list: func(context.Context) ([]managedCatalogInstrument, time.Time, error) {
+				rows := make([]managedCatalogInstrument, 0)
+				for _, key := range bitunix.StagingSymbols() {
+					rows = append(rows, managedCatalogInstrument{Adapter: "bitunix-perpetual", Candidate: true,
+						InstrumentID: "BITUNIX:" + key, ProviderKey: key, HistoryTimeframes: []string{"1m"}})
+				}
+				return rows, time.Time{}, nil
+			},
+		},
+	})
 }

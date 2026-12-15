@@ -96,7 +96,7 @@ export function installDirectFeedEditor(host: HTMLElement, api: OpsAPI): void {
       catalog = discovery.status === 'fulfilled' ? discovery.value : undefined;
       const priorAdapter = adapter.value;
       const adapterNames = new Map<string, string>();
-      for (const provider of catalog?.providers ?? []) adapterNames.set(provider.adapter, provider.exchange + ' · ' + provider.state);
+      for (const provider of catalog?.providers ?? []) adapterNames.set(provider.adapter, provider.exchange + ' · ' + provider.state + (provider.history_timeframes?.length ? ' · repair ' + provider.history_timeframes.join('/') : ''));
       for (const feed of config?.feeds ?? []) {
         if (!adapterNames.has(feed.adapter)) adapterNames.set(feed.adapter, feed.adapter + ' · saved');
       }

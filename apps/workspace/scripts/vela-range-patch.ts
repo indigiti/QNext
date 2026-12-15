@@ -31,6 +31,42 @@ export function patchVelaRange(source: string): string {
     'if (!hint) for (const b of s.bars) {\n        if (!b) continue;\n        if (b.time < from) from = b.time;\n        if (b.time > to) to = b.time;\n      }');
   out = replaceOnce(out, 'for (const p of s.points) {\n        if (!p) continue;\n        if (p.time < from) from = p.time;\n        if (p.time > to) to = p.time;\n      }',
     'if (!hint) for (const p of s.points) {\n        if (!p) continue;\n        if (p.time < from) from = p.time;\n        if (p.time > to) to = p.time;\n      }');
+  // The same GL geometry buffer is used by both normal and glow passes.
+  // Track its exact last upload, not guessed time or model identity.
+  const upload = 'gl.bufferData(gl.ARRAY_BUFFER, b.view, gl.DYNAMIC_DRAW);';
+  if (out.split(upload).length !== 3) throw Error('Vela geometry upload contract changed');
+  out = out.replaceAll(upload, 'qnextUploadGeometry(gl, this.vbo, b.view);');
+  out = replaceOnce(out, 'function modelToValuePatch(model, previous) {', `const qnextGeometryShadow = new WeakMap();
+function qnextUploadGeometry(gl, buffer, view) {
+  // A single bounded CPU shadow per actual GL buffer; a restored context
+  // creates a new buffer identity and automatically takes the full path.
+  const size = view.byteLength;
+  const words = new Uint32Array(view.buffer, view.byteOffset, view.length);
+  if (!buffer || size < 4096 || size > 1048576) {
+    if (buffer) qnextGeometryShadow.delete(buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+    return;
+  }
+  let prior = qnextGeometryShadow.get(buffer);
+  if (!prior || prior.length !== words.length) {
+    gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+    qnextGeometryShadow.set(buffer, words.slice());
+    return;
+  }
+  let first = 0;
+  while (first < words.length && words[first] === prior[first]) first++;
+  if (first === words.length) return;
+  let end = words.length;
+  while (end > first && words[end-1] === prior[end-1]) end--;
+  if (end - first > words.length / 2) {
+    gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+    prior.set(words);
+  } else {
+    gl.bufferSubData(gl.ARRAY_BUFFER, first * 4, view.subarray(first, end));
+    prior.set(words.subarray(first, end), first);
+  }
+}
+function modelToValuePatch(model, previous) {`);
   return out;
 }
 
