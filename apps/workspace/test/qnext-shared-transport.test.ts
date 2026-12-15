@@ -483,7 +483,8 @@ it('retains corrected historical revision fences after the tail advances', async
     send(8,100,4,18);
     expect(scope.correctionRevision).toBe(correctionBefore+3);
     expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:NIFTY50','15s')]),correctionBefore)).toBe(true);
-    expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:NIFTY50','1m')]),correctionBefore)).toBe(false);
+    expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:NIFTY50','1m')]),correctionBefore)).toBe(true);
+    expect(hasScopedCorrection(scope,new Set([correctionKey('NSE:BANKNIFTY','1m')]),correctionBefore)).toBe(false);
     expect(consumer.mock.calls.map(([bar])=>[bar.time,bar.revision,bar.close])).toEqual([
       [100,3,15],[200,0,11],[100,4,17],[50,0,9],[100,4,18],
     ]);
