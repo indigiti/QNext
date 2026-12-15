@@ -401,7 +401,8 @@ it('reuses complete styled arrays on diagnostic-only revisions without hiding up
     bars[990]!.high += 10;
     session.notifyBars();
     const revised = handlers.onModel.mock.calls.at(-1)![0];
-    expect(handlers.onModel).toHaveBeenCalledTimes(2);
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    expect(revised).toBe(first);
     expect(revised.series[0].points).toBe(first.series[0].points);
     expect(revised.series[1].points).toBe(first.series[1].points);
     expect(revised.fills[0].colors).toBe(first.fills[0].colors);
