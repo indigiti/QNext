@@ -2,9 +2,10 @@ import { Vela } from '@luxalgo/vela';
 import { readFileSync } from 'node:fs';
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
 const expected = {
-  '@luxalgo/vela': '0.10.14',
-  '@luxalgo/vela-pinets': '0.3.4',
+  '@luxalgo/vela': '0.11.2',
+  '@luxalgo/vela-pinets': '0.3.6',
   pinets: '0.13.1',
   'lightweight-charts': '5.3.0',
 };
@@ -21,7 +22,7 @@ const checks = [
 
   ...Object.entries(expected).map(([name, version]) => [
     `pinned ${name}@${version}`,
-    manifest.dependencies?.[name] === version,
+    manifest.dependencies?.[name] === version && lock.packages?.['node_modules/' + name]?.version === version,
   ]),
   ['Vela constructor', typeof Vela === 'function'],
   ['in-place setMarket for bounded history and tab resume', typeof Vela.prototype.setMarket === 'function'],
@@ -30,7 +31,7 @@ const checks = [
   ['workspace getState', typeof VelaWorkspace.prototype.getState === 'function'],
   ['workspace applyState', typeof VelaWorkspace.prototype.applyState === 'function'],
   ['workspace destroy', typeof VelaWorkspace.prototype.destroy === 'function'],
-  ['Vela fullscreen API (v0.10.14)', typeof VelaWorkspace.prototype.setFullscreen === 'function'],
+  ['Vela fullscreen API (v0.11.2)', typeof VelaWorkspace.prototype.setFullscreen === 'function'],
   ['PineEngine constructor', typeof PineEngine === 'function'],
   ['PineWorkerEngine constructor', typeof PineWorkerEngine === 'function'],
   ['PineEngine streaming capability', new PineEngine().capabilities.streaming === true],

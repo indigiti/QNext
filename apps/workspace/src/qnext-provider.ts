@@ -88,7 +88,12 @@ export function hasScopedCorrection(scope: ReturnType<typeof createQNextReadScop
   keys: ReadonlySet<string>, since: number): boolean {
   // Eviction means exact negative evidence is no longer available.
   if (scope.correctionFloor > since) return true;
-  for (const key of keys) if ((scope.correctionKeys.get(key) ?? 0) > since) return true;
+  // A corrected canonical child can alter another timeframe of the same
+  // instrument. Only exclude a correction from a different instrument.
+  const instruments = new Set([...keys].map(key => JSON.parse(key)[0]));
+  for (const [key, epoch] of scope.correctionKeys) {
+    if (epoch > since && instruments.has(JSON.parse(key)[0])) return true;
+  }
   return false;
 }
 

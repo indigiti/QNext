@@ -1,7 +1,7 @@
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { nextVelaHistoryDepth, VELA_INITIAL_HISTORY, VELA_MAX_HISTORY } from './history-pagination';
 
-// Vela 0.10.14 owns live updates, hidden-tab gap healing, and viewport policy.
+// Vela 0.11.2 owns live updates, hidden-tab gap healing, and viewport policy.
 // Extend older history only after a leftward pan, using depth-only setMarket.
 // Never set visibleRange on a routine refresh: its data-bounded timestamps
 // cannot preserve empty right margins or exact zoom.

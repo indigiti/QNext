@@ -76,3 +76,18 @@ Formation is not write omission. Keep the existing permanent dependency
 activation, source durability, exact lineage parity and recovery gates;
 unproven records remain physical. No existing files are retired by this
 change. Verify with real session evidence before claiming disk reduction.
+
+
+## Admin dependency cutover
+
+Storage > Advanced retention settings > Canonical write cutover (UTC)
+accepts a UTC date, inherit (existing host environment), or off. Save
+with the existing confirmation and restart both managed services. A new
+date is accepted only with storage actions authorized and the existing
+verified permanent-history marker; daily recycle must be disabled.
+The request does not create that marker, remove files, authorize an
+independent recovery claim or bypass the per-record proof writer.
+The two writers read the same saved policy at startup. Check actual
+dependency activation and omitted/held counters in Admin. Off disables
+the permanent dependency writer after restart; pre-existing live
+references remain readable and legacy direct-feed settings are separate.

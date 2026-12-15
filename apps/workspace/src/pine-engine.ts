@@ -140,7 +140,7 @@ export function withConfirmedMtfRecompute(
       const tracked = correctionScope && req.fetchSeries ? trackMtfCorrections(req, correctionScope) : undefined;
       req = tracked?.request ?? req;
       if (streaming) {
-        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision, tracked?.relevant);
+        return revisionSafeLiveSession(req, engine.execute(req, handlers), correctionRevision, tracked?.relevant, historyRevision);
       }
       // Rebuild from the latest candle snapshot rather than mutating a cached
       // secondary Pine context. Input changes still trigger a run immediately.
@@ -252,12 +252,15 @@ function revisionSafeLiveSession(
   session: ExecutionSession,
   correctionRevision?: () => number,
   relevantCorrection?: (since: number) => boolean,
+  historyRevision?: () => number,
 ): ExecutionSession {
   const revisions = new BarRevisionIndex(VELA_MAX_HISTORY, true);
   const barsNow = () => req.getBars?.() ?? req.bars;
   const initial = barsNow();
   revisions.capture(initial);
   let lastTime = initial.at(-1)?.time;
+  let firstTime = initial[0]?.time;
+  let observedHistory = historyRevision?.();
   const readCorrection = req.fetchSeries ? correctionRevision : undefined;
   let observedCorrection = readCorrection?.();
   let pendingBackfill = req.historyState === 'backfill';
@@ -287,7 +290,16 @@ function revisionSafeLiveSession(
       if (pendingBackfill && reason !== 'complete') return;
       const bars = barsNow();
       const oldCount = revisions.length;
-      const prefix = revisions.prefix(bars);
+      const currentHistory = historyRevision?.();
+      // Production provider increments historyRevision before late/corrected
+      // updates and REST history merges. Ordinary forming ticks in an unchanged
+      // window need only exact tail comparison. Boundary/completion notifications
+      // and callers without that contract retain the full exact scan.
+      const tailOnly = historyRevision !== undefined && currentHistory === observedHistory &&
+        !pendingBackfill && reason === undefined && oldCount > 0 && bars.length === oldCount &&
+        Object.is(firstTime, bars[0]?.time) && Object.is(lastTime, bars.at(-1)?.time);
+      const prefix = tailOnly ? (revisions.matchesAt(bars, oldCount - 1) ? oldCount : oldCount - 1) : revisions.prefix(bars);
+      observedHistory = currentHistory;
       const changed = prefix !== bars.length || oldCount !== bars.length;
       const correction = readCorrection?.();
       const secondaryChanged = correction !== observedCorrection &&
@@ -302,6 +314,7 @@ function revisionSafeLiveSession(
       if (!changed && !restart) return;
       revisions.capture(bars, prefix);
       lastTime = bars.at(-1)?.time;
+      firstTime = bars[0]?.time;
       pendingBackfill = false;
       session.notifyBars(restart ? 'complete' : undefined);
     },

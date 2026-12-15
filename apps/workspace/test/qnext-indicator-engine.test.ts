@@ -198,6 +198,10 @@ describe('IP unchanged native model deduplication', () => {
     expect(handlers.onModel).toHaveBeenCalledTimes(1);
     bars[0]!.high += 2;
     session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    expect((await session.getContext!())?.plots.PRICE.map(p=>p.value)).toEqual([10,12,15]);
+    bars[0]!.close += 1;
+    session.notifyBars('update' as Parameters<typeof session.notifyBars>[0]);
     expect(handlers.onModel).toHaveBeenCalledTimes(2);
     session.update({upColor:'#112233'});
     expect(handlers.onModel).toHaveBeenCalledTimes(3);
@@ -401,7 +405,8 @@ it('reuses complete styled arrays on diagnostic-only revisions without hiding up
     bars[990]!.high += 10;
     session.notifyBars();
     const revised = handlers.onModel.mock.calls.at(-1)![0];
-    expect(handlers.onModel).toHaveBeenCalledTimes(2);
+    expect(handlers.onModel).toHaveBeenCalledTimes(1);
+    expect(revised).toBe(first);
     expect(revised.series[0].points).toBe(first.series[0].points);
     expect(revised.series[1].points).toBe(first.series[1].points);
     expect(revised.fills[0].colors).toBe(first.fills[0].colors);

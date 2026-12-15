@@ -42,7 +42,19 @@ try {
     $policy->save(['raw_days' => 15, 'log_rotation_enabled' => true, 'confirm' => 'APPLY STORAGE POLICY'], true);
     storagePolicyAssert($policy->read()['raw_days'] === 15);
     storagePolicyAssert($policy->status()['state'] === 'NOT_RUN');
+    $cutover = ['canonical_dependency_from_utc' => '2026-12-16', 'confirm' => 'APPLY STORAGE POLICY'];
+    rejected(fn() => $policy->save($cutover, true));
+    file_put_contents($root . '/config/canonical-candles-permanent', "PERMANENT CANONICAL HISTORY/1\n");
+    rejected(fn() => $policy->save($cutover, false));
+    rejected(fn() => $policy->save(array_replace($cutover, ['canonical_dependency_from_utc' => '2026-02-30']), true));
+    rejected(fn() => $policy->save(array_replace($cutover, ['online_recycle_daily' => true]), true, true));
+    storagePolicyAssert($policy->save($cutover, true)['canonical_dependency_from_utc'] === '2026-12-16');
+    storagePolicyAssert($policy->status()['canonical_activation_ready'] === true);
+    storagePolicyAssert($policy->save(['confirm' => 'APPLY STORAGE POLICY'], false)['canonical_dependency_from_utc'] === '2026-12-16');
+    storagePolicyAssert($policy->save(['canonical_dependency_from_utc' => 'off', 'confirm' => 'APPLY STORAGE POLICY'], false)['canonical_dependency_from_utc'] === 'off');
+
 } finally {
+    @unlink($root . '/config/canonical-candles-permanent');
     @unlink($root . '/config/storage-policy.json');
     @rmdir($root . '/config');
     @rmdir($root);
