@@ -92,3 +92,28 @@ Direct exchange/provider directory management routes to the existing
 symbol workspace and feed editor. Candidate providers without supported
 adapters remain candidates. No entitlement or live availability claim
 follows from saved configuration.
+
+
+## Persistent worker correction acceptance
+
+The Q2 browser gate now builds a separate test-only Vite fixture and
+exercises one real Pine Worker session through initial history, forming
+tail, append, old primary correction and idle secondary correction.
+Reference plots come from a fresh in-process PineEngine snapshot.
+Already-subscribed correction events wake the session via a coalesced
+microtask; no new market subscriptions are opened. Because the upstream
+worker routes secondary fetches through a shared callback, worker
+invalidation deliberately remains conservative across symbols. Sessions
+remove their correction listener on stop. This fixture does not certify
+production throughput or corrections on streams not delivered to the
+browser.
+
+Vela 0.11.2's native applyPatch replaces the complete series arrays.
+Sending only a changed tail would truncate historical geometry. The
+existing full-model delivery contract remains intact; genuine partial
+series replacement requires an upstream renderer/orchestrator change
+and separate numerical and visual acceptance.
+
+Live Vela time chrome uses the uncached server_time_ms from the existing
+timeframe endpoint through clockCorrection.setServerTimeSource. Vela
+owns its resync and retry cadence; historical Indicator Lab is unaffected.
