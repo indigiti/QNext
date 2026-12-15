@@ -13,6 +13,9 @@ func TestDependencyCutoverPolicy(t *testing.T) {
 	if err := os.Mkdir(config, 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("QNEXT_CANONICAL_POLICY_MANAGED", "0")
+	t.Setenv("QNEXT_SHARED_UPSTOX", "1")
+	t.Setenv("QNEXT_DIRECT_CANONICAL_ONLY", "0")
 	t.Setenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION", "1")
 	t.Setenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC", "2026-12-15")
 	path := filepath.Join(config, "storage-policy.json")
@@ -43,5 +46,32 @@ func TestDependencyCutoverPolicy(t *testing.T) {
 		if tc.want == "" && !from.IsZero() {
 			t.Fatal("disabled or invalid policy supplied cutover")
 		}
+	}
+}
+
+func TestManagedDependencyCutoverDoesNotRereadAdminPolicy(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "storage-policy.json"), []byte(`{"schema":"QNEXT.STORAGE.POLICY/1","canonical_dependency_from_utc":"2026-12-16"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storage := filepath.Join(root, "storage")
+	t.Setenv("QNEXT_CANONICAL_POLICY_MANAGED", "1")
+	t.Setenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION", "0")
+	if requested, from, err := DependencyCutover(storage); requested || !from.IsZero() || err != nil {
+		t.Fatal("managed gate bypassed by Admin policy")
+	}
+	t.Setenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION", "1")
+	t.Setenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC", "2026-12-15")
+	if requested, from, err := DependencyCutover(storage); !requested || from.Format("2006-01-02") != "2026-12-15" || err != nil {
+		t.Fatal("managed cutover changed after supervisor resolution")
+	}
+	t.Setenv("QNEXT_CANONICAL_POLICY_MANAGED", "0")
+	t.Setenv("QNEXT_SHARED_UPSTOX", "0")
+	if requested, from, err := DependencyCutover(storage); !requested || !from.IsZero() || err == nil {
+		t.Fatal("legacy split writer accepted explicit cutover")
 	}
 }
