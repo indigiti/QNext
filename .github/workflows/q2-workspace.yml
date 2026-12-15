@@ -110,6 +110,7 @@ jobs:
           python -m pip install --disable-pip-version-check playwright==1.51.0
           python -m playwright install --with-deps chromium
           python scripts/browser-indicator-lab.py
+          python scripts/browser-pine-live.py
 
       - name: Validate paper marker endpoint syntax
         run: php -l public/api/v1/paper-markers/index.php
