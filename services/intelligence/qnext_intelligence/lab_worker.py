@@ -23,6 +23,7 @@ from .lab_snapshot import (
 from .learning import CandidateModel, build_learning_dataset, train_candidate
 from .lab_ml import LabMLCandidate, SCHEMA as LAB_ML_SCHEMA, dependency_status, train_ml_challenger
 from .lab_recommendation import build_recommendation
+from .lab_advisory import build_certified_advisory
 from .lab_shadow import (
     ShadowConfig,
     ShadowObservation,
@@ -630,8 +631,8 @@ def _shadow_observation(
     if not experiment_id:
         raise ValueError("experimentId is required")
     experiment = registry.get(experiment_id)
-    if experiment.lifecycle_state != "SHADOW":
-        raise ValueError("shadow observations require SHADOW state")
+    if experiment.lifecycle_state not in {"SHADOW", "CERTIFIED"}:
+        raise ValueError("observations require SHADOW or CERTIFIED state")
 
     config_record = registry.read_shadow_config(experiment_id)
     if not isinstance(config_record, Mapping):
@@ -682,6 +683,21 @@ def _shadow_observation(
     recommendation = registry.read_result_record(experiment_id, "recommendation.json")
     if not isinstance(recommendation, Mapping):
         raise ValueError("shadow recommendation policy is missing")
+
+    if experiment.lifecycle_state == "CERTIFIED":
+        evaluation = registry.read_evaluation(experiment_id, "SHADOW")
+        if not evaluation or evaluation.get("gate_passed") is not True or evaluation.get("model_spec_hash") != selected_model.model_hash:
+            raise ValueError("selected model is not certified")
+        certified_at = int(evaluation["evaluated_at_ms"])
+        if current.as_of_time_ms < certified_at:
+            return {"ignored": True, "reason": "pre_certification_bar"}
+        advisory = build_certified_advisory(
+            experiment=experiment, current=current, selected_model=selected_model,
+            recommendation_policy=recommendation, certified_at_ms=certified_at,
+            created_at_ms=int(time.time() * 1000),
+        ).to_record()
+        registry.save_certified_advisory(experiment_id, advisory)
+        return {"advisory": advisory}
 
     observation = score_shadow_observation(
         experiment_id=experiment_id,

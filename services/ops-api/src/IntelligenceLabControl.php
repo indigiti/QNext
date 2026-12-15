@@ -141,7 +141,7 @@ final class IntelligenceLabControl
         if (is_dir($root)) {
             foreach (glob($root . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
                 $manifest = $this->readJson($dir . '/manifest.json');
-                if (!is_array($manifest) || ($manifest['lifecycle_state'] ?? '') !== 'SHADOW') {
+                if (!is_array($manifest) || !in_array($manifest['lifecycle_state'] ?? '', ['SHADOW','CERTIFIED'], true)) {
                     continue;
                 }
                 $config = $this->readJson($dir . '/shadow/config.json');
@@ -154,12 +154,41 @@ final class IntelligenceLabControl
                     'timeframe' => $manifest['timeframe'] ?? '',
                     'indicator_configuration_hash' => $manifest['indicator_configuration_hash'] ?? '',
                     'feature_schema_version' => $manifest['feature_schema_version'] ?? '',
+                    'lifecycle_state' => $manifest['lifecycle_state'],
                     'horizon_bars' => $config['horizon_bars'] ?? 0,
                     'started_at_ms' => $config['started_at_ms'] ?? 0,
                 ];
             }
         }
         return ['targets' => $targets];
+    }
+
+    public function certifiedAdvisory(string $id): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,96}$/D', $id)) throw new RuntimeException('invalid experiment id');
+        $dir = $this->storageRoot() . '/experiments/' . $id;
+        if (is_link($dir) || is_link($dir . '/advisory') || is_link($dir . '/results')) return ['advisory'=>null];
+        $read = static function(string $path): ?array {
+            if (is_link($path) || !is_file($path)) return null;
+            $raw = file_get_contents($path,false,null,0,65537);
+            if (!is_string($raw) || strlen($raw)>65536) return null;
+            $value = json_decode($raw,true);
+            return is_array($value)?$value:null;
+        };
+        $manifest = $read($dir . '/manifest.json');
+        $evaluation = $read($dir . '/results/shadow.json');
+        $record = $read($dir . '/advisory/latest.json');
+        if (($manifest['lifecycle_state']??null)!=='CERTIFIED' || ($evaluation['gate_passed']??null)!==true ||
+            ($record['schema']??null)!=='QNEXT.INTELLIGENCE.CERTIFIED_ADVISORY/1' ||
+            !is_string($record['model_hash']??null) || ($evaluation['model_spec_hash']??null)!==$record['model_hash']) return ['advisory'=>null];
+        foreach (['experiment_id','instrument_id','timeframe','indicator_configuration_hash','feature_schema_version'] as $field) {
+            if (!is_string($record[$field]??null) || $record[$field]!==($manifest[$field]??null)) return ['advisory'=>null];
+        }
+        if ($record['experiment_id']!==$id || !in_array($record['decision']??null,['BUY','SELL','NO_TRADE'],true)) return ['advisory'=>null];
+        $asOf=$record['as_of_time_ms']??null;
+        if (!is_int($asOf) || $asOf<($evaluation['evaluated_at_ms']??PHP_INT_MAX) || $asOf>(int)(microtime(true)*1000)) return ['advisory'=>null];
+        // Return only the narrow advisory fields; never model/feature data.
+        return ['advisory'=>array_intersect_key($record,array_flip(['advisory_id','experiment_id','instrument_id','timeframe','indicator_configuration_hash','feature_schema_version','model_hash','decision','as_of_time_ms','entry_price','target1_price','target2_price','invalidation_price']))];
     }
 
     public function submitShadowObservation(array $payload): array

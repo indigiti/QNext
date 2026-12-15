@@ -196,6 +196,7 @@ async function bootstrapVela(timeframes: string[]) {
       { name: 'CaliCells probability', load: async () => (await import('./charts/calicells/vela-probability-heatmap')).registerCaliProbabilityHeatmap },
       { name: 'Captured Footprint', load: async () => (await import('./charts/calicells/vela-footprint')).registerCapturedFootprint },
       { name: 'CaliTrend', load: async () => (await import('./charts/calicells/vela-trend')).registerCaliTrend },
+      { name: 'Smart Zones', load: async () => (await import('./charts/smart-zones')).registerSmartZones },
     ], (name, error) => console.warn(`QNext optional chart extension unavailable: ${name}`, error));
   }
   if (!indicatorLabMode) {

@@ -135,6 +135,15 @@ def main():
                     {"instrument_id": "OKX:XAU-USDT-SWAP", "ticker": "XAU-USDT-SWAP", "exchange": "OKX", "type": "futures"}
                 ]}))
                 page.route("**/qnext/api/v1/feed-status/", lambda r: r.fulfill(json={
+                    "markets": [{"symbol": "NIFTY", "exchange": "NSE",
+                                 "underlying_instrument_id": "NSE:NIFTY50",
+                                 "synthetic_instrument_id": "QNEXT:NIFTY-SYN"}],
+                    "direct_feeds": {"feeds": [
+                        {"spec": {"instrument_id": "OKX:XAU-USDT-SWAP", "adapter": "okx-swap", "enabled": True},
+                         "exchange": "OKX", "provider": "OKX", "active": True},
+                        {"spec": {"instrument_id": "OKX:DISABLED", "adapter": "okx-swap", "enabled": False},
+                         "exchange": "OKX", "provider": "OKX", "active": False}
+                    ]},
                     "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": "GOOD",
                         "last_event_time_ms": 1797033600000}}, "runtime": {"history": {"persistence": {"pending": 0}}}}
                 }))
@@ -153,6 +162,12 @@ def main():
 
                 expect(page.locator("#universal-symbol-count")).to_have_text("3")
                 expect(page.locator("#universal-market-activity")).to_contain_text("NSE:NIFTY50")
+                activity = page.locator("#universal-market-activity")
+                expect(activity.locator("tr")).to_have_count(4)
+                expect(activity.locator("tr").filter(has_text="NSE:NIFTY50")).to_contain_text("GOOD")
+                expect(activity.locator("tr").filter(has_text="QNEXT:NIFTY-SYN+")).to_contain_text("—")
+                expect(activity).to_contain_text("OKX:XAU-USDT-SWAP")
+                expect(activity).not_to_contain_text("OKX:DISABLED")
                 expect(page.locator("#universal-pending")).to_have_text("0")
                 assert_full_width("#ops-dashboard-card")
 

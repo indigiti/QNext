@@ -471,6 +471,29 @@ class IntelligenceLabRegistry:
                 records.append(decoded)
         return tuple(records)
 
+    def save_certified_advisory(self, experiment_id: str, record: Mapping[str, Any]) -> None:
+        experiment = self.get(experiment_id)
+        if experiment.lifecycle_state != "CERTIFIED":
+            raise ValueError("advisory requires certified experiment")
+        evaluation = self.read_evaluation(experiment_id, "SHADOW")
+        if not evaluation or evaluation.get("gate_passed") is not True or evaluation.get("model_spec_hash") != record.get("model_hash"):
+            raise ValueError("advisory model is not the certified model")
+        for field in ("experiment_id", "instrument_id", "timeframe", "indicator_configuration_hash", "feature_schema_version"):
+            if getattr(experiment, field) != record.get(field):
+                raise ValueError("advisory context mismatch")
+        root = self._experiment_dir(experiment_id) / "advisory"
+        identifier = str(record.get("advisory_id", ""))
+        self._validate_id(identifier)
+        latest = root / "latest.json"
+        if latest.is_file():
+            previous = json.loads(latest.read_text(encoding="utf-8"))
+            if int(previous.get("as_of_time_ms", 0)) >= int(record["as_of_time_ms"]):
+                return
+        artifact = root / (identifier + ".json")
+        if not artifact.exists():
+            self._write_json(artifact, record, overwrite=False)
+        self._write_json(latest, record, overwrite=True)
+
     def read_result_record(
         self,
         experiment_id: str,

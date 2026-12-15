@@ -159,13 +159,34 @@ func runResilientMarket(
 		return err
 	}
 	router.SetTransitionSink(resilience.NewTransitionStore(env("QNEXT_STORAGE_ROOT", "./storage")).Append)
+	// Explicit staging opt-in: quote snapshots do not prove exchange tick
+	// continuity. Existing primary-only runtime remains the default.
+	var mapper *dhanDynamicOptionMapper
+	var keySnapshot func() []dhan.InstrumentKey
+	if env("QNEXT_DHAN_DYNAMIC_OPTIONS", "0") == "1" && marketConfig.AutoLegsEnabled() && len(dhanKeys) > 0 && len(dhanKeys) <= 872 {
+		keys := dhan.NewKeyRegistry(dhanKeys)
+		mapper, err = newDhanDynamicOptionMapper(marketConfig, config, dhan.OptionChainClient{},
+			dhanAccessToken, dhanClientID, registry, resolver, keys, func(err error) {
+				metrics.ObserveError(dhan.ProviderName)
+				log.Printf("Dhan dynamic option mapping: %v", err)
+			})
+		if err != nil {
+			return err
+		}
+		keySnapshot = keys.Snapshot
+		go mapper.Run(ctx)
+	}
 	onTick := func(tick domain.Tick) error {
-		if marketConfig.AutoLegsEnabled() &&
-			tick.Provider == upstox.ProviderName && len(policy[tick.InstrumentID]) == 0 {
-			// Dynamic option legs are currently Upstox-only synthetic inputs.
-			// They bypass provider-authority routing while the underlying NIFTY
-			// continues through the certified Upstox/Dhan authority state machine.
-			return downstream(tick)
+		if marketConfig.AutoLegsEnabled() && len(policy[tick.InstrumentID]) == 0 {
+			if tick.Provider == upstox.ProviderName && mapper != nil {
+				mapper.Observe(tick.InstrumentID)
+			}
+			if mapper == nil || !mapper.Covered(tick.InstrumentID) {
+				if tick.Provider == upstox.ProviderName {
+					return downstream(tick)
+				}
+				return nil
+			}
 		}
 		return router.HandleContext(ctx, tick)
 	}
@@ -177,6 +198,7 @@ func runResilientMarket(
 		AccessToken:  dhanAccessToken,
 		ClientID:     dhanClientID,
 		Keys:         dhanKeys,
+		KeySnapshot:  keySnapshot,
 		Interval:     config.DhanPollInterval(),
 		NextSequence: func() uint64 { return dhanSequence.Add(1) },
 		OnError: func(err error) {

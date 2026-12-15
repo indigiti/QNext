@@ -19,7 +19,8 @@ concurrency:
 jobs:
   build-release:
     name: Build DigiOps release
-    runs-on: ubuntu-latest
+    # Playwright 1.51 supports Ubuntu 24.04, not the moving latest image.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout source
@@ -45,6 +46,13 @@ jobs:
           npm test
           npm run vela:parity
           npm run build
+
+      - name: Built Vela live market acceptance
+        working-directory: apps/workspace
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          python scripts/browser-live-market.py
 
       - name: Build Ops Console
         working-directory: apps/ops-console
@@ -96,6 +104,7 @@ jobs:
           bash tests/certification/qnext-stage-release.sh
           bash -n deploy/qnext-intelligence-lab-python
           php services/ops-api/tests/smoke.php
+          php services/ops-api/tests/access_smoke.php
           php services/ops-api/tests/storage_health.php
           php services/ops-api/tests/storage_days.php
           php services/ops-api/tests/storage_policy.php

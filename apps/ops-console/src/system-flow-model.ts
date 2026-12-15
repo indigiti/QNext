@@ -1,3 +1,4 @@
+import type { BrowserReceipt } from '../../shared/browser-receipt';
 export type FlowState = 'live' | 'fault' | 'waiting' | 'unknown' | 'closed' | 'degraded';
 export type FlowNode = { id: string; title: string; state: FlowState; detail: string; route: string };
 type Timed = { last_event_time_ms?: number; last_received_time_ms?: number; quality?: string; provider?: string };
@@ -13,6 +14,7 @@ export type StorageRuntime = {
   omitted_records?: number; held_records?: number; independent_requested?: boolean; independent_active?: boolean;
 };
 export type FlowFeed = {
+  direct_feeds?: { feeds?: { spec: { instrument_id: string; enabled: boolean } }[] };
   storage_runtime?: StorageRuntime;
   live_configured?: boolean;
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
@@ -43,7 +45,7 @@ function freshness(at: number | undefined, now: number, closed: boolean, limit =
   return now - at <= limit && at <= now + 5_000 ? 'live' : 'fault';
 }
 
-export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number): FlowNode[] {
+export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undefined, symbol: string, now: number, receipt?: BrowserReceipt): FlowNode[] {
   const t = feed?.telemetry;
   const w = t?.system_flow?.upstox;
   const r = t?.system_flow?.shared_research;
@@ -85,8 +87,14 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const priceAt = isPlus ? syn?.snapshot_at_ms : selected?.last_event_time_ms;
   const priceState = closed ? 'closed' : preSession ? 'waiting' : !feed || !quality ? (priceAt ? 'unknown' : 'waiting') : quality !== 'GOOD' ? 'degraded' : freshness(priceAt, now, false);
   const formation = t?.runtime?.subminute?.integrity?.latest?.[symbol];
-  const formationState: FlowState = !formation ? 'unknown' : closed ? 'closed' :
-    ['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded';
+  const audit = feed?.live_integrity;
+  const audited = audit?.series_evidence?.[symbol+'|5s'];
+  const publishedFinal = isPlus && audit?.enabled === true && audit.audit_dropped === 0 &&
+    audit.persist_errors === 0 && (audited?.final_events ?? 0) > 0 && audited?.last_final_open_ms
+    ? audited.last_final_open_ms + 5000 : undefined;
+  const formationState: FlowState = closed ? 'closed' : preSession ? 'waiting' : formation ?
+    (['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded') :
+    publishedFinal ? (freshness(publishedFinal,now,false)==='live' ? 'unknown' : 'degraded') : 'unknown';
   const persistence = t?.runtime?.history?.persistence;
   const persistState: FlowState = persistence?.last_error ? 'fault' : Math.max(persistence?.flush_lag_ms ?? 0, persistence?.oldest_pending_age_ms ?? 0) >= 30000 ? 'degraded' : !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
     health.status === 'WAITING' ? 'waiting' : health.missing > 0 || health.degraded > 0 ? 'degraded' :
@@ -102,9 +110,9 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
       isPlus ? researchDetail :
       (w?.subscriptions ?? '—') + (w?.pool ? '/' + (w.desired_keys ?? '—') + ' applied / desired keys' : ' initial / reconciled keys') + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
-    n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : 'No per-symbol formation evidence', 'candles'),
+    n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : publishedFinal ? 'SYN+ final observed '+age(publishedFinal,now)+' · formation quality unverified' : 'No per-symbol formation evidence', 'candles'),
     n('storage', 'Canonical persistence', persistState, (health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
-    n('chart', 'Browser chart', 'unknown', 'Chart receipt not instrumented; broker publish is not delivery proof', 'diagnostics'),
+    n('chart', 'Browser callback', receipt ? 'live' : 'unknown', receipt ? 'Local WSS callback · ' + receipt.dispatch_us + 'µs dispatch' + (receipt.next_frame_us === undefined ? '' : ' · ' + receipt.next_frame_us + 'µs next-frame opportunity') + ' · not paint proof' : 'No matching recent local callback; broker publish is not delivery proof', 'diagnostics'),
   ];
 }

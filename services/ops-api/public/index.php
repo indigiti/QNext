@@ -49,7 +49,7 @@ function request_body(): array
 {
     // Bound request memory before parsing, including chunked requests.
     // Large indicator imports still have a generous 2 MiB envelope.
-    $limit = 2 * 1024 * 1024;
+    $limit = (request_path() === '/intelligence-lab/import' ? 9 : 2) * 1024 * 1024;
     $length = $_SERVER['CONTENT_LENGTH'] ?? '';
     if (is_string($length) && ctype_digit($length) && (float) $length > $limit) {
         respond(413, ['error' => 'request body too large']);
@@ -277,8 +277,42 @@ try {
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
         // Only the static first route segment; never tokens, bodies, IDs or URLs.
         $operation = explode('/', ltrim($path, '/'), 2)[0];
-        if (!in_array($operation, ['auth','config','active-markets','candle-timeframes','chart-timeframes','session-policy','direct-feeds','okx-xauusd','okx-xauusdt','service','releases','rollback','secrets','storage-policy','storage-days','history-repair','custom-indicators','workspace-settings','intelligence','intelligence-lab','syn-plus-paper','smoke','dhan-standby-check'], true)) $operation = 'other';
+        if (!in_array($operation, ['auth','config','active-markets','candle-timeframes','chart-timeframes','session-policy','direct-feeds','okx-xauusd','okx-xauusdt','service','releases','rollback','secrets','storage-policy','storage-days','history-repair','custom-indicators','workspace-settings','intelligence','intelligence-lab','syn-plus-paper','smoke','dhan-standby-check','access'], true)) $operation = 'other';
         $GLOBALS['qnextAudit'] = [$audit, $method, $operation];
+    }
+
+    // These routes are administrator-only onboarding management. No
+    // ordinary-user identity or broker account is trusted by this API.
+    if (str_starts_with($path, '/access/')) {
+        $store = new \QNext\Ops\InviteApprovalStore($config->privateRoot . '/secrets/access-governance.json');
+        $governance = new \QNext\Ops\AccessGovernance($store);
+        $features = new \QNext\Ops\FeatureEntitlements($store);
+        $actor = 'ops-admin';
+        if ($method === 'GET' && $path === '/access/overview') {
+            respond(200, $governance->adminSnapshot());
+        }
+        if ($method === 'GET' && preg_match('#^/access/effective/([A-Za-z0-9._:@+-]{1,128})$#D', $path, $matches)) {
+            respond(200, $features->effectiveForUser($matches[1]));
+        }
+        if ($method === 'POST') {
+            $input = request_body();
+            if ($path === '/access/policy') respond(200, $governance->updatePolicy($input));
+            if ($path === '/access/invites') respond(201, $governance->issueInvite($input,$actor));
+            if ($path === '/access/redeem') respond(201, $governance->redeemInvite($input));
+            if ($path === '/access/decision') {
+                if (!is_string($input['registration_id'] ?? null) || !is_string($input['decision'] ?? null)) throw new RuntimeException('registration and decision required');
+                respond(200, $governance->recordDecision($input['registration_id'],$actor,'ADMIN',$input['decision']));
+            }
+            if ($path === '/access/account') {
+                if (!is_string($input['registration_id'] ?? null) || !is_bool($input['active'] ?? null)) throw new RuntimeException('registration and account status required');
+                respond(200, $governance->setAccountGate($input['registration_id'],$input['active'],$actor));
+            }
+            if ($path === '/access/entitlements') {
+                if (!is_string($input['user_id'] ?? null) || !is_array($input['entitlements'] ?? null)) throw new RuntimeException('user and entitlements required');
+                respond(200, $features->setForUser($input['user_id'],$input['entitlements'],$actor));
+            }
+        }
+        respond(404, ['error' => 'unknown access governance route']);
     }
 
     if ($method === 'POST' && $path === '/auth/recovery-code') {
@@ -462,6 +496,9 @@ try {
     }
     if ($method === 'POST' && $path === '/intelligence/rollback') {
         respond(200, $intelligence->rollback(request_body()));
+    }
+    if ($method === 'GET' && preg_match('#^/intelligence-lab/advisory/([A-Za-z0-9_-]{1,96})$#D', $path, $matches)) {
+        respond(200, $intelligenceLab->certifiedAdvisory($matches[1]));
     }
     if ($method === 'GET' && $path === '/intelligence-lab') {
         respond(200, $intelligenceLab->status() + ['storage_actions_enabled' => $storageActionsEnabled]);
