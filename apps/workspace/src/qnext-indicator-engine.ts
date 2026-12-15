@@ -20,6 +20,7 @@ import {
   type ScriptingEngine,
 } from '@luxalgo/vela/plugin';
 import { BarRevisionIndex } from './bar-revision-index';
+import { tagNativeRenderRange } from './charts/qnext-renderer-range';
 
 export interface AdaptiveEmaDefaults {
   priceSource: string;
@@ -109,6 +110,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
     let snapshot: EngineContextSnapshot | null = null;
     const calculator = createAdaptiveEmaCalculator();
     let emitted: AdaptiveEmaCalculation | undefined;
+    let deliveryToken: object | undefined;
     let rendered: {
       emaPoints: LineLikeSeries['points'];
       pricePoints: LineLikeSeries['points'];
@@ -340,7 +342,19 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         // identical geometry model to Vela again. Input edits and explicit
         // completions still emit. The public port requires complete models
         // when geometry actually changes.
-        if (!(skipUnchanged && allStyled && allPrices && allTimes)) handlers.onModel(model);
+        if (!(skipUnchanged && allStyled && allPrices && allTimes)) {
+          const firstChanged = Math.min(prefix, pricePrefix, timePrefix);
+          const changedFrom = Math.min(times[firstChanged] ?? Infinity, prior?.times[firstChanged] ?? Infinity);
+          const changedTo = Math.max(times.at(-1) ?? -Infinity, prior?.times.at(-1) ?? -Infinity);
+          // Explicit completions and input changes deliberately use Vela's full
+          // structural path. Only the proven ordinary native suffix is tagged.
+          const token = tagNativeRenderRange(model, skipUnchanged && prior ? deliveryToken : undefined,
+            Number.isFinite(changedFrom) ? changedFrom : times[0] ?? 0,
+            Number.isFinite(changedTo) ? changedTo : 0,
+            [...(allStyled ? [emaId] : []), ...(allPrices ? [priceId] : [])]);
+          handlers.onModel(model);
+          deliveryToken = token;
+        }
         emitted = result;
         rendered = {emaPoints, pricePoints, times, colors, barColors, colorCounts,
           upColor: settings.upColor, downColor: settings.downColor, colorBars: settings.colorBars};
@@ -350,6 +364,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         calculator.clear();
         emitted = undefined;
         rendered = undefined;
+        deliveryToken = undefined;
         handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
       }
     };
@@ -367,6 +382,7 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         calculator.clear();
         emitted = undefined;
         rendered = undefined;
+        deliveryToken = undefined;
         snapshot = null;
       },
       update: (next) => {
