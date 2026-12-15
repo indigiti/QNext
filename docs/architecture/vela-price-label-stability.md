@@ -1,0 +1,5 @@
+# Overlay price-scale stability
+
+Normalize every delivered overlay series at the Pine and native QNext engine boundaries, before Vela receives the model. Default off; saved opt-in restores the original script policy at next workspace load. Candle quote, crosshair, separate indicator panes, explicit horizontal price lines, fills, signals and geometry are outside the filter. Preserve model IDs, lazy getters and native dirty-range metadata. No CSS, timer, auto-reload or engine restart.
+
+Unit tests cover repeated model delivery, replacement sessions, hidden helpers, separate panes, persistence and metadata. Actual-frame atomicity inside Vela remains unverified. Release acceptance: record the right price axis on the affected NIFTY SYN+ chart at 1s/5s/1m through forming candle, close, correction, backfill and reconnect; repeat SYN and direct feeds. Compare indicator values and markers, countdown, frame times and CPU/RAM. If labels still flash, capture the renderer's draw path. Built-in Vela indicators and explicit horizontal price-line labels are outside this scripting-model guard.
