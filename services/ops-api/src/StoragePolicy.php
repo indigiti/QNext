@@ -16,6 +16,7 @@ final class StoragePolicy
             'schema' => 'QNEXT.STORAGE.POLICY/1',
             'raw_days' => null,
             'online_recycle_daily' => false,
+            'canonical_dependency_from_utc' => 'inherit',
             'raw_capture' => 'inherit',
             'option_sampling' => 'inherit',
             'archive_enabled' => false,
@@ -44,6 +45,7 @@ final class StoragePolicy
             || !in_array($value['raw_days'], [null, 0, 7, 15, 30, 90], true)
             || !in_array($value['raw_capture'], ['inherit', 'off', 'on'], true)
             || !in_array($value['option_sampling'], ['inherit', '1s+15s', '15s', 'off'], true)
+            || !self::validDependencyCutover($value['canonical_dependency_from_utc'])
             || !is_bool($value['online_recycle_daily'])
             || !is_bool($value['archive_enabled'])
             || !is_bool($value['research_auto_retire'])
@@ -62,6 +64,20 @@ final class StoragePolicy
             throw new RuntimeException('invalid storage policy');
         }
         return $value;
+    }
+
+    private static function validDependencyCutover(mixed $value): bool
+    {
+        if (in_array($value, ['inherit', 'off'], true)) return true;
+        return is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $parts) === 1
+            && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
+    }
+
+    private function permanentMarkerVerified(): bool
+    {
+        $marker = $this->root . '/config/canonical-candles-permanent';
+        return !is_link(dirname($marker)) && !is_link($marker) && is_file($marker)
+            && trim((string) @file_get_contents($marker, false, null, 0, 129)) === 'PERMANENT CANONICAL HISTORY/1';
     }
 
     public function read(): array
@@ -109,6 +125,8 @@ final class StoragePolicy
         }
         $confirm = $data['confirm'] ?? null;
         unset($data['confirm']);
+        $previous = $this->read();
+        $data['canonical_dependency_from_utc'] ??= $previous['canonical_dependency_from_utc'];
         $value = self::validate($data);
         if ($confirm !== 'APPLY STORAGE POLICY') {
             throw new RuntimeException('explicit storage policy confirmation required');
@@ -122,7 +140,14 @@ final class StoragePolicy
         if ($value['online_recycle_daily'] && !$manualActionsEnabled) {
             throw new RuntimeException('Daily recycle requires enabled manual storage actions and explicit confirmation.');
         }
-        $this->read(); // Refuse to overwrite unsafe or invalid existing policy.
+        $cutover = $value['canonical_dependency_from_utc'];
+        if (!in_array($cutover, ['inherit', 'off'], true) && $cutover !== $previous['canonical_dependency_from_utc']
+            && (!$actionsEnabled || !$this->permanentMarkerVerified())) {
+            throw new RuntimeException('Canonical activation requires enabled storage actions and verified permanent history protection.');
+        }
+        if (!in_array($cutover, ['inherit', 'off'], true) && $value['online_recycle_daily']) {
+            throw new RuntimeException('Disable daily recycle before canonical activation.');
+        }
         if (in_array($value['chart_cleanup'], ['local', 'external'], true)) {
             $report = $this->readStatus('chart-cleanup.json');
             if (($report['state'] ?? '') !== 'COMPLETE' || ($report['held'] ?? 0) !== 0 || ($report['mode'] ?? '') !== 'verify' || ($report['run'] ?? '') !== $value['chart_cleanup_run'] || ($report['verified'] ?? 0) < 1) {
@@ -156,6 +181,7 @@ final class StoragePolicy
             && trim((string) @file_get_contents($expiry, false, null, 0, 128)) === '30 DAY INTRADAY EXPIRY AND ALL WRITERS VERIFIED';
         $permanent = $this->root . '/config/canonical-candles-permanent';
         $result['permanent_market_history'] = is_link(dirname($permanent)) || is_link($permanent) || file_exists($permanent);
+        $result['canonical_activation_ready'] = $this->permanentMarkerVerified();
         $result['candle_expiry_effective'] = $result['candle_expiry_configured'] && !$result['permanent_market_history'];
         $result['chart_cleanup'] = $this->readStatus('chart-cleanup.json');
         return $result;
