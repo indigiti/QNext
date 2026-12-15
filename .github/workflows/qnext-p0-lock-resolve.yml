@@ -1,0 +1,31 @@
+name: Resolve P0 chart upgrade lockfile
+on:
+  push:
+    branches: [feat/p0-canonical-admin-and-incremental-paths]
+    paths: ['.github/workflows/qnext-p0-lock-resolve.yml']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/workspace
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve exact published packages without install scripts
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact @luxalgo/vela@0.11.2 @luxalgo/vela-pinets@0.3.6
+          node --input-type=module -e 'import fs from "node:fs"; for (const name of ["package.json","package-lock.json"]) { console.log("QNEXT_LOCK_BEGIN "+name); for (const line of fs.readFileSync(name,"utf8").trimEnd().split("\n")) console.log("QNEXT_LOCK "+line); console.log("QNEXT_LOCK_END "+name); }'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resolved-chart-lock
+          path: |
+            apps/workspace/package.json
+            apps/workspace/package-lock.json
