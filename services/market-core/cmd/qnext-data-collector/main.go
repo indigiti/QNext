@@ -17,6 +17,7 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/marketconfig"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 	"github.com/indigiti/QNext/services/market-core/internal/research"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 func main() {
@@ -86,13 +87,9 @@ func main() {
 	)
 	defer shadowPublisher.Close()
 
-	var dependencyFrom time.Time
-	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") == "1" {
-		var err error
-		dependencyFrom, err = time.Parse("2006-01-02", os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC"))
-		if err != nil {
-			log.Printf("SYN+ permanent dependency omission held: %v", err)
-		}
+	_, dependencyFrom, dependencyErr := retention.DependencyCutover(storageRoot)
+	if dependencyErr != nil {
+		log.Printf("SYN+ permanent dependency omission held: %v", dependencyErr)
 	}
 	var lastSnapshotLog time.Time
 	lastQuality := ""
