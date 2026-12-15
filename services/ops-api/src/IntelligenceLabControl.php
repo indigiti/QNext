@@ -154,6 +154,7 @@ final class IntelligenceLabControl
                     'timeframe' => $manifest['timeframe'] ?? '',
                     'indicator_configuration_hash' => $manifest['indicator_configuration_hash'] ?? '',
                     'feature_schema_version' => $manifest['feature_schema_version'] ?? '',
+                    'lifecycle_state' => $manifest['lifecycle_state'],
                     'horizon_bars' => $config['horizon_bars'] ?? 0,
                     'started_at_ms' => $config['started_at_ms'] ?? 0,
                 ];
