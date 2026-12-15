@@ -127,6 +127,7 @@ export interface FullStorageInventory {
 }
 export interface StoragePolicy {
   online_recycle_daily?: boolean;
+  canonical_dependency_from_utc?: string;
   schema: 'QNEXT.STORAGE.POLICY/1';
   raw_days: number | null;
   raw_capture?: 'inherit' | 'off' | 'on';
