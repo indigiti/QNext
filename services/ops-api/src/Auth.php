@@ -21,7 +21,7 @@ final class Auth
 
     public function initialized(): bool
     {
-        return $this->persistedHash() !== ''
+        return file_exists($this->authPath) || is_link($this->authPath) || $this->persistedHash() !== ''
             || $this->recoveryConfigured()
             || ($this->legacyExpectedToken !== '' && !$this->legacyDisabled());
     }
@@ -47,7 +47,7 @@ final class Auth
 
     public function authorized(?string $providedToken): bool
     {
-        if ($providedToken === null || $providedToken === '') {
+        if ($providedToken === null || $providedToken === '' || strlen($providedToken) > 512 || preg_match('/[\x00-\x1f\x7f]/', $providedToken)) {
             return false;
         }
 
@@ -90,7 +90,7 @@ final class Auth
 
     public function authorizedSession(?string $session, ?int $now = null): bool
     {
-        if ($session === null || $session === '') {
+        if ($session === null || $session === '' || strlen($session) > 160) {
             return false;
         }
 
@@ -224,7 +224,9 @@ final class Auth
             throw new RuntimeException('admin token contains invalid control characters');
         }
 
-        $hash = password_hash($token, PASSWORD_DEFAULT);
+        // Bcrypt truncates inputs at 72 bytes. Hash a fixed-length,
+        // domain-separated representation for all newly written credentials.
+        $hash = password_hash(self::tokenHashInput($token), PASSWORD_DEFAULT);
         if (!is_string($hash) || $hash === '') {
             throw new RuntimeException('failed to hash admin token');
         }
@@ -238,6 +240,7 @@ final class Auth
             'schema' => 'QNEXT.AUTH/2',
             'initialized' => true,
             'token_hash' => $hash,
+            'token_hash_input' => 'sha256-v1',
             'legacy_disabled' => $disableLegacy,
             'reason' => $reason,
             'created_at' => $createdAt,
@@ -247,8 +250,16 @@ final class Auth
 
     private function authorizedByPersistedHash(string $providedToken): bool
     {
-        $hash = $this->persistedHash();
-        return $hash !== '' && password_verify($providedToken, $hash);
+        $payload = $this->persistedPayload();
+        $hash = $payload['token_hash'] ?? '';
+        $format = $payload['token_hash_input'] ?? 'legacy';
+        if (!is_string($hash) || $hash === '' || !in_array($format, ['legacy', 'sha256-v1'], true)) return false;
+        return password_verify($format === 'sha256-v1' ? self::tokenHashInput($providedToken) : $providedToken, $hash);
+    }
+
+    private static function tokenHashInput(string $token): string
+    {
+        return hash('sha256', "QNEXT.ADMIN.TOKEN/1\\0" . $token);
     }
 
     private function sessionMaterial(): string
@@ -266,7 +277,10 @@ final class Auth
     private function legacyDisabled(): bool
     {
         $payload = $this->persistedPayload();
-        return is_array($payload) && ($payload['legacy_disabled'] ?? false) === true;
+        // A damaged or unsafe persisted credential must not reactivate an
+        // old environment token. Genuine legacy-only installs remain usable.
+        return ($payload === null && (file_exists($this->authPath) || is_link($this->authPath)))
+            || (is_array($payload) && ($payload['legacy_disabled'] ?? false) === true);
     }
 
     private function persistedHash(): string
@@ -278,12 +292,12 @@ final class Auth
 
     private function persistedPayload(): ?array
     {
-        if (!is_file($this->authPath)) {
+        if (is_link($this->authPath) || is_link(dirname($this->authPath)) || !is_file($this->authPath)) {
             return null;
         }
 
-        $raw = file_get_contents($this->authPath);
-        if ($raw === false || trim($raw) === '') {
+        $raw = file_get_contents($this->authPath, false, null, 0, 16385);
+        if ($raw === false || strlen($raw) > 16384 || trim($raw) === '') {
             return null;
         }
 
@@ -293,6 +307,6 @@ final class Auth
             return null;
         }
 
-        return is_array($payload) ? $payload : null;
+        return is_array($payload) && in_array($payload['schema'] ?? '', ['QNEXT.AUTH/1', 'QNEXT.AUTH/2'], true) ? $payload : null;
     }
 }
