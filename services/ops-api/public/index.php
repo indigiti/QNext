@@ -49,7 +49,7 @@ function request_body(): array
 {
     // Bound request memory before parsing, including chunked requests.
     // Large indicator imports still have a generous 2 MiB envelope.
-    $limit = 2 * 1024 * 1024;
+    $limit = (request_path() === '/intelligence-lab/import' ? 9 : 2) * 1024 * 1024;
     $length = $_SERVER['CONTENT_LENGTH'] ?? '';
     if (is_string($length) && ctype_digit($length) && (float) $length > $limit) {
         respond(413, ['error' => 'request body too large']);
@@ -496,6 +496,9 @@ try {
     }
     if ($method === 'POST' && $path === '/intelligence/rollback') {
         respond(200, $intelligence->rollback(request_body()));
+    }
+    if ($method === 'GET' && preg_match('#^/intelligence-lab/advisory/([A-Za-z0-9_-]{1,96})$#D', $path, $matches)) {
+        respond(200, $intelligenceLab->certifiedAdvisory($matches[1]));
     }
     if ($method === 'GET' && $path === '/intelligence-lab') {
         respond(200, $intelligenceLab->status() + ['storage_actions_enabled' => $storageActionsEnabled]);
