@@ -13,6 +13,12 @@ import (
 // An invalid policy holds omission, not ordinary recording. Environment
 // settings remain the fallback for older installations using "inherit".
 func DependencyCutover(root string) (bool, time.Time, error) {
+	// Managed deployment has already checked exclusive shared ownership and
+	// frozen the policy in the lifecycle receipt. Never reread a newer Admin
+	// config mid-startup and bypass that gate.
+	if os.Getenv("QNEXT_CANONICAL_POLICY_MANAGED") == "1" {
+		return environmentDependencyCutover()
+	}
 	config := filepath.Join(filepath.Dir(filepath.Clean(root)), "config")
 	path := filepath.Join(config, "storage-policy.json")
 	if info, err := os.Lstat(config); err == nil && !info.IsDir() {
@@ -55,13 +61,27 @@ func DependencyCutover(root string) (bool, time.Time, error) {
 		return true, time.Time{}, err
 	}
 	if value == "inherit" {
-		if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") != "1" {
-			return false, time.Time{}, nil
-		}
-		value = os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC")
-	} else if value == "off" {
+		return environmentDependencyCutover()
+	}
+	if value == "off" {
 		return false, time.Time{}, nil
 	}
+	// An explicit Admin request outside the managed supervisor must not
+	// enable omission when independent legacy writers could own the source.
+	if os.Getenv("QNEXT_SHARED_UPSTOX") != "1" || os.Getenv("QNEXT_DIRECT_CANONICAL_ONLY") == "1" {
+		return true, time.Time{}, errors.New("canonical cutover requires shared ownership")
+	}
+	return parseDependencyCutover(value)
+}
+
+func environmentDependencyCutover() (bool, time.Time, error) {
+	if os.Getenv("QNEXT_PERMANENT_DEPENDENCY_OMISSION") != "1" {
+		return false, time.Time{}, nil
+	}
+	return parseDependencyCutover(os.Getenv("QNEXT_PERMANENT_DEPENDENCY_FROM_UTC"))
+}
+
+func parseDependencyCutover(value string) (bool, time.Time, error) {
 	from, err := time.Parse("2006-01-02", value)
 	if err != nil || from.Format("2006-01-02") != value {
 		return true, time.Time{}, errors.New("invalid canonical dependency cutover date")
