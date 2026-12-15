@@ -19,7 +19,8 @@ concurrency:
 jobs:
   build-release:
     name: Build DigiOps release
-    runs-on: ubuntu-latest
+    # Playwright 1.51 supports Ubuntu 24.04, not the moving latest image.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout source
