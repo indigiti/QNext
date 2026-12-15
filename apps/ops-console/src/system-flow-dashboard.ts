@@ -1,3 +1,4 @@
+import { readBrowserReceipt } from '../../shared/browser-receipt';
 import { pollPage } from './page-polling';
 import { readLiveFeed } from './live-feed-snapshot';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
@@ -132,7 +133,7 @@ function render(): void {
   const liveFeed = !error && now - lastFeed <= 15_000 ? feed : undefined;
   const persisted = !healthError && now - lastHealth <= 30_000 && lastHealthSymbol === selected
     ? health?.symbols.find(s => s.instrument_id === selected) : undefined;
-  const nodes = buildFlow(liveFeed, persisted, selected, now);
+  const nodes = buildFlow(liveFeed, persisted, selected, now, readBrowserReceipt(selected, '5s', now));
   nodes.forEach(applyNode);
   const certification = buildCertification({ now, symbol: selected, feed: liveFeed,
     health: persisted, healthGeneratedAt: health?.generated_at_ms, status: opsStatus,
