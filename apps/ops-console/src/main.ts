@@ -244,6 +244,10 @@ root.innerHTML = `
 <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
 </div>
 </details>
+</section>
+
+<section class="card span-3" id="universal-candle-health-card">
+<div class="card-head"><div><p class="eyebrow">All streaming markets</p><h2>Instrument candle integrity</h2></div></div>
 <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
 </section>
 

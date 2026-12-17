@@ -163,6 +163,7 @@ function classifyCards(): void {
   setCardView(document.querySelector<HTMLElement>('#storage-health-card'), 'storage');
 
   setCardView(document.querySelector<HTMLElement>('#feed-status-card'), 'market');
+  setCardView(document.querySelector<HTMLElement>('#universal-candle-health-card'), 'market');
   setCardView(document.querySelector<HTMLElement>('#active-markets-card'), 'market');
   setCardView(document.querySelector<HTMLElement>('#okx-gold-card'), 'market');
   setCardView(document.querySelector<HTMLElement>('#okx-swap-card'), 'market');

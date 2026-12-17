@@ -466,12 +466,17 @@ document.addEventListener('click', (event) => {
   }
   const dashboard = target?.closest<HTMLElement>('[data-health-symbol]');
   if (dashboard?.dataset.healthSymbol) {
+    const details = document.querySelector<HTMLDetailsElement>('#market-candle-health');
+    if (details) details.open = true;
     void selectSymbol(dashboard.dataset.healthSymbol);
   }
 });
 
-const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope === 'india' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
+const candleDetailsOpen = (): boolean => document.visibilityState === 'visible' && document.body.dataset.opsView === 'market' && document.body.dataset.marketScope !== 'nse-minute' && Boolean(document.querySelector<HTMLDetailsElement>('#market-candle-health')?.open);
 document.querySelector('#market-candle-health')?.addEventListener('toggle', () => {
+  if (candleDetailsOpen()) void refreshMarketHealth();
+});
+document.addEventListener('qnext-market-scope', () => {
   if (candleDetailsOpen()) void refreshMarketHealth();
 });
 ensurePanel();
