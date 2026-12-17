@@ -138,3 +138,34 @@ func TestIncrementalRollupRebuildsRareNonMonotonicCorrectionExactly(t *testing.T
 		t.Fatalf("non-monotonic correction was not rebuilt exactly: %+v", got)
 	}
 }
+
+func TestFinalRollupSuppressesStaleChildrenButAcceptsCorrection(t *testing.T) {
+	engine := newRollupEngine("fixture")
+	at := time.Date(2026, 9, 30, 3, 45, 0, 0, time.UTC)
+	first := rollupMinute(at, 100, 105, 99, 104, 10, 1, true)
+	second := rollupMinute(at.Add(time.Minute), 104, 106, 103, 105, 20, 2, true)
+	if _, err := engine.Apply(first, "2m"); err != nil {
+		t.Fatal(err)
+	}
+	updates, err := engine.Apply(second, "2m")
+	if err != nil || len(updates) != 1 || !updates[0].Final || updates[0].Volume != 30 {
+		t.Fatalf("initial final: %+v %v", updates, err)
+	}
+	updates, err = engine.Apply(first, "2m")
+	if err != nil || len(updates) != 0 {
+		t.Fatalf("duplicate child emitted a second final: %+v %v", updates, err)
+	}
+	corrected := first
+	corrected.Revision++
+	corrected.Volume = 15
+	corrected.High = 108
+	updates, err = engine.Apply(corrected, "2m")
+	if err != nil || len(updates) != 1 || !updates[0].Final ||
+		updates[0].Volume != 35 || updates[0].High != 108 || updates[0].Close != second.Close {
+		t.Fatalf("new revision was lost: %+v %v", updates, err)
+	}
+	updates, err = engine.Apply(first, "2m")
+	if err != nil || len(updates) != 0 {
+		t.Fatalf("stale child emitted after correction: %+v %v", updates, err)
+	}
+}

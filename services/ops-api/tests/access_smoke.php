@@ -154,6 +154,26 @@ assertThrows(static function () use ($store,$governance,$rollback): void {
 }, 'transaction rollback');
 assertSameValue(true,$governance->inspectInvite($rollback['invite_token'])['valid'],'aborted redemption remains available');
 assertSameValue(false,$entitlements->setForUser('user-new',['live_trading'=>true],'admin-1')['live_trading'],'live trading remains disabled');
+// Retired features cannot be restored through stale persisted grants or a
+// new admin entitlement request. Keep compatibility keys explicitly false.
+$legacyGrants = ['strategy_lab'=>true,'intelligence'=>true,'paper_trading'=>true,'live_trading'=>true];
+$store->putEntitlements('legacy-grants', $legacyGrants);
+foreach (array_keys($legacyGrants) as $feature) {
+    assertSameValue(false, $entitlements->forUser('legacy-grants')[$feature], 'retired persisted grant '.$feature);
+}
+$normalized = $entitlements->setForUser('legacy-grants', $legacyGrants, 'admin-1');
+foreach (array_keys($legacyGrants) as $feature) {
+    assertSameValue(false, $normalized[$feature], 'retired requested grant '.$feature);
+}
+
+// Same-second re-registration must use the newly appended identity row.
+$created = '2026-12-17T09:00:00+00:00';
+$store->putRegistration(['id'=>'old-same-second','applicant_user_id'=>'repeat-user','created_at'=>$created,'has_active_account'=>true]);
+$store->appendApprovalEvent(['id'=>'old-rejection','registration_id'=>'old-same-second','applicant_user_id'=>'repeat-user','approver_user_id'=>'admin-1','approver_role'=>'ADMIN','decision'=>'REJECTED','created_at'=>$created]);
+$store->putRegistration(['id'=>'new-same-second','applicant_user_id'=>'repeat-user','created_at'=>$created,'has_active_account'=>false]);
+$effective = $entitlements->effectiveForUser('repeat-user');
+assertSameValue(AccessPolicy::STATUS_PENDING_APPROVAL, $effective['registration_status'], 'latest same-second registration wins');
+assertSameValue(false, $effective['access_active'], 'new pending registration remains disabled');
 @unlink($tmp);
 @unlink($tmp.'.lock');
 fwrite(STDOUT, "PASS access governance smoke\n");

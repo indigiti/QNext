@@ -4,7 +4,6 @@ export const OPS_AUTH_REJECTED_EVENT = 'qnext-ops-auth-rejected';
 export const OPS_AUTH_RESTORED_EVENT = 'qnext-ops-auth-restored';
 
 let authRejected = false;
-let sessionExchange: Promise<boolean> | null = null;
 
 function rejectStoredAdminSession(force = false): void {
   if (!force && typeof globalThis.document === 'undefined') return;
@@ -512,6 +511,8 @@ export class OpsAPI {
   private readonly token?: string;
   private readonly fetcher: typeof fetch;
   private readonly sharedTransport: boolean;
+  // A session exchange belongs to this exact credential and transport.
+  private sessionExchange: Promise<boolean> | null = null;
 
   constructor(options: APIOptions = {}) {
     this.base = (options.base ?? '/qnext/admin/api/index.php').replace(/\/$/, '');
@@ -785,9 +786,9 @@ export class OpsAPI {
 
   private async establishSession(): Promise<boolean> {
     if (!this.token) return false;
-    if (sessionExchange) return sessionExchange;
+    if (this.sessionExchange) return this.sessionExchange;
 
-    sessionExchange = (async () => {
+    this.sessionExchange = (async () => {
       try {
         const response = await this.fetcher(this.routeURL('/session'), {
           method: 'POST',
@@ -809,9 +810,9 @@ export class OpsAPI {
     })();
 
     try {
-      return await sessionExchange;
+      return await this.sessionExchange;
     } finally {
-      sessionExchange = null;
+      this.sessionExchange = null;
     }
   }
 

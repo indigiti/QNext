@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -76,7 +77,8 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	// Check all existing intraday finals before performing any writes. A
 	// missing/corrupt journal or prior incompatible candle authority is a
 	// migration blocker, not a reason to silently replace historical prices.
-	persisted := make(map[string]domain.Bar)
+	// Existing bars already live in replayed; retain only membership here.
+	persisted := make(map[string]struct{})
 	for _, tf := range b.timeframes {
 		duration, err := candle.ParseTimeframe(tf)
 		if err != nil || duration > 24*time.Hour {
@@ -93,13 +95,16 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 			}
 			// Preserve the original provenance and correction revision.
 			replayed[old.Key()] = old
-			persisted[old.Key()] = old
+			persisted[old.Key()] = struct{}{}
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].EventTimeMS < entries[j].EventTimeMS })
 	prefix := make([]float64, len(entries)+1)
 	for i, entry := range entries {
 		prefix[i+1] = prefix[i] + entry.Quantity
+		if math.IsInf(prefix[i+1], 0) || math.IsNaN(prefix[i+1]) {
+			return recoveryPreflight(errors.New("futures volume recovery total is not finite"))
+		}
 	}
 	volume := func(from, to time.Time) (float64, bool) {
 		i := sort.Search(len(entries), func(i int) bool { return entries[i].EventTimeMS >= from.UnixMilli() })
@@ -140,7 +145,8 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 		return nil
 	}
 	for i, bar := range bars {
-		old, exists := persisted[bar.Key()]
+		_, exists := persisted[bar.Key()]
+		old := bar // persisted provenance was substituted during preflight
 		closeAt := bar.CloseTime
 		_, sessionEnd := engine.InstrumentSessionBounds(b.instrumentID, bar.OpenTime)
 		if closeAt.After(sessionEnd) {

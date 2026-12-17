@@ -44,7 +44,17 @@ final class FeatureEntitlements
     public function forUser(string $userId): array
     {
         $userId = $this->validateUserId($userId);
-        return array_replace_recursive($this->defaults(), $this->store->entitlements($userId));
+        return $this->supportedEntitlements($this->store->entitlements($userId));
+    }
+
+    private function supportedEntitlements(array $stored): array
+    {
+        $effective = array_replace_recursive($this->defaults(), $stored);
+        // Preserve legacy response keys without advertising retired runtimes.
+        foreach (['strategy_lab', 'intelligence', 'paper_trading', 'live_trading'] as $feature) {
+            $effective[$feature] = false;
+        }
+        return $effective;
     }
 
     /** @param array<string,mixed> $input @return array<string,mixed> */
@@ -87,9 +97,9 @@ final class FeatureEntitlements
             ],
             'custom_indicators' => $this->boolValue($input['custom_indicators'] ?? $current['custom_indicators'], 'custom_indicators'),
             'backtesting' => $this->boolValue($input['backtesting'] ?? $current['backtesting'], 'backtesting'),
-            'strategy_lab' => $this->boolValue($input['strategy_lab'] ?? $current['strategy_lab'], 'strategy_lab'),
-            'intelligence' => $this->boolValue($input['intelligence'] ?? $current['intelligence'], 'intelligence'),
-            'paper_trading' => $this->boolValue($input['paper_trading'] ?? $current['paper_trading'], 'paper_trading'),
+            'strategy_lab' => false,
+            'intelligence' => false,
+            'paper_trading' => false,
             'live_trading' => false,
             'updated_at' => gmdate(DATE_ATOM),
             'updated_by_user_id' => $actorUserId,
@@ -103,13 +113,17 @@ final class FeatureEntitlements
     public function effectiveForUser(string $userId): array
     {
         $userId = $this->validateUserId($userId);
-        $registration = $this->latestRegistrationForUser($userId);
+        // Authorization evidence must come from one atomic file snapshot,
+        // not several reads which can straddle a revocation or policy change.
+        $state = $this->store->load();
+        $registration = $this->latestRegistrationForUser($userId, $state['registrations']);
         $registrationActive = false;
         $registrationStatus = null;
 
         if ($registration !== null) {
-            $events = $this->store->approvalEventsFor((string) $registration['id']);
-            $policy = $this->store->policy();
+            $events = array_values(array_filter($state['approval_events'], static fn (mixed $event): bool =>
+                is_array($event) && ($event['registration_id'] ?? null) === $registration['id']));
+            $policy = $state['policy'];
             $registrationStatus = (new AccessPolicy(
                 (int) ($policy['user_quorum'] ?? 3),
                 (bool) ($policy['admin_override'] ?? true),
@@ -118,28 +132,30 @@ final class FeatureEntitlements
             $registrationActive = $registrationStatus === AccessPolicy::STATUS_ACTIVE;
         }
 
+        $stored = $state['entitlements'][$userId] ?? [];
         return [
             'user_id' => $userId,
             'registration_status' => $registrationStatus,
             'access_active' => $registrationActive,
-            'entitlements' => $registrationActive ? $this->forUser($userId) : $this->disabled(),
+            'entitlements' => $registrationActive ? $this->supportedEntitlements(is_array($stored) ? $stored : []) : $this->disabled(),
         ];
     }
 
     /** @return array<string,mixed>|null */
-    private function latestRegistrationForUser(string $userId): ?array
+    private function latestRegistrationForUser(string $userId, array $registrations): ?array
     {
-        $matches = [];
-        foreach ($this->store->registrations() as $registration) {
-            if (($registration['applicant_user_id'] ?? null) === $userId) {
-                $matches[] = $registration;
+        $latest = null;
+        foreach ($registrations as $registration) {
+            if (!is_array($registration) || ($registration['applicant_user_id'] ?? null) !== $userId) {
+                continue;
+            }
+            // Registrations are appended in creation order under the store
+            // lock. A re-invite in the same second must supersede the old row.
+            if ($latest === null || strcmp((string) ($registration['created_at'] ?? ''), (string) ($latest['created_at'] ?? '')) >= 0) {
+                $latest = $registration;
             }
         }
-        if ($matches === []) {
-            return null;
-        }
-        usort($matches, static fn (array $a, array $b): int => strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? '')));
-        return $matches[0];
+        return $latest;
     }
 
     /** @return array<string,mixed> */

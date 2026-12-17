@@ -81,9 +81,13 @@ func (r *rollupEngine) Apply(oneMinute domain.Bar, timeframe string) ([]domain.B
 		r.states[key] = state
 	}
 
-	if previous, exists := state.minutes[oneMinute.OpenTime.UnixMilli()]; exists &&
-		!newerMinute(previous, oneMinute) && state.terminalFinalEmitted {
-		return updates, nil
+	// Only a previously emitted terminal final needs duplicate suppression.
+	// Forming updates already perform the authoritative lookup in applyMinute.
+	if state.terminalFinalEmitted {
+		if previous, exists := state.minutes[oneMinute.OpenTime.UnixMilli()]; exists &&
+			!newerMinute(previous, oneMinute) {
+			return updates, nil
+		}
 	}
 	state.applyMinute(oneMinute)
 	forming := aggregateRollup(state, timeframe, r.version)

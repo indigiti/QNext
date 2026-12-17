@@ -154,10 +154,15 @@ export function withConfirmedMtfRecompute(
       // the engine's own fetchSeries calls must not invalidate its snapshot.
       const readCorrection = req.fetchSeries ? correctionRevision : undefined;
       let observedCorrection = readCorrection?.();
-      const compareClosed = (): boolean => {
+      const compareClosed = (fenced = false): boolean => {
         const bars = req.getBars?.() ?? req.bars;
         const count = Math.max(0, bars.length - 1);
-        const prefix = closedIndex.prefix(bars, count);
+        // With the provider revision fence unchanged, normal rollover
+        // needs only the previous closed tail and newly closed candle.
+        // Completion, backfill and corrections still scan exactly.
+        const prefix = fenced
+          ? closedIndex.fencedTailPrefix(bars, count)
+          : closedIndex.prefix(bars, count);
         const changed = prefix !== count || closedIndex.length !== count;
         closedIndex.capture(bars, prefix, count);
         observedRevision = historyRevision?.();
@@ -202,7 +207,10 @@ export function withConfirmedMtfRecompute(
           // Without provider revision evidence, use the conservative full scan.
           const revisionHintChanged = historyRevision ? historyRevision() !== observedRevision : true;
           const verify = reason === 'complete' || current !== lastScheduled || revisionHintChanged || secondaryChanged;
-          const closedChanged = verify && compareClosed();
+          const closedChanged = verify && compareClosed(
+            reason === undefined && historyRevision !== undefined &&
+            !revisionHintChanged && !secondaryChanged,
+          );
           if (reason === 'complete') {
             // Repeated final notifications must not launch another full MTF
             // rebuild. Include the final bar payload, not just its timestamp.

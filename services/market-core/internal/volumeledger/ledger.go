@@ -212,6 +212,19 @@ func (l *Ledger) snapshotFiles(targetID string, from, to time.Time) ([]ledgerFil
 			_ = file.Close()
 			return nil, err
 		}
+		if !info.Mode().IsRegular() {
+			_ = file.Close()
+			return nil, errors.New("volume ledger is not a regular file")
+		}
+		// Record always appends a newline. Even a syntactically valid JSON
+		// suffix without it is not a complete journal record.
+		if info.Size() > 0 {
+			var last [1]byte
+			if _, err := file.ReadAt(last[:], info.Size()-1); err != nil || last[0] != '\n' {
+				_ = file.Close()
+				return nil, errors.New("incomplete volume ledger record")
+			}
+		}
 		files = append(files, ledgerFileSnapshot{file: file, size: info.Size()})
 	}
 	success = true

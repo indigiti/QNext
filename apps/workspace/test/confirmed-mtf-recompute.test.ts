@@ -416,3 +416,33 @@ it('streams a fenced append including the revised previous tail and restarts for
     expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
   } finally { active.stop(); }
 });
+
+it('avoids scanning the confirmed MTF historical prefix on fenced rollover but checks revisions and completions', async () => {
+  let revision = 0;
+  const {engine,session,bars,request,handlers} = setup('MTF', () => revision);
+  bars.push(...Array.from({length:99}, (_,i)=>({...bars[0]!,time:(i+2)*15_000})));
+  let reads = 0;
+  let firstClose = 1;
+  Object.defineProperty(bars[0]!, 'close', {
+    configurable: true, enumerable: true,
+    get: () => { reads++; return firstClose; },
+  });
+  const prepared = await engine.prepare('// @qnext-confirmed-mtf-recompute','confirmed-fenced-rollover');
+  const active = engine.execute(request(prepared),handlers);
+  try {
+    reads = 0;
+    bars.push({...bars.at(-1)!,time:101*15_000});
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(0);
+    firstClose = 4;
+    revision++;
+    active.notifyBars();
+    expect(reads).toBeGreaterThan(0);
+    expect(session.notifyBars).toHaveBeenCalledTimes(2);
+    reads = 0;
+    active.notifyBars('complete');
+    expect(reads).toBeGreaterThan(0);
+    expect(session.notifyBars).toHaveBeenCalledTimes(3);
+  } finally {active.stop();}
+});

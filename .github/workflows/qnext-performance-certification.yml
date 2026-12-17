@@ -6,6 +6,9 @@ on:
       - 'services/market-core/internal/stream/**'
       - 'scripts/diagnostics/qnext_certify_microbench.py'
       - 'scripts/diagnostics/test_certify_microbench.py'
+      - 'scripts/diagnostics/qnext_compare_performance.py'
+      - 'scripts/diagnostics/test_compare_performance.py'
+      - 'scripts/diagnostics/qnext_phase4_baseline.py'
       - '.github/workflows/qnext-performance-certification.yml'
   push:
     branches: [main]
@@ -13,6 +16,9 @@ on:
       - 'services/market-core/internal/stream/**'
       - 'scripts/diagnostics/qnext_certify_microbench.py'
       - 'scripts/diagnostics/test_certify_microbench.py'
+      - 'scripts/diagnostics/qnext_compare_performance.py'
+      - 'scripts/diagnostics/test_compare_performance.py'
+      - 'scripts/diagnostics/qnext_phase4_baseline.py'
       - '.github/workflows/qnext-performance-certification.yml'
   workflow_dispatch:
 
