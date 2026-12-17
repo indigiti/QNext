@@ -103,3 +103,15 @@ it('shows saved disabled direct adapters even when the runtime has no registered
   expect(saved.providers[0]).toMatchObject({name:'BITUNIX',state:'Configured',route:'direct-editor'});
   expect(saved.exchanges[0]?.route).toBe('direct-editor');
 });
+
+it('preserves directory filtering for blank and case-insensitive queries', () => {
+  const rows = [
+    {name:'NSE', family:'Traditional', detail:'Core market', state:'Configured' as const},
+    {name:'OKX', family:'Crypto API', detail:'Saved settings', state:'Configured' as const},
+    {name:'Other', family:'Crypto API', detail:'Unverified', state:'Candidate' as const},
+  ];
+  expect(filterRows(rows,'  ','All',false)).toEqual(rows.slice(0,2));
+  expect(filterRows(rows,' SAVED ','Crypto API')).toEqual([rows[1]]);
+  expect(filterRows(rows,'configured','Traditional')).toEqual([rows[0]]);
+  expect(filterRows(rows,'unverified','All',false)).toEqual([]);
+});

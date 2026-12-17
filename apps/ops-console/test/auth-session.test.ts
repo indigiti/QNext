@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { OpsAPI } from '../src/api';
 
@@ -90,4 +90,49 @@ describe('OpsAPI admin session recovery', () => {
     const restored = new OpsAPI({ token: 'new-token', fetcher: restoredFetcher });
     await expect(restored.status()).resolves.toMatchObject({ service: { state: 'active' } });
   });
+});
+
+it('does not join session exchanges across different credentials or API transports', async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const first: typeof fetch = async (input, init) => {
+    const path = new URL(String(input), 'https://stage.example.test').searchParams.get('route');
+    if (path === '/session') {
+      expect(JSON.parse(String(init?.body))).toEqual({token:'first-token'});
+      entered();
+      await held;
+      return new Response('{}', {status:403});
+    }
+    return new Response('{"error":"forbidden"}', {status:403});
+  };
+  let secondExchanges = 0;
+  let authenticated = false;
+  const second: typeof fetch = async (input, init) => {
+    const path = new URL(String(input), 'https://stage.example.test').searchParams.get('route');
+    if (path === '/session') {
+      secondExchanges++;
+      expect(JSON.parse(String(init?.body))).toEqual({token:'second-token'});
+      authenticated = true;
+      return new Response('{"authenticated":true}', {status:200});
+    }
+    return authenticated ? new Response('{"ok":true}', {status:200})
+      : new Response('{"error":"forbidden"}', {status:403});
+  };
+  const a = new OpsAPI({base:'/first', token:'first-token', fetcher:first});
+  const pending = expect(a.status()).rejects.toThrow('forbidden');
+  await started;
+  try {
+    const b = new OpsAPI({base:'/second', token:'second-token', fetcher:second});
+    // A broken global exchange would never reach the second transport.
+    const next = b.status();
+    await vi.waitFor(() => expect(secondExchanges).toBe(1), {timeout:1000});
+    await expect(next).resolves.toEqual({ok:true});
+  } finally {
+    release();
+    await pending;
+    // Restore module auth state for other fixtures.
+    new OpsAPI({token:'fixture-reset', fetcher:second});
+  }
 });

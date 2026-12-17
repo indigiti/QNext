@@ -19,7 +19,8 @@ export type DirectoryRow = { name: string; family: string; detail: string; state
 export function filterRows(rows: readonly DirectoryRow[], search: string, family: string, includeCandidates = true): DirectoryRow[] {
   const q = search.trim().toLowerCase();
   return rows.filter(row => (includeCandidates || row.state !== 'Candidate') && (family === 'All' || family === row.family) &&
-    [row.name, row.family, row.detail, row.state].some(value => value.toLowerCase().includes(q)));
+    (!q || row.name.toLowerCase().includes(q) || row.family.toLowerCase().includes(q) ||
+      row.detail.toLowerCase().includes(q) || row.state.toLowerCase().includes(q)));
 }
 
 export function mergeDirectory(candidates: readonly DirectoryRow[], evidence: readonly DirectoryRow[]): DirectoryRow[] {
