@@ -8,6 +8,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 // Calendar reconstruction is read-only and limited to explicitly bound,
@@ -81,6 +82,8 @@ func (r *DerivedReader) loadCalendarRange(id, target string, from, to time.Time)
 		seen[bar.OpenTime.UnixMilli()] = true
 	}
 	budget := int64(derivedMaxSourceBytes)
+	var extra []domain.Bar
+	attempted := false
 	for cursor, attempts := end.Add(-time.Nanosecond), 0; attempts < 30 && !cursor.Before(from); attempts++ {
 		open, closeAt := calendarBounds(cursor, target, loc)
 		cursor = open.Add(-time.Nanosecond)
@@ -89,15 +92,30 @@ func (r *DerivedReader) loadCalendarRange(id, target string, from, to time.Time)
 			!r.targetAbsent(id, target, open.UTC().Truncate(24*time.Hour)) {
 			continue
 		}
+		attempted = true
 		bar, complete, err := r.reconstructCalendarBucket(id, target, def.ID, loc, open, closeAt, &budget)
 		if err != nil {
 			return nil, err
 		}
-		if complete && r.targetAbsent(id, target, open.UTC().Truncate(24*time.Hour)) {
-			stored = append(stored, bar)
+		if complete {
+			extra = append(extra, bar)
 		}
 		if budget <= 0 {
 			break
+		}
+	}
+	if !attempted {
+		return stored, nil
+	}
+	// A provider or correction may have published the target during the
+	// source scan. Re-read authority even when reconstruction was incomplete.
+	stored, err = r.store.LoadRange(id, target, from, to)
+	if err != nil {
+		return nil, err
+	}
+	for _, bar := range extra {
+		if r.targetAbsent(id, target, bar.OpenTime.UTC().Truncate(24*time.Hour)) {
+			stored = append(stored, bar)
 		}
 	}
 	sort.Slice(stored, func(i, j int) bool { return stored[i].OpenTime.Before(stored[j].OpenTime) })
@@ -110,6 +128,9 @@ func (r *DerivedReader) reconstructCalendarBucket(id, target, calendarID string,
 		return domain.Bar{}, false, err
 	}
 	var children []domain.Bar
+	// A split session may read the same UTC partition twice. A weekly or
+	// monthly bucket reads multiple partitions. Reject mixed revisions.
+	sources := make(map[string]derivedSourceIdentity)
 	var lastDaily time.Time
 	for _, window := range windows {
 		tf, from, to := "1D", window.Start.In(loc), window.End.In(loc)
@@ -123,7 +144,7 @@ func (r *DerivedReader) reconstructCalendarBucket(id, target, calendarID string,
 			lastDaily = from
 			to = from.AddDate(0, 0, 1)
 		}
-		bars, err := r.readCalendarSource(id, tf, from, to, budget)
+		bars, err := r.readCalendarSource(id, tf, from, to, budget, sources)
 		if err != nil {
 			return domain.Bar{}, false, err
 		}
@@ -168,14 +189,23 @@ func (r *DerivedReader) reconstructCalendarBucket(id, target, calendarID string,
 		result.High = max(result.High, bar.High)
 		result.Low = min(result.Low, bar.Low)
 		result.Volume += bar.Volume
+		if math.IsInf(result.Volume, 0) {
+			return domain.Bar{}, false, nil
+		}
 		if domain.QualityRank(bar.Quality) > domain.QualityRank(result.Quality) {
 			result.Quality = bar.Quality
+		}
+	}
+	for path, before := range sources {
+		after, stable := derivedSourceFiles(path)
+		if !stable || !before.equal(after) {
+			return domain.Bar{}, false, errDerivedSourceChanged
 		}
 	}
 	return result, true, nil
 }
 
-func (r *DerivedReader) readCalendarSource(id, tf string, from, to time.Time, budget *int64) ([]domain.Bar, error) {
+func (r *DerivedReader) readCalendarSource(id, tf string, from, to time.Time, budget *int64, sources map[string]derivedSourceIdentity) ([]domain.Bar, error) {
 	var result []domain.Bar
 	end := to
 	if tf == "1D" {
@@ -191,14 +221,23 @@ func (r *DerivedReader) readCalendarSource(id, tf string, from, to time.Time, bu
 		if *budget <= 0 {
 			return nil, errors.New("calendar source read exceeds byte budget")
 		}
+		if previous, exists := sources[path]; exists && !previous.equal(before) {
+			return nil, errDerivedSourceChanged
+		}
+		unlock, err := retention.LockClosed(r.store.root, day, time.Now())
+		if err != nil {
+			return nil, err
+		}
 		bars, err := r.store.loadDayDiskWindow(id, tf, day, from, to, budget)
 		after, stable := derivedSourceFiles(path)
+		unlock()
 		if err != nil {
 			return nil, err
 		}
 		if !stable || !before.equal(after) {
-			return nil, errors.New("calendar source changed during reconstruction")
+			return nil, errDerivedSourceChanged
 		}
+		sources[path] = after
 		result = append(result, bars...)
 	}
 	return result, nil
