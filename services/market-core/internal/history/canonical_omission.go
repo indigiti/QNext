@@ -465,14 +465,10 @@ func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *du
 	if len(bars) == 1 && !lane.blocked && bars[0].OpenTime.After(lane.high) {
 		return nil
 	}
-	type revisionKey struct {
-		at  int64
-		rev uint32
-	}
-	seen := make(map[revisionKey]domain.Bar)
-	var wanted map[uint32]map[int64]uint32
+	seen := make(map[dependencyRevisionKey]domain.Bar)
+	var wanted map[dependencyRevisionKey]struct{}
 	for _, bar := range bars {
-		key := revisionKey{bar.OpenTime.UnixMilli(), bar.Revision}
+		key := dependencyRevisionKey{bar.OpenTime.UnixMilli(), bar.Revision}
 		if prior, ok := seen[key]; ok && liveSourceBar(prior) != liveSourceBar(bar) {
 			return errors.New("conflicting canonical source revision in batch")
 		}
@@ -489,25 +485,23 @@ func (p *canonicalOmission) checkSourceRevisions(s *Store, path string, lane *du
 				continue
 			}
 		}
-		// Group repair batches by revision, avoiding one full file scan
-		// per older candle. Ordinary chronological finals never scan.
+		// Older corrections require exact durable evidence. Collect all
+		// requested revisions, then scan the partition once.
 		if wanted == nil {
-			wanted = make(map[uint32]map[int64]uint32)
+			wanted = make(map[dependencyRevisionKey]struct{})
 		}
-		group := wanted[bar.Revision]
-		if group == nil {
-			group = make(map[int64]uint32)
-			wanted[bar.Revision] = group
-		}
-		group[key.at] = key.rev
+		wanted[key] = struct{}{}
 	}
-	for rev, group := range wanted {
-		found, err := s.readDependencyRevisions(path, bars[0].InstrumentID, bars[0].Timeframe, group, true)
+	if len(wanted) > 0 {
+		lock := s.diskLock(path)
+		lock.Lock()
+		found, err := s.readDependencyRevisionSetLocked(path, bars[0].InstrumentID, bars[0].Timeframe, wanted, true)
+		lock.Unlock()
 		if err != nil {
 			return err
 		}
-		for at, prior := range found {
-			if liveSourceBar(prior) != liveSourceBar(seen[revisionKey{at, rev}]) {
+		for key, prior := range found {
+			if liveSourceBar(prior) != liveSourceBar(seen[key]) {
 				return errors.New("conflicting durable canonical source revision")
 			}
 		}

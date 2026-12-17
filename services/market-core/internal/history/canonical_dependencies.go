@@ -262,7 +262,30 @@ func (s *Store) readDependencyRevisions(path, id, tf string, wanted map[int64]ui
 // Caller holds the source stripe for both verification and the subsequent
 // append; older compact dependencies must survive repairs and flag rollback.
 func (s *Store) readDependencyRevisionsLocked(path, id, tf string, wanted map[int64]uint32, live bool) (map[int64]domain.Bar, error) {
-	found := make(map[int64]domain.Bar, len(wanted))
+	keys := make(map[dependencyRevisionKey]struct{}, len(wanted))
+	for at, rev := range wanted {
+		keys[dependencyRevisionKey{at, rev}] = struct{}{}
+	}
+	matches, err := s.readDependencyRevisionSetLocked(path, id, tf, keys, live)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[int64]domain.Bar, len(matches))
+	for key, bar := range matches {
+		found[key.at] = bar
+	}
+	return found, nil
+}
+
+type dependencyRevisionKey struct {
+	at  int64
+	rev uint32
+}
+
+// Read every requested revision in one bounded scan, including several
+// revisions of the same timestamp. Never weaken exact-payload validation.
+func (s *Store) readDependencyRevisionSetLocked(path, id, tf string, wanted map[dependencyRevisionKey]struct{}, live bool) (map[dependencyRevisionKey]domain.Bar, error) {
+	found := make(map[dependencyRevisionKey]domain.Bar, len(wanted))
 	budget := int64(derivedMaxSourceBytes)
 	for _, compressed := range []bool{true, false} {
 		name := path
@@ -304,19 +327,19 @@ func (s *Store) readDependencyRevisionsLocked(path, id, tf string, wanted map[in
 					record.InstrumentID != id || record.Timeframe != tf || !record.Final {
 					return errors.New("invalid dependency source record")
 				}
-				rev, ok := wanted[record.OpenTimeMS]
-				if !ok || record.Revision != rev {
+				key := dependencyRevisionKey{record.OpenTimeMS, record.Revision}
+				if _, ok := wanted[key]; !ok {
 					continue
 				}
 				bar := record.toBar()
-				if prior, exists := found[record.OpenTimeMS]; exists && prior != bar {
+				if prior, exists := found[key]; exists && prior != bar {
 					// Idempotent retries may differ only in persistence timestamps.
 					// Live proofs bind the semantic payload, not those timestamps.
 					if !live || liveSourceBar(prior) != liveSourceBar(bar) {
 						return fmt.Errorf("ambiguous canonical revision at %d", record.OpenTimeMS)
 					}
 				}
-				found[record.OpenTimeMS] = bar
+				found[key] = bar
 			}
 			if err := scanner.Err(); err != nil {
 				return err
@@ -361,34 +384,27 @@ func (s *Store) protectExistingDependencySourceLocked(path string, bars []domain
 	if !protected {
 		return nil
 	}
-	// A repair batch can contain several revisions of one open time.
-	// Group checks by revision so each group needs only one bounded scan.
-	grouped := make(map[uint32]map[int64]uint32)
-	payloads := make(map[uint32]map[int64]domain.Bar)
+	// Validate all revisions in one bounded scan under the source lock.
+	wanted := make(map[dependencyRevisionKey]struct{}, len(bars))
+	payloads := make(map[dependencyRevisionKey]domain.Bar, len(bars))
 	for _, bar := range bars {
 		if bar.InstrumentID != first.InstrumentID || bar.Timeframe != first.Timeframe {
 			return errors.New("canonical source repair identity mismatch")
 		}
-		at := bar.OpenTime.UnixMilli()
-		if grouped[bar.Revision] == nil {
-			grouped[bar.Revision] = make(map[int64]uint32)
-			payloads[bar.Revision] = make(map[int64]domain.Bar)
-		}
-		if old, ok := payloads[bar.Revision][at]; ok && liveSourceBar(old) != liveSourceBar(bar) {
+		key := dependencyRevisionKey{bar.OpenTime.UnixMilli(), bar.Revision}
+		if old, ok := payloads[key]; ok && liveSourceBar(old) != liveSourceBar(bar) {
 			return errors.New("conflicting historical canonical revision in batch")
 		}
-		grouped[bar.Revision][at] = bar.Revision
-		payloads[bar.Revision][at] = bar
+		wanted[key] = struct{}{}
+		payloads[key] = bar
 	}
-	for rev, wanted := range grouped {
-		found, err := s.readDependencyRevisionsLocked(path, first.InstrumentID, first.Timeframe, wanted, true)
-		if err != nil {
-			return err
-		}
-		for at, old := range found {
-			if liveSourceBar(old) != liveSourceBar(payloads[rev][at]) {
-				return errors.New("conflicting historical canonical dependency revision")
-			}
+	found, err := s.readDependencyRevisionSetLocked(path, first.InstrumentID, first.Timeframe, wanted, true)
+	if err != nil {
+		return err
+	}
+	for key, old := range found {
+		if liveSourceBar(old) != liveSourceBar(payloads[key]) {
+			return errors.New("conflicting historical canonical dependency revision")
 		}
 	}
 	return nil

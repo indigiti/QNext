@@ -488,6 +488,23 @@ func TestHistoricalDependencySourceProtectedAfterOmissionDisabled(t *testing.T) 
 	if err := store.AppendBar(bad); err != nil {
 		t.Fatal("new historical source revision rejected", err)
 	}
+	// A repair batch can replay two distinct revisions of one timestamp.
+	if err := store.AppendRecoveryBatch([]domain.Bar{source[0], bad}); err != nil {
+		t.Fatal("valid mixed-revision repair rejected", err)
+	}
+	conflict := bad
+	conflict.Volume++
+	before, err := os.ReadFile(store.dayPath(derivedFixtureID, "1m", day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendRecoveryBatch([]domain.Bar{source[0], conflict}); err == nil {
+		t.Fatal("mixed-revision repair accepted a conflicting revision")
+	}
+	after, err := os.ReadFile(store.dayPath(derivedFixtureID, "1m", day))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("rejected mixed-revision repair changed source", err)
+	}
 	got, err := store.LoadDay(derivedFixtureID, "5m", day)
 	if err != nil || len(got) != 1 || got[0] != fromBar(targets[0]).toBar() {
 		t.Fatal("historical dependency was invalidated", err)
