@@ -101,3 +101,16 @@ func fiveSecondHealthBar(open time.Time, quality domain.Quality, carry, recovere
 		Recovered:    recovered,
 	}
 }
+
+func TestFiveSecondHealthIgnoresMisalignedAndUsesLatestRevision(t *testing.T) {
+	start := time.Date(2026, 12, 10, 3, 45, 0, 0, time.UTC)
+	old := fiveSecondHealthBar(start, domain.QualityGood, false, false)
+	corrected := old
+	corrected.Revision = 2
+	corrected.Quality = domain.QualityDegraded
+	misaligned := fiveSecondHealthBar(start.Add(6*time.Second), domain.QualityGood, false, false)
+	got := buildFiveSecondSymbolHealth(fiveSecondSymbolHealth{Expected: 2}, start, start.Add(10*time.Second), []domain.Bar{corrected, old, misaligned})
+	if got.Present != 1 || got.Degraded != 1 || got.Missing != 1 || got.LastFiveSecondMS != start.UnixMilli() {
+		t.Fatalf("invalid slot or revision counted: %+v", got)
+	}
+}

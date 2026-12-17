@@ -185,8 +185,13 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 		if at.After(high) {
 			high = at
 		}
-		if len(s.admissionWatermarks) >= 64 {
-			clear(s.admissionWatermarks)
+		// A full cache must not invalidate every hot series on each new
+		// partition. Bound memory and evict only one entry on insertion.
+		if _, exists := s.admissionWatermarks[path]; !exists && len(s.admissionWatermarks) >= 256 {
+			for key := range s.admissionWatermarks {
+				delete(s.admissionWatermarks, key)
+				break
+			}
 		}
 		s.admissionWatermarks[path] = admissionWatermark{info: after, ref: afterRef, high: high}
 	}

@@ -370,7 +370,7 @@ jobs:
             test -s "${php_file}.packed"
             php -l "${php_file}.packed" >/dev/null
             mv "${php_file}.packed" "$php_file"
-          done < <(find release/private/ops-api -type f -name '*.php' -print0)
+          done < <(find release/private/ops-api release/public -type f -name '*.php' -print0)
           packed_ops_test="$(mktemp -d)"
           cp -a release/private/ops-api/. "$packed_ops_test/"
           cp -a services/ops-api/tests "$packed_ops_test/"

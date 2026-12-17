@@ -289,18 +289,22 @@ func buildFiveSecondSymbolHealth(
 	elapsedEnd time.Time,
 	bars []domain.Bar,
 ) fiveSecondSymbolHealth {
-	byOpen := make(map[int64]domain.Bar, len(bars))
-	for _, bar := range bars {
+	// Dense bounded session slots avoid copying full bars into a hash map.
+	byOpen := make([]*domain.Bar, result.Expected)
+	for i := range bars {
+		bar := &bars[i]
 		if !bar.Final || bar.Timeframe != "5s" || bar.OpenTime.Before(start) || !bar.OpenTime.Before(elapsedEnd) {
 			continue
 		}
-		key := bar.OpenTime.UTC().UnixMilli()
-		if previous, ok := byOpen[key]; !ok || bar.Revision >= previous.Revision {
-			byOpen[key] = bar
+		offset := bar.OpenTime.Sub(start)
+		index := int(offset / fiveSecondHealthBucket)
+		if offset%fiveSecondHealthBucket != 0 || index >= len(byOpen) {
+			continue
 		}
-		if key > result.LastFiveSecondMS {
-			result.LastFiveSecondMS = key
+		if previous := byOpen[index]; previous == nil || bar.Revision >= previous.Revision {
+			byOpen[index] = bar
 		}
+		result.LastFiveSecondMS = max(result.LastFiveSecondMS, bar.OpenTime.UnixMilli())
 	}
 
 	for index := 0; index < result.Expected; index++ {
@@ -308,9 +312,9 @@ func buildFiveSecondSymbolHealth(
 		closeTime := openTime.Add(fiveSecondHealthBucket)
 		state := "MISSING"
 		reason := "NO_PERSISTED_5S"
-		if bar, ok := byOpen[openTime.UnixMilli()]; ok {
+		if bar := byOpen[index]; bar != nil {
 			result.Present++
-			state, reason = classifyFiveSecondBar(bar)
+			state, reason = classifyFiveSecondBar(*bar)
 		}
 		switch state {
 		case "GOOD":

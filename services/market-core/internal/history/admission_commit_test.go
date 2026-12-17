@@ -1,6 +1,7 @@
 package history
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -45,5 +46,32 @@ func TestCommitAdmissionBarIdempotentAndRevisionSafe(t *testing.T) {
 	got, err := New(root).LoadDay(bar.InstrumentID, bar.Timeframe, at)
 	if err != nil || len(got) != 1 || got[0].Revision != corrected.Revision || got[0].Volume != corrected.Volume {
 		t.Fatalf("newer correction lost during replay: %+v %v", got, err)
+	}
+}
+
+func TestAdmissionWatermarksKeepHotPartitionsAtCapacity(t *testing.T) {
+	store := New(t.TempDir())
+	store.admission = &fixtureLiveInbox{}
+	store.admissionWatermarks = make(map[string]admissionWatermark)
+	at := time.Now().UTC().Truncate(30 * time.Second)
+	bar := testBar(at, 100, 1)
+	if err := store.CommitAdmissionBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 255; i++ {
+		store.admissionWatermarks[fmt.Sprint(i)] = admissionWatermark{}
+	}
+	if err := store.CommitAdmissionBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.admissionWatermarks) != 256 {
+		t.Fatal("updating an existing partition evicted hot watermarks")
+	}
+	bar.InstrumentID = "QNEXT:OTHER"
+	if err := store.CommitAdmissionBar(bar); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.admissionWatermarks) != 256 {
+		t.Fatal("new partition did not preserve bounded cache")
 	}
 }
