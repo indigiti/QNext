@@ -421,18 +421,22 @@ func main() {
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		utcIDs := make(map[string]bool)
+		readOnlyUTC := make(map[string]bool)
 		for _, state := range directStates {
 			// Only the established OKX lane has the derived-read contract.
 			if state.Active && state.Binding.Provider == okx.ProviderName {
 				utcIDs[state.Spec.InstrumentID] = true
+			} else if state.Active {
+				// Prepare already certifies the continuous UTC engine contract.
+				readOnlyUTC[state.Spec.InstrumentID] = true
 			}
 		}
 		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		reader.RegisterUTCReadOnlyInstruments(readOnlyUTC)
 		if os.Getenv("QNEXT_CALENDAR_DERIVED_READS") != "0" {
 			calendarIDs := make(map[string]string)
 			for _, instrument := range registry.ListVisible() {
-				if !instrument.Synthetic && instrument.CalendarID != "" &&
-					(instrument.CalendarID == "NSE_EQ" || instrument.CalendarID == "BSE_EQ" || instrument.Timezone == "UTC") {
+				if !instrument.Synthetic && instrument.CalendarID != "" {
 					calendarIDs[instrument.ID] = instrument.CalendarID
 				}
 			}

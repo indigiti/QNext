@@ -804,3 +804,19 @@ func TestDerivedReaderIndependentPartitionsBuildConcurrently(t *testing.T) {
 		t.Fatal("independent partition blocked")
 	}
 }
+
+func TestAdditionalUTCReadOnlyFeedCannotInheritMixedDayCutover(t *testing.T) {
+	store := New(t.TempDir())
+	reader := NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, map[string]bool{"OKX:TEST": true})
+	reader.RegisterUTCReadOnlyInstruments(map[string]bool{"BITUNIX:TEST": true})
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	if err := reader.EnableUTCPartialTargetsFrom(day); err != nil {
+		t.Fatal(err)
+	}
+	if !reader.utcInstrument("BITUNIX:TEST") {
+		t.Fatal("registered UTC read-only feed excluded")
+	}
+	if reader.utcIDs["BITUNIX:TEST"] {
+		t.Fatal("read-only feed inherited partial cutover authority")
+	}
+}

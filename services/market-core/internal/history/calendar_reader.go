@@ -21,8 +21,8 @@ func (r *DerivedReader) RegisterCalendarInstruments(registry *marketcalendar.Reg
 		return
 	}
 	for id, calendarID := range ids {
-		def, ok := registry.Definition(calendarID)
-		if id != "" && ok && (def.Continuous || def.ID == "NSE_EQ" || def.ID == "BSE_EQ") {
+		_, ok := registry.Definition(calendarID)
+		if id != "" && ok {
 			r.calendarIDs[id] = calendarID
 		}
 	}

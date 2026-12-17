@@ -70,6 +70,7 @@ type DerivedReader struct {
 	resolve           HistoricalSourceResolver
 	reconstruct       HistoricalReconstructor
 	utcIDs            map[string]bool   // explicitly registered direct-market session policy
+	utcReadOnlyIDs    map[string]bool   // additional UTC feeds, never partial cutover
 	calendarIDs       map[string]string // explicitly registered non-synthetic calendar lanes
 	calendars         *marketcalendar.Registry
 	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
@@ -105,6 +106,21 @@ func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceRe
 	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay), builds: make(map[derivedDayKey]*derivedBuild)}
 }
 
+// RegisterUTCReadOnlyInstruments admits certified continuous UTC feeds to
+// absent-target reconstruction, without authorizing mixed-day cutover.
+func (r *DerivedReader) RegisterUTCReadOnlyInstruments(ids map[string]bool) {
+	r.utcReadOnlyIDs = make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if enabled && !r.utcIDs[id] {
+			r.utcReadOnlyIDs[id] = true
+		}
+	}
+}
+
+func (r *DerivedReader) utcInstrument(id string) bool {
+	return r.utcIDs[id] || r.utcReadOnlyIDs[id]
+}
+
 // EnableUTCPartialTargetsFrom allows the cutover day to contain both
 // retained legacy/fallback bars and canonical-derived missing buckets.
 // Stored bars remain authoritative. Never use this for other instruments.
@@ -128,7 +144,7 @@ func (r *DerivedReader) EnableIndianPartialTargetsFrom(from time.Time, ids map[s
 		if !enabled {
 			continue
 		}
-		if r.utcIDs[id] || r.minuteOnlyIDs[id] || !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:")) {
+		if r.utcInstrument(id) || r.minuteOnlyIDs[id] || !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:")) {
 			return fmt.Errorf("invalid Indian live read identity")
 		}
 		selected[id] = true
@@ -239,7 +255,7 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	// Indian instruments keep their existing session policy. Direct feeds
 	// use only explicitly registered UTC identities.
 	if !supported || len(id) > 128 || (r.minuteOnlyIDs[id] && sourceTF != "1m") ||
-		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
+		!(r.utcInstrument(id) || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
 		return r.store.LoadRange(id, target, from, to)
 	}
 	from, to = from.UTC(), to.UTC()
@@ -497,7 +513,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil, nil
 	}
 	policy := candle.New("history-derived-read")
-	if r.utcIDs[id] {
+	if r.utcInstrument(id) {
 		policy = candle.NewWithUTCInstruments("history-derived-read", map[string]bool{id: true})
 	}
 	for _, bar := range source {
@@ -508,7 +524,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	// Direct markets may have started mid-day or have bounded REST repairs.
 	// Permit independently complete UTC buckets, never fill a missing child.
 	// Indian sessions retain their existing complete-session/prefix gate.
-	utc := r.utcIDs[id]
+	utc := r.utcInstrument(id)
 	minuteOnly := r.minuteOnlyIDs[id] && sourceTF == "1m"
 	indianPartial := r.indianPartial(id, day)
 	sparse := utc || minuteOnly || indianPartial
