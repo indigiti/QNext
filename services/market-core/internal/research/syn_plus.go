@@ -112,6 +112,8 @@ type SynPlusCollector struct {
 	tickPlan      upstox.ResearchPlan
 	tickPending   []SynPlusSnapshot
 	tickLast      SynPlusSnapshot
+	tickCommitted SynPlusSnapshot
+	tickLastFrame int64
 	tickFailure   error
 	tickLate      uint64
 	tickDay       time.Time
@@ -267,7 +269,12 @@ func (c *SynPlusCollector) ResetLiveState() {
 	c.lastSource = 0
 	c.tickPlan = upstox.ResearchPlan{}
 	// Uncommitted frames after a mailbox gap must not be published.
+	if c.tickFailure == nil {
+		c.tickCount -= len(c.tickPending)
+		c.tickLast = c.tickCommitted
+	}
 	c.tickPending = c.tickPending[:0]
+	c.tickLastFrame = 0
 }
 
 func (c *SynPlusCollector) Close() error {

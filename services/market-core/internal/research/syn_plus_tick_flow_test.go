@@ -1,8 +1,11 @@
 package research
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/history"
 )
 
 func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
@@ -12,6 +15,7 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	var published []SynPlusSnapshot
 	collector, err := NewSynPlusCollector(root, SynPlusConfig{
 		InstrumentID: id, Version: "fixture", MinimumValidCandidates: 1,
+		ChartTimeframes: []string{"1s", "5s", "1m"},
 		TickFlow: true, OnSnapshotChecked: func(snapshot SynPlusSnapshot) error {
 			published = append(published, snapshot)
 			return nil
@@ -49,6 +53,15 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	}
 	if len(published) != 4 {
 		t.Fatal("fabricated stale price")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := history.FlushAsyncWriters(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := history.New(root).LoadDay(id, "1s", at)
+	if err != nil || len(bars) != 1 || bars[0].Open != 25010 || bars[0].High != 25020 || bars[0].Low != 25005 || bars[0].Close != 25005 {
+		t.Fatalf("intrasecond OHLC lost: %+v %v", bars, err)
 	}
 	replayed, err := ReadSynPlusDay(root, id, at.Add(6*time.Second))
 	if err != nil || len(replayed) != len(published) {

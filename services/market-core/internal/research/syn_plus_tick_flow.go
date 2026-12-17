@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/upstox"
 )
@@ -20,18 +21,20 @@ func (c *SynPlusCollector) observeTickFlow(update ResearchStateUpdate) error {
 	if c.tickFailure != nil {
 		return c.tickFailure
 	}
-	if update.SourceMS <= c.cfg.TickFlowStartAfter.UnixMilli() || update.SourceMS < c.tickLast.SnapshotAtMS || update.SourceMS < c.lastSource {
+	if update.SourceMS <= c.cfg.TickFlowStartAfter.UnixMilli() || update.SourceMS < c.tickLast.SnapshotAtMS || update.SourceMS < c.tickLastFrame {
 		c.tickLate++
 		return nil
 	}
+	c.tickLastFrame = update.SourceMS
 	plan := update.Plan
-	if marketcalendar.IndexExpiryClosed(update.SourceTime, plan.CurrentExpiry) {
+	if !candle.InInstrumentSession(c.cfg.InstrumentID, update.SourceTime) || marketcalendar.IndexExpiryClosed(update.SourceTime, plan.CurrentExpiry) {
 		clear(c.legs)
 		c.tickPlan = upstox.ResearchPlan{}
 		return c.flushTickFlow()
 	}
 	if c.tickPlan.CurrentExpiry != plan.CurrentExpiry {
 		clear(c.legs)
+		c.lastSource = 0
 	}
 	c.tickPlan = plan
 	for key := range c.legs {
@@ -52,8 +55,8 @@ func (c *SynPlusCollector) observeTickFlow(update ResearchStateUpdate) error {
 		c.legs[key] = captureSynPlusLeg(entry.State, entry.UpdatedAt)
 		relevant = true
 	}
-	c.lastSource = update.SourceMS
 	if relevant {
+		c.lastSource = update.SourceMS
 		return c.queueTickSnapshot(c.evaluate(plan, update.SourceTime, update.SourceMS))
 	}
 	return nil
@@ -74,7 +77,7 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 	at := now.UTC().Add(-500 * time.Millisecond).Truncate(time.Second)
 	if sample && c.tickPlan.CurrentExpiry != "" && c.lastSource > 0 &&
 		at.UnixMilli() > c.tickLast.SnapshotAtMS && at.UnixMilli() > c.lastSource &&
-		!marketcalendar.IndexExpiryClosed(at, c.tickPlan.CurrentExpiry) {
+		candle.InInstrumentSession(c.cfg.InstrumentID, at) && !marketcalendar.IndexExpiryClosed(at, c.tickPlan.CurrentExpiry) {
 		if err := c.queueTickSnapshot(c.evaluate(c.tickPlan, at, c.lastSource)); err != nil {
 			return err
 		}
@@ -137,8 +140,9 @@ func (c *SynPlusCollector) flushTickFlow() error {
 	buffer := &c.encodeScratch
 	buffer.Reset()
 	defer releaseResearchBuffer(buffer)
+	encoder := json.NewEncoder(buffer)
 	for _, snapshot := range c.tickPending {
-		if err := json.NewEncoder(buffer).Encode(snapshot); err != nil {
+		if err := encoder.Encode(snapshot); err != nil {
 			c.tickFailure = err
 			return err
 		}
@@ -156,6 +160,7 @@ func (c *SynPlusCollector) flushTickFlow() error {
 			return err
 		}
 	}
+	c.tickCommitted = c.tickLast
 	c.tickPending = c.tickPending[:0]
 	return nil
 }
