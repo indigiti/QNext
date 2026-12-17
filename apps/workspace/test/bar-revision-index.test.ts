@@ -60,3 +60,17 @@ it('uses the fenced append tail without scanning earlier bars and falls back for
   index.capture(appended, 999);
   expect(index.prefix(appended)).toBe(1001);
 });
+
+it('supports a fenced closed prefix without including the forming candle', () => {
+  const bars = Array.from({length: 10}, (_, i) => ({time:i+1,open:1,high:2,low:0,close:1,volume:1}));
+  const index = new BarRevisionIndex(20, true);
+  index.capture(bars, 0, 9);
+  bars.push({...bars[9]!, time:11});
+  expect(index.fencedTailPrefix(bars, 10)).toBe(9);
+  bars[8]!.volume = 5;
+  expect(index.fencedTailPrefix(bars, 10)).toBe(8);
+  index.capture(bars, 8, 10);
+  bars[10]!.volume = 99;
+  expect(index.fencedTailPrefix(bars, 10)).toBe(10);
+  expect(index.fencedTailPrefix(bars.slice(1), 9)).toBe(0);
+});
