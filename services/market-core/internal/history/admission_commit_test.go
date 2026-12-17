@@ -89,6 +89,9 @@ func TestStartupAdmissionReusesVerifiedWatermarksAndRetainsConflict(t *testing.T
 		t.Fatal(err)
 	}
 	storage := filepath.Join(root, "storage")
+	if err := os.Mkdir(storage, 0750); err != nil {
+		t.Fatal(err)
+	}
 	store := New(storage)
 	at := time.Now().UTC().Truncate(24 * time.Hour).Add(4 * time.Hour)
 	first := testBar(at, 100, 0)

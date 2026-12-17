@@ -145,3 +145,16 @@ it('distinguishes accepted final coverage from disk durability during a session 
   expect(row('storage5s', { health: recess }).detail).toContain('not disk proof');
   expect(row('storage5s', { health: { ...recess, missing: 1, present: 11 } }).state).toBe('degraded');
 });
+
+it('shows active persistence duration and separates admission rejections from retries', () => {
+  const evidence: FlowFeed = { telemetry: { runtime: { history: {
+    persistence: { pending: 1, queued: 0, capacity: 4096, flush_lag_ms: 31_000,
+      active: { operation: 'journal_replay', started_at_ms: now - 30_000 },
+      admission_rejected: 2, write_retries: 4 },
+  } } } };
+  const queue = row('queue', { feed: evidence });
+  expect(queue.state).toBe('degraded');
+  expect(queue.detail).toContain('30000 ms active');
+  expect(queue.detail).toContain('2 rejected');
+  expect(queue.detail).toContain('4 retries');
+});
