@@ -856,3 +856,72 @@ func TestSubminuteReadRepairPreservesStoredTargetsAndSourceGaps(t *testing.T) {
 		t.Fatalf("read repair modified physical history: %+v %v", physical, err)
 	}
 }
+
+func TestUTCSubminuteReadRepairPreservesExistingAndMissingChildren(t *testing.T) {
+	for _, id := range []string{"OKX:XAU-USDT-SWAP", "BITUNIX:BTCUSDT"} {
+		t.Run(id, func(t *testing.T) {
+			store := New(t.TempDir())
+			day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			start := day.Add(12 * time.Hour)
+			var source []domain.Bar
+			for i := 0; i < 9; i++ {
+				if i == 4 {
+					continue
+				}
+				at := start.Add(time.Duration(i) * 5 * time.Second)
+				source = append(source, domain.Bar{InstrumentID: id, Timeframe: "5s", OpenTime: at,
+					CloseTime: at.Add(5 * time.Second), Open: 100, High: 102, Low: 99, Close: 101,
+					Volume: 2, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture"})
+			}
+			if err := store.appendSameFileBatch(source); err != nil {
+				t.Fatal(err)
+			}
+			stored := source[0]
+			stored.Timeframe = "15s"
+			stored.CloseTime = start.Add(15 * time.Second)
+			stored.Volume = 9
+			if err := store.AppendBar(stored); err != nil {
+				t.Fatal(err)
+			}
+			reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+			reader.RegisterUTCReadOnlyInstruments(map[string]bool{id: true})
+			bars, err := reader.LoadRange(id, "15s", day, day.Add(24*time.Hour))
+			if err != nil || len(bars) != 2 || bars[0].Volume != 9 || bars[1].Volume != 6 ||
+				!bars[1].OpenTime.Equal(start.Add(30*time.Second)) {
+				t.Fatalf("read repair did not preserve stored target and source gap: %+v %v", bars, err)
+			}
+			physical, err := store.LoadDay(id, "15s", day)
+			if err != nil || len(physical) != 1 || physical[0].Volume != 9 {
+				t.Fatalf("read repair changed physical history: %+v %v", physical, err)
+			}
+		})
+	}
+}
+
+func TestBitunixMinuteRollupPreservesObservedBaseVolume(t *testing.T) {
+	store := New(t.TempDir())
+	const id = "BITUNIX:BTCUSDT"
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	var source []domain.Bar
+	for i := 0; i < 15; i++ {
+		at := day.Add(time.Duration(i) * time.Minute)
+		provider := "bitunix"
+		if i == 7 {
+			provider = "unverified"
+		}
+		source = append(source, domain.Bar{InstrumentID: id, Timeframe: "1m", OpenTime: at,
+			CloseTime: at.Add(time.Minute), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 2, VolumeSource: "BITUNIX_BASE_TRADES", VolumeStatus: "OBSERVED",
+			Final: true, Quality: domain.QualityRecovered, AuthorityProvider: provider, Recovered: true})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	reader.RegisterUTCReadOnlyInstruments(map[string]bool{id: true})
+	bars, err := reader.LoadRange(id, "5m", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 2 || bars[0].Volume != 10 || bars[0].VolumeSource != "BITUNIX_BASE_TRADES" ||
+		bars[0].VolumeStatus != "OBSERVED" || !bars[1].OpenTime.Equal(day.Add(10*time.Minute)) {
+		t.Fatalf("Bitunix observed volume or invalid-provider gap incorrect: %+v %v", bars, err)
+	}
+}

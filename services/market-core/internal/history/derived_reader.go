@@ -324,7 +324,9 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 
 func (r *DerivedReader) canDerive(id, target string, day time.Time) bool {
 	source, supported := r.resolve(target)
-	secondReadRepair := supported && source == "5s" && !r.utcInstrument(id) && !r.minuteOnlyIDs[id]
+	// Exact subminute read repair is safe for registered UTC lanes too.
+	// This does not grant minute-rollup cutover or write omission authority.
+	secondReadRepair := supported && source == "5s" && !r.minuteOnlyIDs[id]
 	if !secondReadRepair && !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
 		return r.targetAbsent(id, target, day)
 	}
@@ -555,7 +557,9 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		filtered := source[:0]
 		for _, bar := range source {
 			volumeOK := bar.VolumeSource == "" || (utc && strings.EqualFold(bar.AuthorityProvider, "okx") &&
-				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))
+				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES")) ||
+				(utc && strings.EqualFold(bar.AuthorityProvider, "bitunix") &&
+					bar.VolumeSource == "BITUNIX_BASE_TRADES" && bar.VolumeStatus == "OBSERVED")
 			if indianPartial {
 				volumeOK = bar.VolumeSource == "" || bar.VolumeSource == "FUTURES_PROXY"
 			}
