@@ -2,8 +2,8 @@
 // No telemetry requests, polling, broker operations, or chart elements are
 // created by this module. It preserves existing card nodes and listeners.
 export type ScreenRoute =
-  | 'routing' | 'sessions' | 'market' | 'candles' | 'synthetic' | 'indicators' | 'lab'
-  | 'intelligence' | 'runtime' | 'storage' | 'diagnostics'
+  | 'routing' | 'sessions' | 'market' | 'candles' | 'synthetic' | 'indicators'
+  | 'runtime' | 'storage' | 'diagnostics'
   | 'releases' | 'settings' | 'security';
 
 export type ScreenPlan = {
@@ -17,10 +17,8 @@ export const screenPlans: readonly ScreenPlan[] = [
   { route: 'sessions', title: 'Market sessions', tone: 'sky' },
   { route: 'market', title: 'Live market & subscriptions', tone: 'sky' },
   { route: 'candles', title: 'Repair & candle settings', tone: 'sky' },
-  { route: 'synthetic', title: 'SYN+ health & evaluation', tone: 'lime' },
+  { route: 'synthetic', title: 'SYN+ health & diagnostics', tone: 'lime' },
   { route: 'indicators', title: 'Indicators & Pine', tone: 'lime' },
-  { route: 'lab', title: 'Intelligence Lab', tone: 'violet' },
-  { route: 'intelligence', title: 'Quant models', tone: 'violet' },
   { route: 'runtime', title: 'Services & runtime', tone: 'coral' },
   { route: 'storage', title: 'Storage & cleanup', tone: 'sky' },
   { route: 'diagnostics', title: 'Diagnostics & logs', tone: 'coral' },

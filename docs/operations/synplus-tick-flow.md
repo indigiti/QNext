@@ -1,0 +1,11 @@
+# Capability-driven live chart updates
+
+Direct streaming instruments and existing SYN assemblers already feed the shared tick-driven MarketSink. Their configured recording profiles are unchanged. Minute-only feeds cannot supply tick-level prices or genuine second candles.
+
+The shared SYN+ collector now has a staged tick-flow mode (`QNEXT_SYN_PLUS_TICK_FLOW=1`). It requires successful canonical recovery and an ordered complete journal prefix. The existing single configured shared-research target remains the scope; additional SYN+ targets require independent subscription-capacity and recovery certification. No additional provider socket is opened.
+
+Relevant option frames are evaluated with the existing median/freshness rules. Distinct valid prices, including same-millisecond observations, are committed in order in batches of at most 64 with a 25 ms worker clock. The compact synthetic recovery journal is written before publication. Unchanged prices within a second are suppressed. Quiet seconds can sample fresh cached quotes after a 500 ms event-time delay; stale legs are never carried. Late frames are counted, not silently rewritten. The independent watchdog runs even without incoming frames. On a durable or publication failure the tick lane latches until process restart and recovery. Raw option frames are not added to storage by this feature.
+
+The existing canonical pipeline and futures-proxy volume path are reused. The configured 1s/5s/1m recording policy is not expanded or changed. A missing valid price remains a gap; the existing session-close finalizer remains authoritative. This change does not introduce intraday stale-bucket finalization, a new 1s-to-5s aggregation engine, or journal retirement.
+
+The journal retains its existing daily path and schema with an optional tick ordinal. Older binaries do not understand multiple same-ms observations: do not roll back to an old reader on a tick-mode trading day. Keep the flag disabled until release and replay compatibility, sustained input rate, journal size, queue lag, and browser rendering have been certified. A bounded replay limit of one million observations and existing 512 MiB file guard apply. Do not delete recovery data to force activation.

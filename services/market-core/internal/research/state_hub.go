@@ -47,6 +47,13 @@ func NewResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
 	}
 }
 
+// NewChartResearchStateHub fans out identical updates without retaining a
+// redundant rich snapshot. The production consumers already own their live
+// state and never use Snapshot; diagnostic/replay callers keep the old API.
+func NewChartResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
+	return &ResearchStateHub{consumers: append([]ResearchStateConsumer(nil), consumers...)}
+}
+
 // NewParallelResearchStateHub is restricted to independent consumers that
 // treat normalized updates as read-only and own distinct persistence paths.
 // It overlaps second-boundary durable writes without accepting unflushed
@@ -81,7 +88,6 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 		SourceTime: sourceTime,
 		Plan:       plan,
 		Spot:       h.spot,
-		Updates:    make(map[string]ResearchStateEntry),
 	}
 	if feed, ok := envelope.Feeds[plan.UnderlyingKey]; ok && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 		h.spot = feed.LTPC.LTP
@@ -99,7 +105,12 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 			continue
 		}
 		entry := ResearchStateEntry{State: market, UpdatedAt: sourceTime}
-		h.state[providerKey] = entry
+		if h.state != nil {
+			h.state[providerKey] = entry
+		}
+		if update.Updates == nil {
+			update.Updates = make(map[string]ResearchStateEntry)
+		}
 		update.Updates[providerKey] = entry
 	}
 
@@ -145,4 +156,20 @@ func (h *ResearchStateHub) Snapshot() (float64, map[string]ResearchStateEntry) {
 		state[key] = entry
 	}
 	return h.spot, state
+}
+
+// AdvanceResearchClock preserves consumer ordering under the hub lock.
+func (h *ResearchStateHub) AdvanceResearchClock(now time.Time, sample bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, consumer := range h.consumers {
+		if clock, ok := consumer.(interface {
+			AdvanceResearchClock(time.Time, bool) error
+		}); ok {
+			if err := clock.AdvanceResearchClock(now, sample); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

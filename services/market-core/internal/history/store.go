@@ -49,6 +49,7 @@ type Store struct {
 	admission           LiveAdmission
 	admissionMu         sync.Mutex
 	admissionWatermarks map[string]admissionWatermark
+	persistStages       persistenceStages
 }
 
 // Use the sanitized on-disk path, not the raw symbol/timeframe, so aliases
@@ -239,7 +240,9 @@ func (s *Store) appendPhysicalBatchWithLock(bars []domain.Bar, offlineLocked boo
 		}
 	}
 	if !offlineLocked {
+		start := s.persistStages[stageRetention].begin()
 		unlock, err := retention.LockClosed(s.root, bars[0].OpenTime, time.Now())
+		s.persistStages[stageRetention].end(start)
 		if err != nil {
 			return err
 		}
@@ -249,9 +252,14 @@ func (s *Store) appendPhysicalBatchWithLock(bars []domain.Bar, offlineLocked boo
 		return ErrHistoryExpired
 	}
 	lock := s.diskLock(path)
+	start := s.persistStages[stageStripe].begin()
 	lock.Lock()
+	s.persistStages[stageStripe].end(start)
 	defer lock.Unlock()
-	if err := s.protectExistingDependencySourceLocked(path, bars); err != nil {
+	start = s.persistStages[stageDependency].begin()
+	err := s.protectExistingDependencySourceLocked(path, bars)
+	s.persistStages[stageDependency].end(start)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -262,7 +270,7 @@ func (s *Store) appendPhysicalBatchWithLock(bars []domain.Bar, offlineLocked boo
 		return err
 	}
 	defer file.Close()
-	if err := appendHistoryRecords(file, data, file.Write); err != nil {
+	if err := appendHistoryRecords(file, data, file.Write, &s.persistStages); err != nil {
 		return err
 	}
 	if s.migrationAudit != nil {

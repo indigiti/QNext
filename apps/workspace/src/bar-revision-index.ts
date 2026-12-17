@@ -41,6 +41,20 @@ export class BarRevisionIndex {
     return limit;
   }
 
+  /** The provider's unchanged revision fence guarantees no earlier edits.
+   * A normal append can still finalize or revise the previous forming tail.
+   * Call only after validating window identity and a single-bar append. */
+  fencedTailPrefix(bars: readonly RevisionBar[]): number {
+    const count = this.count;
+    if (count === 0 || (bars.length !== count && bars.length !== count + 1) ||
+        bars.length > this.maxBars || !Object.is(bars[0]?.time, this.data[0]) ||
+        !Object.is(bars[count - 1]?.time, this.data[(count - 1) * this.stride]) ||
+        (bars.length > count && !(bars[count]!.time > bars[count - 1]!.time))) {
+      return this.prefix(bars);
+    }
+    return this.matchesAt(bars, count - 1) ? count : count - 1;
+  }
+
   // The caller must establish that the prefix preceding index is unchanged.
   // Exact tail comparison avoids allocating a second revision array.
   matchesAt(bars: readonly RevisionBar[], index: number): boolean {

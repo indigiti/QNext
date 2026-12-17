@@ -394,3 +394,25 @@ it('wakes idle secondary corrections once and disposes the listener', async () =
   expect(listeners.size).toBe(0);
   expect(session.stop).toHaveBeenCalledOnce();
 });
+
+it('streams a fenced append including the revised previous tail and restarts for older edits', async () => {
+  let revision = 0;
+  const {engine,session,request,handlers,bars} = setup('MTF', () => revision);
+  bars.push(...[30_000,45_000,60_000].map(time=>({...bars[0]!,time})));
+  const p = await engine.prepare('// @qnext-incremental-mtf','fenced-append');
+  const active = engine.execute(request(p),handlers);
+  try {
+    bars.at(-1)!.close = 9;
+    bars.push({...bars.at(-1)!,time:75_000});
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledOnce();
+    expect(session.notifyBars).toHaveBeenLastCalledWith(undefined);
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledTimes(1);
+    bars[0]!.volume = 9;
+    revision++;
+    active.notifyBars();
+    expect(session.notifyBars).toHaveBeenCalledTimes(2);
+    expect(session.notifyBars).toHaveBeenLastCalledWith('complete');
+  } finally { active.stop(); }
+});

@@ -247,7 +247,7 @@ export interface NSEMinuteFeedSnapshot {
 }
 
 export interface FeedStatusBody {
-  direct_feeds?: { feeds?: { spec: { adapter: string; instrument_id: string; enabled: boolean }; active: boolean; error?: string; provider?: string; exchange?: string; history_timeframes?: string[] }[] };
+  direct_feeds?: { feeds?: { spec: { adapter: string; instrument_id: string; enabled: boolean; record_1s?: boolean }; active: boolean; error?: string; provider?: string; exchange?: string; history_timeframes?: string[]; canonical_recording_timeframes?: string[] }[] };
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
   option_recording?: 'off' | '15s' | '1s+15s';
   raw_capture_configured?: boolean;
@@ -295,6 +295,10 @@ export interface FeedStatusBody {
 
 export interface OKXGoldState {
   supported: boolean;
+  version?: string;
+  record_1s_supported?: boolean;
+  record_1s?: boolean;
+  running_record_1s?: boolean;
   configured: boolean;
   running_enabled: boolean;
   live: boolean;
@@ -501,7 +505,7 @@ export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{p
 // Coalesce only concurrent read-only telemetry on the same authenticated
 // browser transport. Never cache results or join mutations/credential flows.
 const sharedReads = new Map<string, Promise<unknown>>();
-const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair', '/direct-feed-catalog', '/direct-feeds', '/minute-watchlist', '/active-markets', '/okx-xauusd', '/okx-xauusdt']);
+const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair', '/direct-feed-catalog', '/direct-feeds', '/minute-watchlist', '/active-markets', '/okx-xauusd', '/okx-xauusdt', '/storage-policy', '/storage-health', '/diagnostics']);
 
 export class OpsAPI {
   private readonly base: string;
@@ -540,10 +544,10 @@ export class OpsAPI {
     return this.request<OKXGoldState>('/okx-xauusd');
   }
 
-  saveOKXGold(enabled: boolean): Promise<OKXGoldSaveResult> {
+  saveOKXGold(enabled: boolean, record1s?: boolean, expectedVersion?: string): Promise<OKXGoldSaveResult> {
     return this.request<OKXGoldSaveResult>('/okx-xauusd', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, record_1s: record1s, expected_version: expectedVersion }),
     });
   }
 
@@ -551,10 +555,10 @@ export class OpsAPI {
     return this.request<OKXGoldState>('/okx-xauusdt');
   }
 
-  saveOKXSwap(enabled: boolean): Promise<OKXGoldSaveResult> {
+  saveOKXSwap(enabled: boolean, record1s?: boolean, expectedVersion?: string): Promise<OKXGoldSaveResult> {
     return this.request<OKXGoldSaveResult>('/okx-xauusdt', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, record_1s: record1s, expected_version: expectedVersion }),
     });
   }
 

@@ -17,6 +17,10 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
+// MaxSynPlusReplayObservations bounds both legacy sampled and compact tick journals.
+const MaxSynPlusReplayObservations = 1000000
+const MaxSynPlusReplayBytes = 512 * 1024 * 1024
+
 // ReadSynPlusDay reads a bounded, immutable prefix of the current UTC day's
 // durable research journal before the live collector begins writing. A
 // duplicate observation must agree with the original; conflicting or
@@ -79,8 +83,13 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	if err != nil {
 		return SynPlusReplayCursor{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 512*1024*1024 {
+	if !info.Mode().IsRegular() || info.Size() > MaxSynPlusReplayBytes {
 		return SynPlusReplayCursor{}, errors.New("SYN+ recovery journal exceeds bounded day size")
+	}
+	// Even a syntactically valid final JSON object is not a complete
+	// journal record without its delimiter. Reject before visiting data.
+	if err := checkResearchTail(file, info); err != nil {
+		return SynPlusReplayCursor{}, err
 	}
 	hash := sha256.New()
 	var offset int64
@@ -88,7 +97,7 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	var last SynPlusSnapshot
 	if prior != nil {
 		if !prior.Complete || prior.Bytes <= 0 || prior.Bytes > info.Size() || prior.Count < 0 ||
-			prior.Count > 86400 || prior.Through.After(through) || !prior.Through.UTC().Truncate(24*time.Hour).Equal(day) {
+			prior.Count > MaxSynPlusReplayObservations || prior.Through.After(through) || !prior.Through.UTC().Truncate(24*time.Hour).Equal(day) {
 			return SynPlusReplayCursor{}, errors.New("invalid SYN+ checkpoint cursor")
 		}
 		var tail [1]byte
@@ -106,12 +115,6 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	scanner := bufio.NewScanner(io.TeeReader(io.NewSectionReader(file, offset, info.Size()-offset), hash))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	complete := info.Size() > 0
-	if complete {
-		var tail [1]byte
-		if _, err := file.ReadAt(tail[:], info.Size()-1); err != nil || tail[0] != '\n' {
-			complete = false
-		}
-	}
 	for scanner.Scan() {
 		var snapshot SynPlusSnapshot
 		if err := json.Unmarshal(scanner.Bytes(), &snapshot); err != nil {
@@ -135,10 +138,12 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 			return SynPlusReplayCursor{}, errors.New("out-of-order SYN+ recovery snapshot")
 		}
 		if snapshot.SnapshotAtMS == last.SnapshotAtMS {
-			if !reflect.DeepEqual(last, snapshot) {
+			if reflect.DeepEqual(last, snapshot) {
+				continue
+			}
+			if snapshot.TickOrdinal == 0 || last.TickOrdinal == 0 || snapshot.TickOrdinal <= last.TickOrdinal {
 				return SynPlusReplayCursor{}, errors.New("conflicting duplicate SYN+ recovery snapshot")
 			}
-			continue
 		}
 		last = snapshot
 		if snapshot.Quality != "GOOD" || snapshot.Value <= 0 {
@@ -147,8 +152,8 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 		if math.IsNaN(snapshot.Value) || math.IsInf(snapshot.Value, 0) {
 			return SynPlusReplayCursor{}, errors.New("invalid SYN+ recovery price")
 		}
-		if count >= 86400 {
-			return SynPlusReplayCursor{}, errors.New("SYN+ recovery exceeds one day of sampled prices")
+		if count >= MaxSynPlusReplayObservations {
+			return SynPlusReplayCursor{}, errors.New("SYN+ recovery exceeds bounded daily price observations")
 		}
 		// Only price authority and source identity are needed by the chart.
 		snapshot.Candidates = nil
@@ -159,6 +164,10 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	}
 	if err := scanner.Err(); err != nil {
 		return SynPlusReplayCursor{}, err
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+		return SynPlusReplayCursor{}, errors.New("SYN+ recovery journal changed during replay")
 	}
 	return SynPlusReplayCursor{Bytes: info.Size(), Digest: hex.EncodeToString(hash.Sum(nil)),
 		Count: count, Last: last, Through: through.UTC(), Complete: complete}, nil

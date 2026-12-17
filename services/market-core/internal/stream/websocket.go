@@ -58,6 +58,7 @@ type synPlusShadowBridge struct {
 
 	lastPriceAt time.Time // guarded by volumeMu
 	lastClose   time.Time // guarded by volumeMu
+	clockCutoff time.Time // guarded by volumeMu
 
 	recoveryAt        time.Time // guarded by volumeMu
 	recoveryWatermark time.Time // guarded by volumeMu
@@ -565,6 +566,9 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 		return nil
 	}
 	if b.canonical != nil {
+		if tick.EventTime.Before(b.clockCutoff) {
+			return fmt.Errorf("SYN+ price precedes sealed clock prefix")
+		}
 		if !b.recoveryWatermark.IsZero() && !tick.EventTime.After(b.recoveryWatermark) {
 			return nil
 		}
@@ -621,6 +625,41 @@ func (b *synPlusShadowBridge) observe(snapshot research.SynPlusSnapshot) error {
 	return nil
 }
 
+// AdvanceLocalSynPlusClock is called by the ordered shared collector only
+// after its durable price prefix has been published. Never create carry bars.
+func (h *WebSocketHandler) AdvanceLocalSynPlusClock(id string, at time.Time) error {
+	b := h.shadows[id]
+	if b == nil {
+		return fmt.Errorf("SYN+ clock instrument is unavailable")
+	}
+	b.volumeMu.Lock()
+	defer b.volumeMu.Unlock()
+	if b.canonical == nil {
+		return fmt.Errorf("SYN+ clock requires canonical pipeline")
+	}
+	if b.lastPriceAt.IsZero() {
+		return nil
+	}
+	_, end := b.engine.InstrumentSessionBounds(id, b.lastPriceAt)
+	if at.After(end) {
+		at = end
+	}
+	if !at.After(b.clockCutoff) {
+		return nil
+	}
+	bars, err := b.canonical.AdvanceClock(at, func(string, domain.Tick, time.Time) bool { return false })
+	if err != nil {
+		return err
+	}
+	for _, bar := range bars {
+		if err := b.publishCanonicalBar(bar); err != nil {
+			return err
+		}
+	}
+	b.clockCutoff = at
+	return nil
+}
+
 // RunCloseClock finalizes genuine SYN+ intraday bars at the source session
 // boundary even when the provider sends no subsequent tick. No carry bars.
 func (h *WebSocketHandler) RunCloseClock(ctx context.Context) {
@@ -648,6 +687,10 @@ func (b *synPlusShadowBridge) finalizeSession(at time.Time) error {
 	}
 	_, end := b.engine.InstrumentSessionBounds(b.instrumentID, b.lastPriceAt)
 	if b.canonical != nil {
+		if strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW")) == "1" {
+			// The ordered research clock owns finalization in tick mode.
+			return nil
+		}
 		// Snapshot event time is sampled; do not advance forming buckets
 		// ahead of delayed source observations. Only finalize at session end.
 		if at.Before(end) || end.Equal(b.lastClose) {

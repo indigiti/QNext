@@ -204,7 +204,7 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 	sub := newSubminuteRollupEngine(policy)
 	roll := newRollupEngine("candle-rollup-v2-incremental", policy)
 	var five []domain.Bar
-	var minute []domain.Bar
+	var minute, twoMinute []domain.Bar
 	for i := 0; i < 49; i++ {
 		at := day.Add(time.Duration(i) * 5 * time.Second)
 		price := float64(100 + i)
@@ -229,12 +229,16 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, final := range out {
-					if final.Final && (!final.OpenTime.Equal(day) || final.Quality != domain.QualityDegraded || !final.Recovered) {
-						t.Fatalf("rollup rollover parity: %+v", final)
+					if final.Final {
+						twoMinute = append(twoMinute, final)
 					}
 				}
 			}
 		}
+	}
+	if len(twoMinute) != 2 || !twoMinute[0].OpenTime.Equal(day) || twoMinute[0].Quality != domain.QualityDegraded || !twoMinute[0].Recovered ||
+		!twoMinute[1].OpenTime.Equal(day.Add(2*time.Minute)) || twoMinute[1].Quality != domain.QualityGood || twoMinute[1].Recovered {
+		t.Fatalf("rollup rollover parity: %+v", twoMinute)
 	}
 	if len(minute) != 4 {
 		t.Fatalf("expected 4 completed minutes, got %d", len(minute))
@@ -256,7 +260,60 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 	next.OpenTime = day.Add(4 * time.Minute)
 	next.CloseTime = next.OpenTime.Add(time.Minute)
 	out, err := roll.Apply(next, "2m")
-	if err != nil || len(out) != 2 || !out[0].Final || out[0].Quality != domain.QualityGood || out[0].Recovered {
+	if err != nil || len(out) != 1 || out[0].Final || !out[0].OpenTime.Equal(next.OpenTime) || out[0].Quality != domain.QualityGood || out[0].Recovered {
 		t.Fatalf("minute state retained earlier bucket: %+v %v", out, err)
+	}
+}
+
+func TestAllSupportedIntradayTargetsLiveHistoricalParity(t *testing.T) {
+	const id = "OKX:BTC-USDT-SWAP"
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	for _, target := range []string{"10s", "15s", "30s", "45s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h"} {
+		t.Run(target, func(t *testing.T) {
+			sourceTF, ok := HistoricalSourceTimeframe(target)
+			if !ok {
+				t.Fatal("missing historical source")
+			}
+			step, _ := candle.ParseTimeframe(sourceTF)
+			duration, _ := candle.ParseTimeframe(target)
+			width := int(duration / step)
+			source := make([]domain.Bar, 3*width)
+			policy := candle.NewWithUTCInstruments("fixture", map[string]bool{id: true})
+			sub := newSubminuteRollupEngine(policy)
+			roll := newRollupEngine("candle-rollup-v2-incremental", policy)
+			var live []domain.Bar
+			for i := range source {
+				at := day.Add(time.Duration(i) * step)
+				price := float64(100 + i)
+				source[i] = domain.Bar{InstrumentID: id, Timeframe: sourceTF, OpenTime: at, CloseTime: at.Add(step),
+					Open: price, High: price + 2, Low: price - 1, Close: price + 1, Volume: 2,
+					Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture", SourceSequence: uint64(i + 1)}
+				var out []domain.Bar
+				var err error
+				if sourceTF == "5s" {
+					out, err = sub.Apply(source[i], target)
+				} else {
+					out, err = roll.Apply(source[i], target)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, bar := range out {
+					if bar.Final {
+						live = append(live, bar)
+					}
+				}
+			}
+			report, err := AuditHistoricalIntraday(id, target, source, live, policy)
+			if err != nil || !report.Parity || report.MatchedBars != 3 {
+				t.Fatalf("live/historical mismatch: %+v %v", report, err)
+			}
+			gap := append(append([]domain.Bar(nil), source[:width]...), source[width+1:]...)
+			got, incomplete, err := ReconstructClosedIntraday(id, target, gap, policy)
+			if err != nil || incomplete != 1 || len(got) != 2 ||
+				!historicalBarEqual(got[0], live[0]) || !historicalBarEqual(got[1], live[2]) {
+				t.Fatalf("missing child affected unrelated buckets: %d %d %v", len(got), incomplete, err)
+			}
+		})
 	}
 }

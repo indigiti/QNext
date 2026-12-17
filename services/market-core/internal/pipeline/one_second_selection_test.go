@@ -21,7 +21,7 @@ func TestOneSecondSelectionKeepsSharedCanonicalLanes(t *testing.T) {
 	})
 	ids := map[string]bool{"OKX:A": true, "OKX:B": true}
 	selection := map[string]bool{"OKX:A": true}
-	p, err := NewWithOneSecondSelection(candle.NewWithUTCInstruments("fixture", ids), store, []string{"1s", "5s", "1m"}, selection)
+	p, err := NewWithOneSecondSelection(candle.NewWithUTCInstruments("fixture", ids), store, []string{"1s", "5s", "15s", "1m"}, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,14 +47,22 @@ func TestOneSecondSelectionKeepsSharedCanonicalLanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"OKX:A", "OKX:B"} {
-		for _, tf := range []string{"1s", "5s", "1m"} {
+		for _, tf := range []string{"1s", "5s", "15s", "1m"} {
 			bars, err := store.LoadDay(id, tf, start)
-			want := map[string]int{"1s": 60, "5s": 12, "1m": 1}[tf]
+			want := map[string]int{"1s": 60, "5s": 12, "15s": 4, "1m": 1}[tf]
 			if id == "OKX:B" && tf == "1s" {
 				want = 0
 			}
 			if err != nil || len(bars) != want {
 				t.Fatalf("%s %s: got %d want %d: %v", id, tf, len(bars), want, err)
+			}
+			step := map[string]int{"1s": 1, "5s": 5, "15s": 15, "1m": 60}[tf]
+			for i, bar := range bars {
+				open := 100 + float64(i*step)
+				closePrice := open + float64(step-1)
+				if !bar.Final || bar.Open != open || bar.Low != open || bar.Close != closePrice || bar.High != closePrice {
+					t.Fatalf("%s %s bucket %d: unexpected OHLC: %+v", id, tf, i, bar)
+				}
 			}
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -78,16 +79,50 @@ func (c Client) get(ctx context.Context, path string, query url.Values, dst any)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("okx %s: http %d", path, resp.StatusCode)
+		return &httpStatusError{path: path, status: resp.StatusCode}
 	}
 	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 16<<20)).Decode(dst)
+}
+
+type httpStatusError struct {
+	path   string
+	status int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("okx %s: http %d", e.path, e.status)
+}
+
+// Discovery may retry a transient transport/5xx failure once within the
+// existing startup deadline. Never retry 429, invalid metadata or auth errors.
+func (c Client) discover(ctx context.Context, query url.Values, dst any) error {
+	attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
+	err := c.get(attempt, "/api/v5/public/instruments", query, dst)
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	var status *httpStatusError
+	var network net.Error
+	if !(errors.As(err, &status) && status.status >= 500 && status.status < 600) &&
+		!(errors.As(err, &network) && network.Timeout()) {
+		return err
+	}
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+	}
+	return c.get(ctx, "/api/v5/public/instruments", query, dst)
 }
 
 // DiscoverXAUUSD fails closed unless exactly one *live* gold X-Perp is returned.
 // Never silently substitute a USDT swap, a price index, or an expiring future.
 func (c Client) DiscoverXAUUSD(ctx context.Context) (Contract, error) {
 	var response apiResponse[instrumentInfo]
-	if err := c.get(ctx, "/api/v5/public/instruments", url.Values{"instType": {"FUTURES"}}, &response); err != nil {
+	if err := c.discover(ctx, url.Values{"instType": {"FUTURES"}}, &response); err != nil {
 		return Contract{}, err
 	}
 	if response.Code != "0" {
@@ -115,7 +150,7 @@ func (c Client) DiscoverXAUUSD(ctx context.Context) (Contract, error) {
 			continue
 		}
 		v, err := strconv.ParseFloat(item.CtVal, 64)
-		if err != nil || v <= 0 {
+		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			continue
 		}
 		found = append(found, Contract{InstrumentID: InstrumentID, InstID: item.InstID, ContractValue: v})
@@ -145,7 +180,7 @@ func (c Client) DiscoverLinearSwap(ctx context.Context, providerKey string) (Con
 	}
 	var response apiResponse[instrumentInfo]
 	q := url.Values{"instType": {"SWAP"}, "instId": {providerKey}}
-	if err := c.get(ctx, "/api/v5/public/instruments", q, &response); err != nil {
+	if err := c.discover(ctx, q, &response); err != nil {
 		return Contract{}, err
 	}
 	if response.Code != "0" {

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 )
 
 type researchPair struct {
@@ -71,7 +73,7 @@ func buildResearchPlan(
 	fullWingStrikes int,
 	expiryCount int,
 ) (ResearchPlan, error) {
-	if strings.TrimSpace(underlyingKey) == "" || spot <= 0 {
+	if strings.TrimSpace(underlyingKey) == "" || spot <= 0 || math.IsNaN(spot) || math.IsInf(spot, 0) {
 		return ResearchPlan{}, errors.New("research plan requires underlying key and positive spot")
 	}
 	if wingStrikes < 1 || fullWingStrikes < 0 || fullWingStrikes > wingStrikes {
@@ -81,17 +83,13 @@ func buildResearchPlan(
 		return ResearchPlan{}, errors.New("research plan expiry count must be one or two")
 	}
 
-	today := now.In(time.FixedZone("IST", 5*60*60+30*60)).Format("2006-01-02")
 	byExpiry := make(map[string]map[float64]*researchPair)
 	for i := range contracts {
-		contract := contracts[i]
-		if contract.InstrumentKey == "" || contract.StrikePrice <= 0 || contract.Expiry == "" {
+		contract := &contracts[i]
+		if contract.InstrumentKey == "" || contract.StrikePrice <= 0 || math.IsNaN(contract.StrikePrice) || math.IsInf(contract.StrikePrice, 0) || contract.Expiry == "" {
 			continue
 		}
 		if contract.UnderlyingKey != "" && contract.UnderlyingKey != underlyingKey {
-			continue
-		}
-		if contract.Expiry < today {
 			continue
 		}
 		side := researchOptionSide(contract.InstrumentType)
@@ -108,16 +106,20 @@ func buildResearchPlan(
 			entry = &researchPair{}
 			strikes[contract.StrikePrice] = entry
 		}
-		copyContract := contract
+		// The input slice is read-only; the published plan copies selected
+		// contracts by value. No per-contract heap copy is needed here.
 		if side == "CALL" {
-			entry.call = &copyContract
+			entry.call = contract
 		} else {
-			entry.put = &copyContract
+			entry.put = contract
 		}
 	}
 
 	expiries := make([]string, 0, len(byExpiry))
 	for expiry, strikes := range byExpiry {
+		if ResearchExpiryUnavailable(underlyingKey, expiry, now) {
+			continue
+		}
 		complete := false
 		for _, entry := range strikes {
 			if entry.call != nil && entry.put != nil {
@@ -187,33 +189,48 @@ func buildResearchPlan(
 	return plan, nil
 }
 
+// ResearchExpiryUnavailable preserves stock-option policy and applies the
+// date-versioned index expiry cutoff only to index underlyings.
+func ResearchExpiryUnavailable(underlyingKey, expiry string, now time.Time) bool {
+	today := now.In(time.FixedZone("IST", 19800)).Format("2006-01-02")
+	if expiry < today {
+		return true
+	}
+	return (strings.HasPrefix(underlyingKey, "NSE_INDEX|") || strings.HasPrefix(underlyingKey, "BSE_INDEX|")) &&
+		marketcalendar.IndexExpiryClosed(now, expiry)
+}
+
 func ResearchATM(contracts []OptionContract, expiry string, spot float64) (float64, bool) {
-	if spot <= 0 || expiry == "" {
+	if spot <= 0 || math.IsNaN(spot) || math.IsInf(spot, 0) || expiry == "" {
 		return 0, false
 	}
-	pairs := make(map[float64]*researchPair)
+	// Only the presence of both sides is needed to choose ATM. Avoid
+	// copying contracts, allocating pair objects or sorting every strike.
+	sides := make(map[float64]uint8)
 	for i := range contracts {
-		contract := contracts[i]
-		if contract.Expiry != expiry || contract.StrikePrice <= 0 {
+		contract := &contracts[i]
+		if contract.Expiry != expiry || contract.StrikePrice <= 0 || math.IsNaN(contract.StrikePrice) || math.IsInf(contract.StrikePrice, 0) {
 			continue
-		}
-		pair := pairs[contract.StrikePrice]
-		if pair == nil {
-			pair = &researchPair{}
-			pairs[contract.StrikePrice] = pair
 		}
 		switch researchOptionSide(contract.InstrumentType) {
 		case "CALL":
-			pair.call = &contract
+			sides[contract.StrikePrice] |= 1
 		case "PUT":
-			pair.put = &contract
+			sides[contract.StrikePrice] |= 2
 		}
 	}
-	values := researchCompleteStrikes(pairs)
-	if len(values) == 0 {
-		return 0, false
+	var best float64
+	distance := math.Inf(1)
+	for strike, mask := range sides {
+		if mask != 3 {
+			continue
+		}
+		d := math.Abs(strike - spot)
+		if best == 0 || d < distance || (d == distance && strike < best) {
+			best, distance = strike, d
+		}
 	}
-	return values[researchNearestStrikeIndex(values, spot)], true
+	return best, best > 0
 }
 
 func researchOptionSide(raw string) string {

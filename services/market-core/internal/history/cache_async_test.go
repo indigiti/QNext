@@ -196,7 +196,7 @@ func TestAsyncWriterReturnsWhileDiskFlushIsBlocked(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("background disk writer did not start")
 	}
-	if stats := writer.Stats(); stats.Pending != 1 {
+	if stats := writer.Stats(); stats.Pending != 1 || stats.Active == nil || stats.Active.Operation != "primary_write" || stats.Active.Timeframe == "" || stats.Active.StartedAtMS <= 0 {
 		t.Fatalf("expected one pending final while disk is blocked: %+v", stats)
 	}
 
@@ -274,14 +274,42 @@ func TestIndependentAdmissionQueueFullRejectsBeforeDurableAppend(t *testing.T) {
 		<-done
 		t.Fatal("independent admission waited on stalled primary queue")
 	}
-	if inbox.Pending() != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError == "" {
+	if inbox.Pending() != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError == "" || writer.Stats().AdmissionRejected != 1 {
 		t.Fatalf("unadmitted bar entered durable queue: %+v", writer.Stats())
 	}
 	<-writer.queue
 	if err := writer.AppendBar(next); err != nil {
 		t.Fatal("queue did not resume after capacity became available", err)
 	}
-	if inbox.Pending() != 2 || writer.Stats().LastError != "" {
+	if inbox.Pending() != 2 || writer.Stats().LastError != "" || writer.Stats().AdmissionRejected != 1 {
 		t.Fatal("successful retry did not restore admission")
+	}
+}
+
+func TestPersistenceStagesIdentifyBlockedStripeAndCompletedSync(t *testing.T) {
+	store := New(t.TempDir())
+	at := time.Now().UTC().Truncate(30 * time.Second)
+	bar := testBar(at, 100, 0)
+	lock := store.diskLock(store.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime))
+	lock.Lock()
+	done := make(chan error, 1)
+	go func() { done <- store.AppendBar(bar) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for store.persistStages.snapshot()["stripe_lock"].Active == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	blocked := store.persistStages.snapshot()
+	lock.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if blocked["stripe_lock"].Active != 1 || blocked["file_sync"].Count != 0 {
+		t.Fatalf("blocked lock was not distinguished from sync: %+v", blocked)
+	}
+	stats := store.persistStages.snapshot()
+	for _, stage := range []string{"stripe_lock", "dependency_check", "file_lock", "write", "file_sync"} {
+		if stats[stage].Count != 1 || stats[stage].Active != 0 {
+			t.Fatalf("incomplete stage %s: %+v", stage, stats[stage])
+		}
 	}
 }

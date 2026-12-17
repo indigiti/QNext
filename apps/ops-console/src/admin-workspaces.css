@@ -2017,7 +2017,7 @@ body.ops-shell-ready #policy-output { max-height: 18rem; overflow: auto; }
 /* Primary India market view; other feeds are shown only on selection. */
 body.ops-shell-ready[data-market-scope="india"] :is(#okx-gold-card,#okx-swap-card,#symbol-universes-card),
 body.ops-shell-ready[data-market-scope="other"] :is(#feed-status-card,#active-markets-card,#symbol-universes-card),
-body.ops-shell-ready[data-market-scope="nse-minute"] :is(#feed-status-card,#active-markets-card,#okx-gold-card,#okx-swap-card),
+body.ops-shell-ready[data-market-scope="nse-minute"] :is(#feed-status-card,#active-markets-card,#okx-gold-card,#okx-swap-card,#universal-candle-health-card),
 body.ops-shell-ready #symbol-universes-card [hidden] { display: none !important; }
 body.ops-shell-ready .ops-market-scope { display: flex; align-items: center; gap: .6rem; padding: .3rem .65rem; }
 body.ops-shell-ready #market-technical .feed-provider-grid { align-items: start; }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 type admissionWatermark struct {
@@ -38,7 +39,9 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 		return errors.New("offline replay requires stopped ordinary store")
 	}
 	if s.admission != nil {
+		start := s.persistStages[stageAdmissionLock].begin()
 		s.admissionMu.Lock()
+		s.persistStages[stageAdmissionLock].end(start)
 		defer s.admissionMu.Unlock()
 		if err := s.admission.VerifyCanonical(); err != nil {
 			return err
@@ -87,7 +90,7 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 	var found bool
 	if !cached || !at.After(high) {
 		from, to := at, at.Add(time.Millisecond)
-		full := s.admission != nil && !cached
+		full := s.admissionWatermarks != nil && !cached
 		if full {
 			from, to = time.Time{}, time.Time{}
 			high = time.Time{}
@@ -102,7 +105,9 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 			}
 		}
 		budget := int64(128 * 1024 * 1024)
+		start := s.persistStages[stageReplayScan].begin()
 		latest, err := s.scanDayDiskWindow(path, from, to, &budget)
+		s.persistStages[stageReplayScan].end(start)
 		if err != nil {
 			return err
 		}
@@ -173,7 +178,10 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 			return errors.New("admission partition identity changed")
 		}
 		if item.after != nil && (!cached || item.before == nil) {
-			if err := syncAdmissionPath(root, item.name); err != nil {
+			start := s.persistStages[stageAncestorSync].begin()
+			err := syncAdmissionPath(root, item.name)
+			s.persistStages[stageAncestorSync].end(start)
+			if err != nil {
 				return err
 			}
 		}
@@ -182,11 +190,18 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 		if err := s.admission.VerifyCanonical(); err != nil {
 			return err
 		}
+	}
+	if s.admissionWatermarks != nil {
 		if at.After(high) {
 			high = at
 		}
-		if len(s.admissionWatermarks) >= 64 {
-			clear(s.admissionWatermarks)
+		// A full cache must not invalidate every hot series on each new
+		// partition. Bound memory and evict only one entry on insertion.
+		if _, exists := s.admissionWatermarks[path]; !exists && len(s.admissionWatermarks) >= 256 {
+			for key := range s.admissionWatermarks {
+				delete(s.admissionWatermarks, key)
+				break
+			}
 		}
 		s.admissionWatermarks[path] = admissionWatermark{info: after, ref: afterRef, high: high}
 	}
@@ -200,23 +215,7 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 // could lose the newly created directory entry. Sync every parent before
 // allowing the independent journal to remove its acknowledged record.
 func syncAdmissionPath(root, path string) error {
-	for {
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(file.Sync(), file.Close()); err != nil {
-			return err
-		}
-		if path == root {
-			return nil
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return errors.New("admission replay sync escaped storage root")
-		}
-		path = parent
-	}
+	return retention.SyncPath(root, path)
 }
 
 func admissionPartitionIdentity(path string) (derivedSourceIdentity, os.FileInfo, error) {

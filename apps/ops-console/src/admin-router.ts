@@ -10,8 +10,6 @@ type OpsView =
   | 'candles'
   | 'synthetic'
   | 'indicators'
-  | 'intelligence'
-  | 'lab'
   | 'runtime'
   | 'releases'
   | 'diagnostics'
@@ -27,8 +25,6 @@ const routeByView: Record<OpsView, string> = {
   candles: 'candles-history',
   synthetic: 'synthetic',
   indicators: 'indicators',
-  intelligence: 'intelligence',
-  lab: 'intelligence-lab',
   runtime: 'system-health',
   releases: 'releases',
   diagnostics: 'diagnostics',
@@ -40,7 +36,8 @@ const routeByView: Record<OpsView, string> = {
 const viewByRoute = new Map<string, OpsView>(
   Object.entries(routeByView).map(([view, route]) => [route, view as OpsView]),
 );
-viewByRoute.set('indicators-intelligence', 'intelligence');
+// Legacy research URLs resolve to the core dashboard, without mounting retired modules.
+for (const route of ['intelligence', 'intelligence-lab', 'indicators-intelligence']) viewByRoute.set(route, 'dashboard');
 viewByRoute.set('market-directory', 'directory');
 viewByRoute.set('runtime', 'runtime');
 

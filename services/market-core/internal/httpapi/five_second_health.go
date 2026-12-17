@@ -27,6 +27,7 @@ type fiveSecondSymbolHealth struct {
 	InstrumentID     string                    `json:"instrument_id"`
 	Symbol           string                    `json:"symbol"`
 	CalendarID       string                    `json:"calendar_id"`
+	Timezone         string                    `json:"timezone,omitempty"`
 	SessionStartMS   int64                     `json:"session_start_ms,omitempty"`
 	SessionEndMS     int64                     `json:"session_end_ms,omitempty"`
 	ElapsedEndMS     int64                     `json:"elapsed_end_ms,omitempty"`
@@ -41,6 +42,7 @@ type fiveSecondSymbolHealth struct {
 	CompletenessPct  float64                   `json:"completeness_pct"`
 	LastFiveSecondMS int64                     `json:"last_5s_ms,omitempty"`
 	Status           string                    `json:"status"`
+	SessionState     string                    `json:"session_state,omitempty"`
 	Timeline         []fiveSecondHealthSegment `json:"timeline"`
 }
 
@@ -75,18 +77,34 @@ func (s *Server) fiveSecondHealth(w http.ResponseWriter, r *http.Request) {
 		Symbols:       make([]fiveSecondSymbolHealth, 0, minInt(len(instruments), fiveSecondHealthMaxSymbols)),
 	}
 
+	selected := make([]symbol.Instrument, 0, fiveSecondHealthMaxSymbols)
 	for _, instrument := range instruments {
-		if !includeFiveSecondHealthInstrument(instrument) || !matchesFiveSecondHealthRequest(instrument, requested) {
+		// Preserve the legacy unfiltered index view. Explicit requests may inspect
+		// any registered streaming instrument without scanning every new market.
+		if !includeFiveSecondHealthInstrument(instrument) || !matchesFiveSecondHealthRequest(instrument, requested) ||
+			(len(requested) == 0 && !legacyFiveSecondHealthInstrument(instrument)) {
 			continue
 		}
+		selected = append(selected, instrument)
+	}
+	if len(requested) > 0 && len(selected) > fiveSecondHealthMaxSymbols {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "five_second_health_ambiguous_symbols", "message": "Use canonical instrument IDs to limit the request"})
+		return
+	}
+	for _, instrument := range selected {
 		health, err := s.currentDayFiveSecondHealth(instrument, now)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":         "five_second_health_failed",
-				"instrument_id": instrument.ID,
-				"message":       err.Error(),
-			})
-			return
+			// One unavailable calendar or history partition must not erase
+			// the health of every other market in a batch. Do not expose disk paths.
+			health = fiveSecondSymbolHealth{
+				InstrumentID: instrument.ID,
+				Symbol:       instrument.Symbol,
+				CalendarID:   instrument.CalendarID,
+				Timezone:     instrument.Timezone,
+				Status:       "UNAVAILABLE",
+				SessionState: "UNKNOWN",
+				Timeline:     []fiveSecondHealthSegment{},
+			}
 		}
 		response.Symbols = append(response.Symbols, health)
 	}
@@ -134,6 +152,14 @@ func matchesFiveSecondHealthRequest(instrument symbol.Instrument, requested map[
 }
 
 func includeFiveSecondHealthInstrument(instrument symbol.Instrument) bool {
+	mode := strings.ToLower(strings.TrimSpace(instrument.DataMode))
+	if mode != "" {
+		return mode == "stream"
+	}
+	return legacyFiveSecondHealthInstrument(instrument)
+}
+
+func legacyFiveSecondHealthInstrument(instrument symbol.Instrument) bool {
 	asset := strings.ToLower(strings.TrimSpace(instrument.AssetClass))
 	if asset == "index" || strings.Contains(asset, "index") {
 		return true
@@ -161,11 +187,14 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 		InstrumentID: instrument.ID,
 		Symbol:       instrument.Symbol,
 		CalendarID:   instrument.CalendarID,
+		Timezone:     instrument.Timezone,
 		Status:       "WAITING",
+		SessionState: "WAITING",
 		Timeline:     []fiveSecondHealthSegment{},
 	}
 	if strings.TrimSpace(instrument.CalendarID) == "" {
 		result.Status = "NO_CALENDAR"
+		result.SessionState = "UNKNOWN"
 		return result, nil
 	}
 
@@ -191,33 +220,26 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 	}
 	if len(windows) == 0 {
 		result.Status = "CLOSED"
+		result.SessionState = "CLOSED"
 		return result, nil
 	}
 
-	window := windows[0]
-	result.SessionStartMS = window.Start.UnixMilli()
-	result.SessionEndMS = window.End.UnixMilli()
+	// Read one bounded civil-day range. Session breaks are not missing bars.
+	result.SessionStartMS = windows[0].Start.UnixMilli()
+	result.SessionEndMS = windows[len(windows)-1].End.UnixMilli()
 	elapsedEnd := now
-	if elapsedEnd.Before(window.Start) {
-		elapsedEnd = window.Start
+	if elapsedEnd.Before(windows[0].Start) {
+		elapsedEnd = windows[0].Start
 	}
-	if elapsedEnd.After(window.End) {
-		elapsedEnd = window.End
+	if elapsedEnd.After(windows[len(windows)-1].End) {
+		elapsedEnd = windows[len(windows)-1].End
 	}
-	completeDuration := elapsedEnd.Sub(window.Start)
-	if completeDuration < 0 {
-		completeDuration = 0
-	}
-	result.Expected = int(completeDuration / fiveSecondHealthBucket)
-	elapsedEnd = window.Start.Add(time.Duration(result.Expected) * fiveSecondHealthBucket)
-	result.ElapsedEndMS = elapsedEnd.UnixMilli()
-	if result.Expected == 0 {
-		return result, nil
-	}
-
-	bars, err := s.history.LoadRange(instrument.ID, "5s", window.Start, elapsedEnd)
-	if err != nil {
-		return result, err
+	var bars []domain.Bar
+	if elapsedEnd.After(windows[0].Start) {
+		bars, err = s.history.LoadRange(instrument.ID, "5s", windows[0].Start, elapsedEnd)
+		if err != nil {
+			return result, err
+		}
 	}
 	// Use only observed expiry identity; never infer expiry from the weekday.
 	if instrument.Synthetic && (instrument.CalendarID == "NSE_FO" || instrument.CalendarID == "BSE_FO") {
@@ -235,17 +257,82 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 				expiring = marketcalendar.IndexExpiryClosed(expiryClose, latest.SourceExpiry)
 			}
 		}
-		if expiring && expiryClose.Before(window.End) {
-			window.End = expiryClose.UTC()
-			result.SessionEndMS = window.End.UnixMilli()
-			if elapsedEnd.After(window.End) {
-				elapsedEnd = window.End
+		if expiring {
+			// Clip each regular session to the observed expiry cutoff.
+			kept := windows[:0]
+			for _, window := range windows {
+				if !window.Start.Before(expiryClose) {
+					break
+				}
+				if window.End.After(expiryClose) {
+					window.End = expiryClose.UTC()
+				}
+				kept = append(kept, window)
 			}
-			result.Expected = int(elapsedEnd.Sub(window.Start) / fiveSecondHealthBucket)
-			result.ElapsedEndMS = elapsedEnd.UnixMilli()
+			windows = kept
 		}
 	}
-	return buildFiveSecondSymbolHealth(result, window.Start, elapsedEnd, bars), nil
+	return buildFiveSecondWindows(result, windows, now, bars), nil
+}
+
+// Aggregate only complete buckets inside certified windows. A split-session
+// recess and a pre-open interval never enter the completeness denominator.
+func buildFiveSecondWindows(result fiveSecondSymbolHealth, windows []marketcalendar.Window, now time.Time, bars []domain.Bar) fiveSecondSymbolHealth {
+	if len(windows) == 0 {
+		result.Status, result.SessionState = "CLOSED", "CLOSED"
+		return result
+	}
+	result.SessionStartMS = windows[0].Start.UnixMilli()
+	result.SessionEndMS = windows[len(windows)-1].End.UnixMilli()
+	result.ElapsedEndMS = result.SessionStartMS
+	result.SessionState = "WAITING"
+	if !now.Before(windows[len(windows)-1].End) {
+		result.SessionState = "CLOSED"
+	} else if !now.Before(windows[0].Start) {
+		result.SessionState = "BREAK"
+	}
+	for _, window := range windows {
+		if !now.Before(window.Start) && now.Before(window.End) {
+			result.SessionState = "OPEN"
+		}
+		end := now
+		if end.After(window.End) {
+			end = window.End
+		}
+		if end.Before(window.Start) {
+			continue
+		}
+		count := int(end.Sub(window.Start) / fiveSecondHealthBucket)
+		end = window.Start.Add(time.Duration(count) * fiveSecondHealthBucket)
+		result.ElapsedEndMS = end.UnixMilli()
+		if count == 0 {
+			continue
+		}
+		part := buildFiveSecondSymbolHealth(fiveSecondSymbolHealth{InstrumentID: result.InstrumentID, Expected: count}, window.Start, end, bars)
+		result.Expected += part.Expected
+		result.Present += part.Present
+		result.Good += part.Good
+		result.CarryForward += part.CarryForward
+		result.Recovered += part.Recovered
+		result.Degraded += part.Degraded
+		result.Missing += part.Missing
+		result.LastFiveSecondMS = max(result.LastFiveSecondMS, part.LastFiveSecondMS)
+		result.Timeline = append(result.Timeline, part.Timeline...)
+	}
+	if result.Expected > 0 {
+		result.HealthyPct = percent(result.Good+result.CarryForward+result.Recovered, result.Expected)
+		result.CompletenessPct = percent(result.Present, result.Expected)
+		result.Status = "HEALTHY"
+		if result.Missing > 0 || result.Degraded > 0 {
+			result.Status = "CHECK"
+		}
+	} else {
+		result.Status = "WAITING"
+		if result.SessionState == "CLOSED" {
+			result.Status = "CLOSED"
+		}
+	}
+	return result
 }
 
 func buildFiveSecondSymbolHealth(
@@ -254,28 +341,34 @@ func buildFiveSecondSymbolHealth(
 	elapsedEnd time.Time,
 	bars []domain.Bar,
 ) fiveSecondSymbolHealth {
-	byOpen := make(map[int64]domain.Bar, len(bars))
-	for _, bar := range bars {
-		if !bar.Final || bar.Timeframe != "5s" || bar.OpenTime.Before(start) || !bar.OpenTime.Before(elapsedEnd) {
+	// Dense bounded session slots avoid copying full bars into a hash map.
+	byOpen := make([]*domain.Bar, result.Expected)
+	for i := range bars {
+		bar := &bars[i]
+		if !bar.Final || bar.Timeframe != "5s" || (result.InstrumentID != "" && bar.InstrumentID != result.InstrumentID) ||
+			!bar.CloseTime.Equal(bar.OpenTime.Add(fiveSecondHealthBucket)) ||
+			bar.OpenTime.Before(start) || !bar.OpenTime.Before(elapsedEnd) {
 			continue
 		}
-		key := bar.OpenTime.UTC().UnixMilli()
-		if previous, ok := byOpen[key]; !ok || bar.Revision >= previous.Revision {
-			byOpen[key] = bar
+		offset := bar.OpenTime.Sub(start)
+		index := int(offset / fiveSecondHealthBucket)
+		if offset%fiveSecondHealthBucket != 0 || index >= len(byOpen) {
+			continue
 		}
-		if key > result.LastFiveSecondMS {
-			result.LastFiveSecondMS = key
+		if previous := byOpen[index]; previous == nil || bar.Revision >= previous.Revision {
+			byOpen[index] = bar
 		}
+		result.LastFiveSecondMS = max(result.LastFiveSecondMS, bar.OpenTime.UnixMilli())
 	}
 
 	for index := 0; index < result.Expected; index++ {
 		openTime := start.Add(time.Duration(index) * fiveSecondHealthBucket)
 		closeTime := openTime.Add(fiveSecondHealthBucket)
 		state := "MISSING"
-		reason := "NO_PERSISTED_5S"
-		if bar, ok := byOpen[openTime.UnixMilli()]; ok {
+		reason := "NO_ACCEPTED_5S"
+		if bar := byOpen[index]; bar != nil {
 			result.Present++
-			state, reason = classifyFiveSecondBar(bar)
+			state, reason = classifyFiveSecondBar(*bar)
 		}
 		switch state {
 		case "GOOD":
@@ -308,17 +401,21 @@ func buildFiveSecondSymbolHealth(
 
 func classifyFiveSecondBar(bar domain.Bar) (string, string) {
 	switch {
-	case bar.CarryForward:
-		return "CARRY_FORWARD", "NO_UPDATE"
-	case bar.Recovered || bar.Quality == domain.QualityRecovered:
-		return "RECOVERED", "RECOVERED"
 	case bar.Quality == domain.QualityDegraded,
 		bar.Quality == domain.QualityStale,
 		bar.Quality == domain.QualityInvalid,
 		bar.Quality == domain.QualityPartial:
 		return "DEGRADED", "QUALITY_" + string(bar.Quality)
-	default:
+	case bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered:
+		return "DEGRADED", "QUALITY_UNVERIFIED"
+	case bar.CarryForward:
+		return "CARRY_FORWARD", "NO_UPDATE"
+	case bar.Recovered || bar.Quality == domain.QualityRecovered:
+		return "RECOVERED", "RECOVERED"
+	case bar.Quality == domain.QualityGood:
 		return "GOOD", ""
+	default:
+		return "DEGRADED", "QUALITY_UNVERIFIED"
 	}
 }
 

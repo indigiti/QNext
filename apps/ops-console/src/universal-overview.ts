@@ -39,7 +39,11 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     if (el && el.textContent !== value) el.textContent = value;
   };
   const freshStatus = status && now - statusAt <= 90000 ? status : undefined;
-  set('universal-exchange-count', feed?.markets ? String(new Set(feed.markets.map(m => m.exchange).filter(Boolean)).size) : '—');
+  const exchanges = new Set((feed?.markets ?? []).map(m => m.exchange).filter(Boolean));
+  for (const direct of feed?.direct_feeds?.feeds ?? []) {
+    if (direct.spec.enabled && direct.exchange) exchanges.add(direct.exchange);
+  }
+  set('universal-exchange-count', feed ? String(exchanges.size) : '—');
   set('universal-provider-count', feed?.telemetry?.providers ? String(Object.keys(feed.telemetry.providers).length) : '—');
   set('universal-runtime-state', freshStatus?.service.state ?? '—');
   const operation = freshStatus?.service.operation;
@@ -56,19 +60,41 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     for (const market of feed?.markets ?? []) {
       ids.add(market.underlying_instrument_id);
       ids.add(market.synthetic_instrument_id);
-      if (market.symbol==='NIFTY') ids.add('QNEXT:NIFTY-SYN+');
+      // Preserve configured SYN+ visibility before its first observation.
+      if (market.syn_plus_instrument_id) ids.add(market.syn_plus_instrument_id);
+      else if (market.syn_plus_instrument_id === undefined && market.symbol === 'NIFTY') ids.add('QNEXT:NIFTY-SYN+');
+
     }
+    for (const id of Object.keys(feed?.telemetry?.synthetics ?? {})) ids.add(id);
     for (const direct of feed?.direct_feeds?.feeds ?? []) if(direct.spec.enabled) ids.add(direct.spec.instrument_id);
+    const directByID = new Map<string, NonNullable<NonNullable<FlowFeed['direct_feeds']>['feeds']>[number]>();
+    for (const item of feed?.direct_feeds?.feeds ?? []) {
+      if (!directByID.has(item.spec.instrument_id)) directByID.set(item.spec.instrument_id, item);
+    }
     const values = [...ids].filter(Boolean).slice(0,32).map(id=>{
       const tick=feed?.telemetry?.instruments?.[id];
       const syn=feed?.telemetry?.synthetics?.[id];
       const at=tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
-      return [id,tick?.provider ?? '—',tick?.quality ?? syn?.quality ?? '—',
+      const direct = directByID.get(id);
+      return [id,tick?.provider ?? direct?.provider ?? '—',direct?.active === false ? 'UNAVAILABLE' : tick?.quality ?? syn?.quality ?? '—',
         at && Number.isFinite(at) ? new Date(at).toLocaleString() : '—'];
     });
-    const signature = JSON.stringify(values);
-    if (body.dataset.signature !== signature) {
-      body.dataset.signature = signature;
+    const rows = body.children;
+    const sameShape = values.length > 0
+      ? rows.length === values.length && values.every((row, i) =>
+          rows[i]!.children.length === row.length && rows[i]!.children[0]?.textContent === row[0])
+      : rows.length === 1 && rows[0]!.children.length === 1 &&
+          rows[0]!.children[0]?.textContent === 'No instrument telemetry available';
+    if (sameShape) {
+      for (let i = 0; i < values.length; i++) {
+        const cells = rows[i]!.children;
+        for (let j = 1; j < values[i]!.length; j++) {
+          const cell = cells[j]!;
+          const value = values[i]![j]!;
+          if (cell.textContent !== value) cell.textContent = value;
+        }
+      }
+    } else {
       const fragment = document.createDocumentFragment();
       for (const valuesRow of values.length ? values : [['No instrument telemetry available']]) {
         const tr = document.createElement('tr');
@@ -83,5 +109,5 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
       body.replaceChildren(fragment);
     }
   }
-  set('universal-overview-evidence', feed ? 'Feed sample available · India session: ' + (feed.telemetry?.system_flow?.market_session?.cash_phase ?? 'Not reported') + '. Crypto session and adapter health are separate.' : 'Feed telemetry unavailable. Unknown values are not zero.');
+  set('universal-overview-evidence', feed ? 'Feed sample available · inspect each instrument’s session and adapter evidence separately.' : 'Feed telemetry unavailable. Unknown values are not zero.');
 }

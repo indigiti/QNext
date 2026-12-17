@@ -201,8 +201,6 @@ async function loadAdmin(): Promise<void> {
   await import('./observability');
   await import('./canonical-5s-admin');
   await import('./five-second-health-v2');
-  await import('./intelligence-panel.mts');
-  await import('./intelligence-lab-panel.mts');
   await import('./admin-ready');
   // The theme trigger belongs to the authenticated sidebar footer, as in
   // a modern workspace shell. Keep a topbar fallback for smaller embeds.

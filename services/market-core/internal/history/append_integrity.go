@@ -14,11 +14,18 @@ var ErrIncompleteHistoryTail = errors.New("canonical history has an unterminated
 // with the new implementation. Maintenance still requires stopped writers.
 // An unacknowledged partial write is rolled back only to the verified
 // previous byte boundary. A pre-existing torn tail is never silently erased.
-func appendHistoryRecords(file *os.File, data []byte, write func([]byte) (int, error)) error {
+func appendHistoryRecords(file *os.File, data []byte, write func([]byte) (int, error), metrics ...*persistenceStages) error {
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		return errors.New("history append requires complete newline-terminated records")
 	}
-	if err := lockHistoryFile(file, true); err != nil {
+	var stages *persistenceStages
+	if len(metrics) > 0 {
+		stages = metrics[0]
+	}
+	start := stages.start(stageFileLock)
+	err := lockHistoryFile(file, true)
+	stages.finish(stageFileLock, start)
+	if err != nil {
 		return err
 	}
 	info, err := file.Stat()
@@ -38,11 +45,16 @@ func appendHistoryRecords(file *os.File, data []byte, write func([]byte) (int, e
 			return ErrIncompleteHistoryTail
 		}
 	}
+	start = stages.start(stageWrite)
 	n, err := write(data)
+	stages.finish(stageWrite, start)
 	if err == nil && n == len(data) {
 		// A failed fsync does not acknowledge the records; the existing
 		// retry path may append a complete duplicate, never a torn record.
-		return file.Sync()
+		start = stages.start(stageSync)
+		err = file.Sync()
+		stages.finish(stageSync, start)
+		return err
 	}
 	if err == nil {
 		err = io.ErrShortWrite
@@ -63,7 +75,10 @@ func appendHistoryRecords(file *os.File, data []byte, write func([]byte) (int, e
 	if rollbackErr := file.Truncate(before); rollbackErr != nil {
 		return errors.Join(err, fmt.Errorf("history partial append rollback: %w", rollbackErr))
 	}
-	if rollbackErr := file.Sync(); rollbackErr != nil {
+	start = stages.start(stageSync)
+	rollbackErr := file.Sync()
+	stages.finish(stageSync, start)
+	if rollbackErr != nil {
 		return errors.Join(err, fmt.Errorf("history rollback sync: %w", rollbackErr))
 	}
 	return err

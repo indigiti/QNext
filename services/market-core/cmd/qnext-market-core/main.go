@@ -142,8 +142,8 @@ func main() {
 		log.Fatalf("build symbol registry: %v", err)
 	}
 	calendars := marketcalendar.DefaultRegistry()
-	okxRequested, okxSettingErr := okxGoldRequested(marketConfigPath)
-	swapRequested, swapSettingErr := okxSwapRequested(marketConfigPath)
+	okxRequested, okxRecord1s, okxSettingErr := okxMarketRecording(marketConfigPath, "okx-xauusd.json", "QNEXT_OKX_XAUUSD")
+	swapRequested, swapRecord1s, swapSettingErr := okxMarketRecording(marketConfigPath, "okx-xauusdt.json", "QNEXT_OKX_XAUUSDT")
 	okxConfigError, swapConfigError := "", ""
 	if okxSettingErr != nil {
 		okxConfigError = okxSettingErr.Error()
@@ -152,8 +152,8 @@ func main() {
 		swapConfigError = swapSettingErr.Error()
 	}
 	specs := []directfeed.Spec{
-		{Adapter: "okx-xperp", InstrumentID: okx.InstrumentID, Enabled: okxRequested},
-		{Adapter: "okx-linear-swap", InstrumentID: okx.SwapInstrumentID, ProviderKey: okx.SwapProviderID, Enabled: swapRequested},
+		{Adapter: "okx-xperp", InstrumentID: okx.InstrumentID, Enabled: okxRequested, Record1s: okxRecord1s},
+		{Adapter: "okx-linear-swap", InstrumentID: okx.SwapInstrumentID, ProviderKey: okx.SwapProviderID, Enabled: swapRequested, Record1s: swapRecord1s},
 	}
 	directPath, directSource, directPathID := managedDirectConfig(marketConfigPath, os.Getenv("QNEXT_DIRECT_FEEDS_CONFIG"))
 	additional, directConfigErr := configuredDirectFeeds(directPath, okx.InstrumentID, okx.SwapInstrumentID)
@@ -252,6 +252,12 @@ func main() {
 		if day >= definition.SupportedTo || day < definition.SupportedFrom {
 			phase = "CALENDAR_UNVERIFIED"
 		}
+		calendarIDs := make([]string, 0, len(directStates))
+		for _, state := range directStates {
+			if state.Active {
+				calendarIDs = append(calendarIDs, state.Binding.Instrument.CalendarID)
+			}
+		}
 		return map[string]any{
 			"date_ist":           day,
 			"cash_phase":         phase,
@@ -261,7 +267,7 @@ func main() {
 			"calendar_version":   definition.Version,
 			"policy_version":     marketcalendar.PolicyVersion(),
 			"certified_until":    definition.SupportedTo,
-			"calendar_expiry":    calendarExpiryWarnings(now, calendars),
+			"calendar_expiry":    calendarExpiryWarnings(now, calendars, calendarIDs...),
 		}
 	})
 
@@ -415,18 +421,22 @@ func main() {
 	var derivedHistory httpapi.HistoryReader
 	if os.Getenv("QNEXT_DERIVED_HISTORY_READS") != "0" {
 		utcIDs := make(map[string]bool)
+		readOnlyUTC := make(map[string]bool)
 		for _, state := range directStates {
 			// Only the established OKX lane has the derived-read contract.
 			if state.Active && state.Binding.Provider == okx.ProviderName {
 				utcIDs[state.Spec.InstrumentID] = true
+			} else if state.Active {
+				// Prepare already certifies the continuous UTC engine contract.
+				readOnlyUTC[state.Spec.InstrumentID] = true
 			}
 		}
 		reader := history.NewDerivedReaderWithUTCInstruments(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday, utcIDs)
+		reader.RegisterUTCReadOnlyInstruments(readOnlyUTC)
 		if os.Getenv("QNEXT_CALENDAR_DERIVED_READS") != "0" {
 			calendarIDs := make(map[string]string)
 			for _, instrument := range registry.ListVisible() {
-				if !instrument.Synthetic && instrument.CalendarID != "" &&
-					(instrument.CalendarID == "NSE_EQ" || instrument.CalendarID == "BSE_EQ" || instrument.Timezone == "UTC") {
+				if !instrument.Synthetic && instrument.CalendarID != "" {
 					calendarIDs[instrument.ID] = instrument.CalendarID
 				}
 			}
@@ -477,15 +487,14 @@ func main() {
 		Readiness: func() (bool, []string) {
 			persistOK, persistReasons := store.PersistenceReadiness()
 			now := time.Now().UTC()
-			_, reasons := evaluateMarketReadiness(
+			reasons := evaluateConfiguredReadiness(
 				now, started, config != nil, ctx.Err() != nil,
 				calendars, feedTracker.MostRecentProcessedMS(upstox.ProviderName, dhan.ProviderName),
-				persistOK, persistReasons,
+				persistOK, persistReasons, feedTargets, feedTracker.InstrumentProcessedMS,
 			)
 			if directConfigError != "" {
 				reasons = append(reasons, "direct_feed_config_invalid")
 			}
-			reasons = append(reasons, independentFeedReadiness(now, started, calendars, feedTargets, feedTracker.InstrumentProcessedMS)...)
 			return len(reasons) == 0, reasons
 		},
 		StreamHandler:   streamHandler,
@@ -541,6 +550,13 @@ func main() {
 					"synthetic_instrument_id":  market.Synthetic.InstrumentID,
 					"exchange":                 market.Exchange,
 				})
+				// Publish explicit configured identity, even before first tick.
+				plusID := market.Synthetic.InstrumentID + "+"
+				if instrument, ok := registry.Instrument(plusID); ok && instrument.Visible {
+					marketStatus[len(marketStatus)-1]["syn_plus_instrument_id"] = plusID
+				} else {
+					marketStatus[len(marketStatus)-1]["syn_plus_instrument_id"] = ""
+				}
 				if strings.EqualFold(market.Symbol, "NIFTY") {
 					niftyID = market.Underlying.InstrumentID
 					syntheticID = market.Synthetic.InstrumentID
@@ -574,8 +590,8 @@ func main() {
 				"canonical_migration_audit":    map[string]any{"writes": store.CanonicalWriteAudit(), "indian_read_preview_from_utc": indianDerivedFrom, "indian_write_cutover": store.VerifiedCanonicalOmissionStats().Enabled, "indian_write_omission_requested": indianOmissionRequested, "verified_omission": store.VerifiedCanonicalOmissionStats()},
 				"direct_canonical_persistence": map[string]any{"enabled": !directCanonicalFrom.IsZero(), "cutover_utc": directCanonicalFrom, "read_cutover_utc": directDerivedFrom},
 				"direct_feeds":                 map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},
-				"okx_xauusd":                   map[string]any{"available": true, "requested": okxRequested, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
-				"okx_xauusdt":                  map[string]any{"available": true, "requested": swapRequested, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
+				"okx_xauusd":                   map[string]any{"available": true, "requested": okxRequested, "record_1s": okxRecord1s, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
+				"okx_xauusdt":                  map[string]any{"available": true, "requested": swapRequested, "record_1s": swapRecord1s, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
 			}
 		},
 	})

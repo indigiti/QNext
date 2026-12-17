@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import templateSource from '../src/indicator-templates.ts?raw';
 import workspaceSource from '../src/main.ts?raw';
-import shadowSource from '../src/intelligence-lab-shadow-bridge.ts?raw';
+import runtimeSource from '../src/vela-runtime.ts?raw';
+import lightweightSource from '../src/charts/lightweight-workspace.ts?raw';
 import { describe, expect, it } from 'vitest';
 
 // Guard the two workspace integration contracts that caused user-visible regressions.
@@ -29,16 +30,11 @@ describe('public chart toolbar integration', () => {
     expect(workspaceSource).toContain("'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open'");
   });
 
-  it('does not mount the floating Lab widget, but retains background Shadow processing', () => {
+  it('does not import or mount retired research observers on production charts', () => {
     expect(workspaceSource).not.toContain('mountIntelligenceLabBridge(');
-    expect(workspaceSource).toContain('mountIntelligenceLabShadowBridge(');
-  });
-
-  it('keeps Shadow-Live authenticated API processing but never creates the retired status widget', () => {
-    expect(shadowSource).toContain('intelligence-lab%2Fshadow-targets');
-    expect(shadowSource).toContain('intelligence-lab%2Fshadow-observation');
-    expect(shadowSource).not.toContain('ensureShadowStatus(');
-    expect(shadowSource).not.toContain('qnext-intelligence-lab-bridge');
-    expect(shadowSource).not.toContain('setStatus(');
+    expect(workspaceSource).not.toContain('mountIntelligenceLabShadowBridge');
+    expect(runtimeSource).not.toContain('intelligence-lab-shadow-bridge');
+    expect(lightweightSource).not.toContain('QNextPaperMarkerClient');
+    expect(lightweightSource).not.toContain('refreshPaperMarkers(');
   });
 });

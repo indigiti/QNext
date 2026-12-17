@@ -30,6 +30,10 @@ describe('Admin operational foundation', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     await Promise.all([a.service('start'), b.service('start')]);
     expect(fetcher).toHaveBeenCalledTimes(4);
+    await Promise.all([a.storageHealth(), b.storageHealth(), a.storagePolicy(), b.storagePolicy()]);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    await Promise.all([a.storageHealth(), b.storagePolicy()]);
+    expect(fetcher).toHaveBeenCalledTimes(8);
   });
 
   it('packages every pretty-route destination and preserves aliases', () => {
@@ -37,7 +41,7 @@ describe('Admin operational foundation', () => {
     const materialize = readFileSync(new URL('../scripts/materialize-routes.mjs', import.meta.url), 'utf8');
     const map = router.split('const routeByView:')[1]?.split('};')[0] ?? '';
     const routes = [...map.matchAll(/\w+: '([^']+)'/g)].map(m => m[1]);
-    expect(routes).toHaveLength(21);
+    expect(routes).toHaveLength(19);
     for (const route of routes) expect(materialize).toContain("'" + route + "'");
     for (const alias of ['runtime', 'market-directory', 'indicators-intelligence']) expect(materialize).toContain("'" + alias + "'");
   });
@@ -54,12 +58,12 @@ describe('Admin operational foundation', () => {
     const { pollPage } = await import('../src/page-polling');
     let release: (() => void) | undefined;
     const load = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
-    const dispose = pollPage('lab', 5000, load);
+    const dispose = pollPage('synthetic', 5000, load);
     try {
       await vi.advanceTimersByTimeAsync(6000);
       expect(load).not.toHaveBeenCalled();
       expect(vi.getTimerCount()).toBe(0);
-      fakeDocument.body.dataset.opsView = 'lab';
+      fakeDocument.body.dataset.opsView = 'synthetic';
       routeChanged();
       await vi.advanceTimersByTimeAsync(0);
       expect(load).toHaveBeenCalledTimes(1);
@@ -70,6 +74,23 @@ describe('Admin operational foundation', () => {
       release?.();
       await vi.advanceTimersByTimeAsync(10000);
       expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      // Switch views before a queued microtask has invoked its loader.
+      fakeDocument.visibilityState = 'visible';
+      routeChanged();
+      fakeDocument.body.dataset.opsView = 'dashboard';
+      routeChanged();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      fakeDocument.body.dataset.opsView = 'synthetic';
+      routeChanged();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).toHaveBeenCalledTimes(2);
+      fakeDocument.body.dataset.opsView = 'dashboard';
+      routeChanged();
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally { dispose(); }
   });

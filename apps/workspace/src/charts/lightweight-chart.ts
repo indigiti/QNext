@@ -3,7 +3,6 @@ import {
   ColorType,
   HistogramSeries,
   createChart,
-  createSeriesMarkers,
   type IChartApi,
   type ISeriesApi,
   type Time,
@@ -13,10 +12,6 @@ import { installChartResumeRecovery } from './chart-resume';
 import { QNextProvider, type QNextBar } from '../qnext-provider';
 import { sameCandlePoint, sameVolumePoint, toCandlestickData, toVolumeData } from './lightweight-adapter';
 import { applyRevisedHistoricalBar, loadOlderHistoryPage, mergeHistoricalBars, MAX_CHART_HISTORY, trimLiveChartBars } from './history-pagination';
-import {
-  toLightweightPaperMarker,
-  type QNextPaperMarker,
-} from './paper-markers';
 
 export interface LightweightChartOptions {
   container: HTMLElement;
@@ -52,7 +47,6 @@ export class QNextLightweightChart {
   private historyDebounce?: ReturnType<typeof setTimeout>;
   private unbindHistory?: () => void;
   private disposed = false;
-  private markerSetter?: (markers: QNextPaperMarker[]) => void;
   private unsubscribe?: () => void;
   private resizeObserver?: ResizeObserver;
   private themeListener?: () => void;
@@ -102,7 +96,6 @@ export class QNextLightweightChart {
       wickUpColor: '#26a69a',
       wickDownColor: '#ef5350',
     });
-    const markerPrimitive = createSeriesMarkers(candleSeries, []);
 
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
@@ -125,9 +118,6 @@ export class QNextLightweightChart {
     this.chart = chart;
     this.candleSeries = candleSeries;
     this.volumeSeries = volumeSeries;
-    this.markerSetter = (markers) => {
-      markerPrimitive.setMarkers(markers.map(toLightweightPaperMarker));
-    };
 
     const bars = await this.provider.getBars(this.ticker, this.timeframe, {
       limit: this.historyLimit,
@@ -304,10 +294,6 @@ export class QNextLightweightChart {
     }
   }
 
-  setPaperMarkers(markers: QNextPaperMarker[]): void {
-    this.markerSetter?.(markers);
-  }
-
   subscribeCrosshair(
     listener: (point: LightweightCrosshairPoint | null) => void,
   ): () => void {
@@ -375,8 +361,6 @@ export class QNextLightweightChart {
     if (this.themeListener) window.removeEventListener('qnext-theme-change', this.themeListener);
     this.themeListener = undefined;
     this.resizeObserver = undefined;
-    this.markerSetter?.([]);
-    this.markerSetter = undefined;
     this.chart?.remove();
     this.chart = undefined;
     this.candleSeries = undefined;

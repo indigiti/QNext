@@ -32,6 +32,16 @@ func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
 		return errors.New("live admission requires startup before producers")
 	}
 	// Drain persisted pending records before any new writer can accept.
+	// Startup owns the same exclusive authority as live replay. Reuse the
+	// bounded, identity-checked partition watermarks instead of rescanning
+	// an entire growing day for every consecutive admitted final.
+	s.admissionWatermarks = make(map[string]admissionWatermark)
+	activated := false
+	defer func() {
+		if !activated {
+			s.admissionWatermarks = nil
+		}
+	}()
 	for inbox.Pending() > 0 {
 		ok, err := inbox.ReplayOneStrict(s.CommitAdmissionBar)
 		if err != nil {
@@ -41,8 +51,8 @@ func (s *Store) EnableLiveAdmission(inbox LiveAdmission) error {
 			return errors.New("pending admission replay did not advance")
 		}
 	}
-	s.admissionWatermarks = make(map[string]admissionWatermark)
 	s.admission = inbox
+	activated = true
 	return nil
 }
 

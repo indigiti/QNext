@@ -17,9 +17,9 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/stream"
 )
 
-// attachSharedResearch is an opt-in staging migration. The existing collector
-// retains only its paper runtime in this mode. The existing research price,
-// canonical history and live volume reconciliation implementations are reused.
+// attachSharedResearch owns SYN+ in shared transport mode. The standalone
+// collector is retained for legacy transport and maintenance commands. The
+// existing price, history and live volume reconciliation contracts are reused.
 func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store, poolPolicy upstox.PoolPolicy) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
@@ -102,6 +102,30 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	if stats := chartStore.VerifiedCanonicalOmissionStats(); stats.DurableDependencies {
 		dependencyFrom = stats.From
 	}
+	tickFlow := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW")) == "1"
+	if tickFlow && !canonicalEnabled {
+		if options != nil {
+			_ = options.Close()
+		}
+		_ = store.Close()
+		return errors.New("SYN+ tick flow requires certified canonical recovery")
+	}
+	// Do not append observations older than the recovered journal prefix.
+	tickStart := time.Now().UTC()
+	tickCount := 0
+	var tickBytes int64
+	if tickFlow {
+		cursor, replayErr := research.ReplaySynPlusDayFrom(root, instrumentID, tickStart, nil, func(research.SynPlusSnapshot) error { return nil })
+		if replayErr != nil || (cursor.Bytes > 0 && !cursor.Complete) {
+			if options != nil {
+				_ = options.Close()
+			}
+			_ = store.Close()
+			return errors.New("SYN+ tick flow requires a complete ordered journal prefix")
+		}
+		tickCount = cursor.Count
+		tickBytes = cursor.Bytes
+	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
 		InstrumentID:            instrumentID,
@@ -112,6 +136,13 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		ChartTimeframes:         chartTimeframes,
 		CompactJournalFrom:      compactJournalFrom,
 		PermanentDependencyFrom: dependencyFrom,
+		TickFlow:                tickFlow,
+		TickFlowStartAfter:      tickStart,
+		TickFlowInitialCount:    tickCount,
+		TickFlowInitialBytes:    tickBytes,
+		OnClockChecked: func(at time.Time) error {
+			return handler.AdvanceLocalSynPlusClock(instrumentID, at)
+		},
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {
@@ -154,6 +185,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		}
 		worker.WatchdogActive = regularMarketSessionActive
 		worker.OptionTimeout = 30 * time.Second
+		worker.TickFlow = tickFlow
 		worker.UnderlyingKey = market.Underlying.ProviderKey
 	})
 	tracker.SetFlowSource("shared_research", func() any {
@@ -170,6 +202,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
+		status["tick_flow"] = plus.TickFlowStatus()
 		return status
 	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {
@@ -188,15 +221,15 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		reset := func() upstox.ResearchSink {
 			plus.ResetLiveState()
 			if options == nil {
-				return research.NewResearchStateHub(plus)
+				return research.NewChartResearchStateHub(plus)
 			}
 			if optionalLane != nil {
 				optionalLane.ResetLiveState()
 				// Mandatory pricing goes first; optional disk stalls never hold it.
-				return research.NewResearchStateHub(plus, optionalLane)
+				return research.NewChartResearchStateHub(plus, optionalLane)
 			}
 			options.ResetLiveState()
-			return research.NewResearchStateHub(options, plus)
+			return research.NewChartResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
 			if optionalLane != nil {

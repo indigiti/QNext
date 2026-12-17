@@ -35,6 +35,10 @@ func (s *Store) MaterializeLiveReference(id, tf string, day time.Time) (int, err
 		return 0, errors.New("unsafe materialization directory")
 	}
 	refPath := path + ".ref"
+	identity, ref, err := admissionPartitionIdentity(path)
+	if err != nil || ref == nil {
+		return 0, errors.New("materialization partition unavailable")
+	}
 	raw, err := readHistoryReference(refPath)
 	if err != nil || !isLiveDependencyReference(raw) {
 		return 0, errors.New("live dependency reference unavailable")
@@ -43,9 +47,9 @@ func (s *Store) MaterializeLiveReference(id, tf string, day time.Time) (int, err
 	if err != nil {
 		return 0, err
 	}
-	identity, ref, err := admissionPartitionIdentity(path)
-	if err != nil || ref == nil {
-		return 0, errors.New("materialization partition unavailable")
+	after, afterRef, err := admissionPartitionIdentity(path)
+	if err != nil || !identity.equal(after) || !sameDerivedFile(ref, afterRef) {
+		return 0, errors.New("materialization partition changed during proof recovery")
 	}
 	budget := int64(128 * 1024 * 1024)
 	physical, err := s.scanDayDiskWindow(path, time.Time{}, time.Time{}, &budget)
@@ -69,7 +73,7 @@ func (s *Store) MaterializeLiveReference(id, tf string, day time.Time) (int, err
 			expected[key] = bar
 		}
 	}
-	after, afterRef, err := admissionPartitionIdentity(path)
+	after, afterRef, err = admissionPartitionIdentity(path)
 	if err != nil || !identity.equal(after) || !sameDerivedFile(ref, afterRef) {
 		return 0, errors.New("materialization partition changed")
 	}

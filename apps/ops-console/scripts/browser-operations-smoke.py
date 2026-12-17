@@ -31,6 +31,7 @@ def main():
                    "reclaimed_bytes": 4096, "error": "Legacy request"}
         calls = []
         saved_minute = []
+        feed_quality = ["GOOD"]
         stamp = "2026-12-12T00:00:00Z"
 
         def api(route):
@@ -144,14 +145,15 @@ def main():
                         {"spec": {"instrument_id": "OKX:DISABLED", "adapter": "okx-swap", "enabled": False},
                          "exchange": "OKX", "provider": "OKX", "active": False}
                     ]},
-                    "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": "GOOD",
+                    "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": feed_quality[0],
                         "last_event_time_ms": 1797033600000}}, "runtime": {"history": {"persistence": {"pending": 0}}}}
                 }))
                 page.route("**/qnext/qnext-release.json", lambda r: r.fulfill(json={"version": "fixture", "commit": "fixture"}))
                 page.goto(origin + "/qnext/admin/dashboard/")
                 expect(page.locator("body")).to_have_attribute("data-ops-view", "dashboard")
-                expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(8)
-                expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(21)
+                expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(7)
+                expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(19)
+                expect(page.locator('#ops-sidebar [data-ops-nav="intelligence"], #ops-sidebar [data-ops-nav="lab"]')).to_have_count(0)
 
                 # Real browser geometry, not a selector-only CSS contract.
                 def assert_full_width(selector):
@@ -165,6 +167,11 @@ def main():
                 activity = page.locator("#universal-market-activity")
                 expect(activity.locator("tr")).to_have_count(4)
                 expect(activity.locator("tr").filter(has_text="NSE:NIFTY50")).to_contain_text("GOOD")
+                page.evaluate("""() => { window.__fixtureActivityRow = document.querySelector('#universal-market-activity tr'); }""")
+                feed_quality[0] = "DEGRADED"
+                expect(activity.locator("tr").filter(has_text="NSE:NIFTY50")).to_contain_text("DEGRADED", timeout=15000)
+                assert page.evaluate("""() => window.__fixtureActivityRow === document.querySelector('#universal-market-activity tr')"""), "Telemetry refresh replaced an unchanged instrument row"
+                feed_quality[0] = "GOOD"
                 expect(activity.locator("tr").filter(has_text="QNEXT:NIFTY-SYN+")).to_contain_text("—")
                 expect(activity).to_contain_text("OKX:XAU-USDT-SWAP")
                 expect(activity).not_to_contain_text("OKX:DISABLED")
@@ -213,14 +220,14 @@ def main():
                 assert ("/service/stop", "POST") not in calls
 
                 views = ["market", "directory", "providers", "symbols", "routing", "sessions",
-                         "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
+                         "pipeline", "candles", "synthetic", "indicators",
                          "jobs", "audit", "diagnostics", "settings", "security", "dashboard",
                          "runtime", "releases", "storage"]
                 for width in (1440, 1024, 390):
                     page.set_viewport_size({"width": width, "height": 1000})
                     for view in views:
                         navigate(view)
-                        # All 21 routes must retain ownership at desktop/tablet/mobile.
+                        # All 19 routes must retain ownership at desktop/tablet/mobile.
                         assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, (width, view)
                         assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, (width, view)
                         assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, (width, view)

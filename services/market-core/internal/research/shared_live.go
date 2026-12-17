@@ -28,6 +28,7 @@ type SharedLiveResearch struct {
 	ValidateDemand func(map[string]upstox.SubscriptionMode) error
 	WatchdogActive func(time.Time) bool
 	OptionTimeout  time.Duration
+	TickFlow       bool
 	UnderlyingKey  string
 
 	lastFull   atomic.Int64
@@ -126,11 +127,14 @@ func (r *SharedLiveResearch) signal() {
 
 func (r *SharedLiveResearch) setPlan(plan upstox.ResearchPlan) {
 	demand := upstox.ResearchDemand(plan)
+	previous := r.planInfo.Load()
+	if previous == nil || previous.current != plan.CurrentExpiry {
+		r.lastFull.Store(0)
+	}
 	r.planInfo.Store(&sharedPlanInfo{
 		current: plan.CurrentExpiry, next: plan.NextExpiry,
 		full: len(plan.FullKeys), greeks: len(plan.GreekKeys),
 	})
-	r.lastFull.Store(0)
 	r.demand.Store(&demand)
 	r.signal()
 }
@@ -159,6 +163,12 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	var failures int
 	var day string
 	var spot float64
+	interval := time.Second
+	if r.TickFlow {
+		interval = 25 * time.Millisecond
+	}
+	clock := time.NewTicker(interval)
+	defer clock.Stop()
 	for {
 		if r.failed.Load() {
 			return errors.New("shared research mailbox overflow; research halted")
@@ -166,6 +176,21 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case now := <-clock.C:
+			active := r.WatchdogActive != nil && r.WatchdogActive(now)
+			if active && len(r.frames) == 0 && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
+				r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
+				r.mark("OPTION_FEED_STALE")
+				return errors.New("current expiry full option feed is stale")
+			}
+			if clocked, ok := sink.(interface {
+				AdvanceResearchClock(time.Time, bool) error
+			}); ok {
+				if err := clocked.AdvanceResearchClock(now, len(r.frames) == 0); err != nil {
+					r.mark("SINK_FAILED")
+					return err
+				}
+			}
 		case frame := <-r.frames:
 			if r.failed.Load() {
 				return errors.New("shared research mailbox overflow; research halted")
@@ -189,6 +214,14 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			if spotPresent && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 				spot = feed.LTPC.LTP
 				lastSpotAt = now
+			}
+			if plan.CurrentExpiry != "" && upstox.ResearchExpiryUnavailable(underlying, plan.CurrentExpiry, now) {
+				// Retire expired demand even when ATM is unchanged or the
+				// replacement chain cannot yet satisfy the capacity policy.
+				plan = upstox.ResearchPlan{}
+				r.setPlan(plan)
+				lastFullAt = time.Time{}
+				r.mark("EXPIRY_REPLAN")
 			}
 			if plan.CurrentExpiry != "" {
 				for key, option := range frame.Feeds {
@@ -274,15 +307,21 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			}
 			r.retryAt.Store(0)
 			wasEmpty := plan.CurrentExpiry == ""
+			expiryChanged := plan.CurrentExpiry != next.CurrentExpiry
 			plan = next
 			r.setPlan(plan)
-			lastFullAt = now
+			// ATM changes cannot extend the watchdog indefinitely when
+			// no current-expiry option frames are actually arriving.
+			if expiryChanged || lastFullAt.IsZero() {
+				lastFullAt = now
+			}
 			r.mark("WAITING_OPTION_FRAMES")
 			if wasEmpty {
 				if err := sink.Observe(frame, plan); err != nil {
 					r.mark("SINK_FAILED")
 					return err
 				}
+				r.last.Store(time.Now().UnixMilli())
 			}
 		}
 	}

@@ -65,3 +65,33 @@ func TestRegistryCalendarSnapshotsDoNotAliasCallerMaps(t *testing.T) {
 		t.Fatal("returned definition changed registered calendar")
 	}
 }
+
+func TestRegisteredSplitSessionAndWeekdayFullDay(t *testing.T) {
+	reg := NewRegistry()
+	def := Definition{ID: "TEST_SPLIT", Version: "fixture", Timezone: "UTC",
+		SupportedFrom: "2026-01-01", SupportedTo: "2027-01-01",
+		RegularWindows: []SessionWindow{{OpenMinute: 540, CloseMinute: 720}, {OpenMinute: 780, CloseMinute: 960}}}
+	if err := reg.Register(def); err != nil {
+		t.Fatal(err)
+	}
+	def.RegularWindows[0].OpenMinute = 0
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	windows, _, err := reg.Windows(def.ID, start, start.Add(24*time.Hour), SessionRegular)
+	if err != nil || len(windows) != 2 || windows[0].Start.Hour() != 9 || windows[1].Start.Hour() != 13 {
+		t.Fatalf("split calendar mismatch: %+v %v", windows, err)
+	}
+	def.ID = "TEST_24_5"
+	def.RegularWindows = []SessionWindow{{OpenMinute: 0, CloseMinute: 1440}}
+	if err := reg.Register(def); err != nil {
+		t.Fatal(err)
+	}
+	windows, _, err = reg.Windows(def.ID, start, start.Add(4*24*time.Hour), SessionRegular)
+	if err != nil || len(windows) != 2 || windows[0].End.Sub(windows[0].Start) != 24*time.Hour {
+		t.Fatalf("weekday full-day calendar mismatch: %+v %v", windows, err)
+	}
+	def.ID = "TEST_INVALID"
+	def.RegularWindows = []SessionWindow{{OpenMinute: 0, CloseMinute: 720}, {OpenMinute: 600, CloseMinute: 900}}
+	if err := reg.Register(def); err == nil {
+		t.Fatal("overlapping sessions accepted")
+	}
+}

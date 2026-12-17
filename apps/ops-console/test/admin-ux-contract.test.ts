@@ -58,12 +58,12 @@ describe('QNeXT admin UX contract', () => {
   });
 
   it('maintains every administrative view and clear grouped navigation', () => {
-    for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
+    for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
       expect(shell).toContain(`view: '${view}'`);
     }
     const nav = shell.split('const navGroups:')[1]?.split('function html')[0] ?? '';
     expect([...nav.matchAll(/\{ label: '([^']+)', items:/g)].map(match => match[1])).toEqual([
-      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'Intelligence', 'System Operations', 'Settings',
+      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'System Operations', 'Settings',
     ]);
     expect(shell).not.toContain('data-ops-area=');
     expect(shell).toContain('group.hidden = matching === 0;');
@@ -104,6 +104,15 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain("option_sampling: 'off'");
     expect(indicatorPage).toContain('api.saveStoragePolicy({ ...p, expected_version: savedPolicy.version, confirm:');
     expect(indicatorPage).toContain("api.service('restart')");
+  });
+
+  it('keeps core storage receipt polling independent of retired research cleanup', () => {
+    const storagePoll = indicatorPage.split("pollPage('storage', 15000")[1]?.split("pollPage('market'")[0] ?? '';
+    expect(storagePoll).toContain("document.visibilityState !== 'visible'");
+    expect(storagePoll).toContain("document.body.dataset.opsView !== 'storage'");
+    expect(storagePoll).toContain('storageMutationPending');
+    expect(storagePoll).toContain('await loadStorageReceipt()');
+    expect(indicatorPage).not.toContain('cleanupVisible(');
   });
 
   it('defaults to Indian markets and loads other exchanges and detailed telemetry on selection', () => {

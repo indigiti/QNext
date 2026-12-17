@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
@@ -65,12 +66,23 @@ type calendarExpiryStatus struct {
 
 // The upper bound is exclusive. Warnings do not change readiness until the
 // actual coverage expires and never invent holiday dates.
-func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry) []calendarExpiryStatus {
+func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry, additional ...string) []calendarExpiryStatus {
 	if calendars == nil {
 		return nil
 	}
-	result := make([]calendarExpiryStatus, 0, 4)
-	for _, id := range []string{"NSE_EQ", "BSE_EQ", "NSE_FO", "BSE_FO"} {
+	ids := []string{"NSE_EQ", "BSE_EQ", "NSE_FO", "BSE_FO"}
+	seen := map[string]bool{"NSE_EQ": true, "BSE_EQ": true, "NSE_FO": true, "BSE_FO": true}
+	extra := make([]string, 0, len(additional))
+	for _, id := range additional {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			extra = append(extra, id)
+		}
+	}
+	sort.Strings(extra)
+	ids = append(ids, extra...)
+	result := make([]calendarExpiryStatus, 0, len(ids))
+	for _, id := range ids {
 		row := calendarExpiryStatus{CalendarID: id, Status: "UNKNOWN"}
 		if definition, ok := calendars.Definition(id); ok {
 			row.CertifiedUntil = definition.SupportedTo
@@ -80,7 +92,10 @@ func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry) [
 				if err == nil {
 					local := now.In(loc)
 					today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-					row.DaysRemaining = int(end.Sub(today).Hours() / 24)
+					// Civil dates, not elapsed hours: DST must not subtract a day.
+					endDate := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+					todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+					row.DaysRemaining = int(endDate.Sub(todayDate).Hours() / 24)
 					switch {
 					case row.DaysRemaining <= 0:
 						row.Status = "EXPIRED"
@@ -99,4 +114,31 @@ func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry) [
 		result = append(result, row)
 	}
 	return result
+}
+
+// Direct-only installations use independent feed gates, not Indian session gates.
+func evaluateConfiguredReadiness(now, started time.Time, indianConfigured, stopping bool, calendars *marketcalendar.Registry, latestProcessedMS int64, persistenceOK bool, persistenceReasons []string, targets []independentFeedTarget, processed func(string) int64) []string {
+	var reasons []string
+	if indianConfigured {
+		_, reasons = evaluateMarketReadiness(now, started, true, stopping, calendars, latestProcessedMS, persistenceOK, persistenceReasons)
+	} else {
+		requested := false
+		for _, target := range targets {
+			requested = requested || target.Requested
+		}
+		if !requested {
+			reasons = append(reasons, "market_ingestion_not_configured")
+		}
+		if stopping {
+			reasons = append(reasons, "shutting_down")
+		}
+		if !persistenceOK {
+			if len(persistenceReasons) == 0 {
+				reasons = append(reasons, "history_persistence_unready")
+			} else {
+				reasons = append(reasons, persistenceReasons...)
+			}
+		}
+	}
+	return append(reasons, independentFeedReadiness(now, started, calendars, targets, processed)...)
 }

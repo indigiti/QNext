@@ -7,7 +7,6 @@ export { VELA_INITIAL_HISTORY } from './charts/history-pagination';
 export { installVelaPanHistory } from './charts/vela-history';
 export { VelaSignalTrace, installVelaSignalTrace } from './charts/vela-signal-trace';
 export { QNextIndicatorEngine } from './qnext-indicator-engine';
-export { mountIntelligenceLabShadowBridge } from './intelligence-lab-shadow-bridge';
 export { registerVelaAppearanceAction } from './vela-theme-action';
 export { registerVelaScreenAwakeAction } from './vela-screen-awake-action';
 export { installVelaWheelZoomControl, registerVelaZoomSettings } from './vela-zoom-settings';

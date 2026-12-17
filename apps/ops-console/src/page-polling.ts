@@ -8,17 +8,29 @@ function tick(): void {
   clearTimeout(timer);
   timer = undefined;
   const now = Date.now();
+  const visibleView = document.visibilityState === 'visible' ? document.body.dataset.opsView : undefined;
   let next = Infinity;
   for (const task of tasks) {
-    const visible = document.visibilityState === 'visible' && document.body.dataset.opsView === task.view;
+    const visible = visibleView === task.view;
     if (!visible) { task.visible = false; continue; }
     if (!task.visible) { task.visible = true; task.due = 0; }
     if (task.pending) continue;
     if (now < task.due) { next = Math.min(next, task.due); continue; }
     task.pending = true;
-    void Promise.resolve().then(task.load).catch(() => {
+    let launched = false;
+    void Promise.resolve().then(() => {
+      // Navigation or disposal can win the race before this queued read starts.
+      if (!tasks.has(task) || document.visibilityState !== 'visible' ||
+          document.body.dataset.opsView !== task.view) return;
+      launched = true;
+      return task.load();
+    }).catch(() => {
       // Each page owns its error state. Never retry mutations.
-    }).finally(() => { task.pending = false; task.due = Date.now() + task.interval; tick(); });
+    }).finally(() => {
+      task.pending = false;
+      task.due = launched ? Date.now() + task.interval : 0;
+      if (tasks.has(task)) tick();
+    });
   }
   if (Number.isFinite(next)) timer = setTimeout(tick, Math.max(1, next - Date.now()));
 }

@@ -185,22 +185,6 @@ root.innerHTML = `
 <div id="storage-health-notes" class="muted"></div>
 <div id="storage-health-categories"></div>
 </details>
-<details class="storage-advanced"><summary>Unused research experiments &amp; backed-up data</summary>
-<p class="muted">Preview then quarantine selected data. Stop runtime and external intelligence jobs before resetting or restoring. Production models, certified and Shadow-Live experiments are protected. Quarantine does not reclaim disk space.</p>
-<div class="status-grid">
-<label>Module <select id="intelligence-cleanup-scope"><option value="quant">Quant Intelligence</option><option value="lab">Intelligence Lab</option></select></label>
-<label>Lab experiment ID <input id="intelligence-cleanup-experiment" type="text" maxlength="96" list="cleanup-experiment-options" placeholder="Choose an experiment"/><datalist id="cleanup-experiment-options"></datalist></label>
-<label>Quarantine batch ID <input id="intelligence-cleanup-batch" type="text" maxlength="32"/></label>
-</div>
-<div class="actions">
-<button type="button" class="secondary" id="intelligence-cleanup-preview">Preview cleanup</button>
-<button type="button" class="secondary" id="intelligence-cleanup-status">Check result</button>
-<button type="button" class="secondary" id="intelligence-cleanup-reset" disabled>Quarantine data</button>
-<button type="button" class="secondary" id="intelligence-cleanup-restore">Restore batch</button>
-<button type="button" class="secondary" id="intelligence-cleanup-purge">Delete backed-up batch permanently</button>
-</div>
-<pre id="intelligence-cleanup-output" aria-live="polite">No cleanup requested.</pre>
-</details>
 
 </section>
 
@@ -244,6 +228,10 @@ root.innerHTML = `
 <span id="dhan-standby-result" class="muted">Configure Dhan credentials, restart Market Core, then verify standby readiness.</span>
 </div>
 </details>
+</section>
+
+<section class="card span-3" id="universal-candle-health-card">
+<div class="card-head"><div><p class="eyebrow">All streaming markets</p><h2>Instrument candle integrity</h2></div></div>
 <details id="market-candle-health" class="storage-advanced"><summary>Inspect selected symbol candle health (5s)</summary></details>
 </section>
 
@@ -280,6 +268,7 @@ root.innerHTML = `
 <input id="okx-gold-enabled" type="checkbox" disabled />
 <span><strong>OKX XAUUSD</strong><small id="okx-gold-setting-label">Checking release support…</small></span>
 </label>
+<label class="market-toggle"><input id="okx-gold-record-1s" type="checkbox" disabled /><span>Record 1s candles<small>5s and 1m remain enabled</small></span></label>
 <div class="okx-gold-detail">
 <div id="okx-gold-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
 <div id="okx-gold-last-trade" class="muted">Last trade: —</div>
@@ -306,6 +295,7 @@ root.innerHTML = `
 <input id="okx-swap-enabled" type="checkbox" disabled />
 <span><strong>OKX XAU-USDT-SWAP</strong><small id="okx-swap-setting-label">Checking release support…</small></span>
 </label>
+<label class="market-toggle"><input id="okx-swap-record-1s" type="checkbox" disabled /><span>Record 1s candles<small>5s and 1m remain enabled</small></span></label>
 <div class="okx-swap-detail">
 <div id="okx-swap-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
 <div id="okx-swap-last-trade" class="muted">Last trade: —</div>
@@ -863,18 +853,25 @@ async function probeBrowserStream() {
   });
 }
 
-async function loadOKXGold(): Promise<void> {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-gold-enabled')!;
-  const save = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
-  const label = document.querySelector<HTMLElement>('#okx-gold-setting-label')!;
-  const status = document.querySelector<HTMLElement>('#okx-gold-runtime-status')!;
-  const last = document.querySelector<HTMLElement>('#okx-gold-last-trade')!;
-  const message = document.querySelector<HTMLElement>('#okx-gold-message')!;
+const okxVersions: Partial<Record<'gold' | 'swap', string>> = {};
+
+async function loadOKXFeed(kind: 'gold' | 'swap'): Promise<void> {
+  const checkbox = document.querySelector<HTMLInputElement>(`#okx-${kind}-enabled`)!;
+  const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
+  record.disabled = true;
+  const save = document.querySelector<HTMLButtonElement>(`#save-okx-${kind}`)!;
+  const label = document.querySelector<HTMLElement>(`#okx-${kind}-setting-label`)!;
+  const status = document.querySelector<HTMLElement>(`#okx-${kind}-runtime-status`)!;
+  const last = document.querySelector<HTMLElement>(`#okx-${kind}-last-trade`)!;
+  const message = document.querySelector<HTMLElement>(`#okx-${kind}-message`)!;
   checkbox.disabled = true;
   save.disabled = true;
   try {
-    const state = await api.okxGold();
+    const state = await (kind === 'gold' ? api.okxGold() : api.okxSwap());
+    okxVersions[kind] = state.version;
     checkbox.checked = state.configured;
+    record.checked = state.record_1s === true;
+    record.disabled = !(state.record_1s_supported && state.can_restart);
     checkbox.disabled = !(state.supported && state.can_restart);
     save.disabled = checkbox.disabled;
     label.textContent = state.supported
@@ -886,7 +883,7 @@ async function loadOKXGold(): Promise<void> {
       : state.running_enabled ? 'Enabled — awaiting trades or stale'
       : 'Disabled — no live OKX subscription';
     last.textContent = state.last_trade_ms
-      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} USD`
+      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} ${kind === 'gold' ? 'USD' : 'USDT'}`
       : 'Last OKX trade: —';
     message.textContent = state.message;
   } catch (error) {
@@ -899,41 +896,8 @@ async function loadOKXGold(): Promise<void> {
   }
 }
 
-async function loadOKXSwap(): Promise<void> {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-swap-enabled')!;
-  const save = document.querySelector<HTMLButtonElement>('#save-okx-swap')!;
-  const label = document.querySelector<HTMLElement>('#okx-swap-setting-label')!;
-  const status = document.querySelector<HTMLElement>('#okx-swap-runtime-status')!;
-  const last = document.querySelector<HTMLElement>('#okx-swap-last-trade')!;
-  const message = document.querySelector<HTMLElement>('#okx-swap-message')!;
-  checkbox.disabled = true;
-  save.disabled = true;
-  try {
-    const state = await api.okxSwap();
-    checkbox.checked = state.configured;
-    checkbox.disabled = !(state.supported && state.can_restart);
-    save.disabled = checkbox.disabled;
-    label.textContent = state.supported
-      ? (state.configured ? 'CONFIGURED ON' : 'CONFIGURED OFF')
-      : 'UNAVAILABLE IN DEPLOYED RELEASE';
-    status.textContent = !state.supported ? 'Adapter not deployed'
-      : state.restart_required ? 'Configuration change awaiting restart'
-      : state.live ? 'LIVE — recent individual trades received'
-      : state.running_enabled ? 'Enabled — awaiting trades or stale'
-      : 'Disabled — no live OKX subscription';
-    last.textContent = state.last_trade_ms
-      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} USDT`
-      : 'Last OKX trade: —';
-    message.textContent = state.message;
-  } catch (error) {
-    checkbox.disabled = true;
-    save.disabled = true;
-    label.textContent = 'UNAVAILABLE';
-    status.textContent = 'Cannot verify installed adapter';
-    last.textContent = 'Last OKX trade: —';
-    message.textContent = (error as Error).message;
-  }
-}
+const loadOKXGold = () => loadOKXFeed('gold');
+const loadOKXSwap = () => loadOKXFeed('swap');
 
 async function loadFeedStatus() {
   try {
@@ -1301,130 +1265,6 @@ policyRefresh.addEventListener('click', () => {
   void loadStoragePolicy();
   void loadStorageHealth();
 });
-
-const cleanupScope = document.querySelector<HTMLSelectElement>('#intelligence-cleanup-scope')!;
-const cleanupExperiment = document.querySelector<HTMLInputElement>('#intelligence-cleanup-experiment')!;
-const cleanupBatch = document.querySelector<HTMLInputElement>('#intelligence-cleanup-batch')!;
-const cleanupOutput = document.querySelector<HTMLPreElement>('#intelligence-cleanup-output')!;
-const cleanupReset = document.querySelector<HTMLButtonElement>('#intelligence-cleanup-reset')!;
-let cleanupPreview: { scope: 'quant' | 'lab'; experimentId: string; token: string } | null = null;
-let cleanupRequest: { scope: 'quant' | 'lab'; id: string; operation: string; experimentId: string } | null = null;
-const selectedCleanupScope = (): 'quant' | 'lab' => cleanupScope.value === 'lab' ? 'lab' : 'quant';
-let cleanupPolling = false;
-let cleanupSubmitting = false;
-let cleanupReadGeneration = 0;
-function cleanupVisible(): boolean {
-  return document.visibilityState === 'visible' && document.body.dataset.opsView === 'storage';
-}
-function cleanupSelectionChanged(): void {
-  cleanupReadGeneration++;
-  clearCleanupPreview();
-}
-async function loadCleanupExperiments(): Promise<void> {
-  if (selectedCleanupScope() !== 'lab') return;
-  try {
-    const status = await api.intelligenceCleanupStatus('lab');
-    if (selectedCleanupScope() !== 'lab') return;
-    const options = document.querySelector<HTMLDataListElement>('#cleanup-experiment-options')!;
-    options.replaceChildren(...(status.experiments ?? []).map(experiment => {
-      const option = document.createElement('option');
-      option.value = experiment.experiment_id;
-      option.label = experiment.lifecycle_state;
-      return option;
-    }));
-  } catch (error) {
-    cleanupOutput.textContent = 'Experiment list unavailable: ' + (error as Error).message;
-  }
-}
-function clearCleanupPreview(): void {
-  cleanupPreview = null;
-  cleanupReset.disabled = true;
-}
-cleanupScope.addEventListener('change', () => { cleanupSelectionChanged(); void loadCleanupExperiments(); });
-cleanupExperiment.addEventListener('input', cleanupSelectionChanged);
-async function queueIntelligenceCleanup(operation: string): Promise<void> {
-  if (cleanupSubmitting || cleanupPolling) return;
-  const scope = selectedCleanupScope();
-  const experimentId = scope === 'lab' ? cleanupExperiment.value.trim() : '';
-  const payload: Record<string, unknown> = { operation, experimentId };
-  if (operation === 'quarantine') {
-    if (!cleanupPreview || cleanupPreview.scope !== scope || cleanupPreview.experimentId !== experimentId) return;
-    if (window.prompt('Stop QNeXT and external intelligence jobs. Type RESET INTELLIGENCE DATA to quarantine the previewed records.') !== 'RESET INTELLIGENCE DATA') return;
-    payload.previewToken = cleanupPreview.token;
-    payload.confirm = 'RESET INTELLIGENCE DATA';
-  } else if (operation === 'restore') {
-    if (window.prompt('Stop QNeXT and external intelligence jobs. Type RESTORE INTELLIGENCE DATA to restore the batch.') !== 'RESTORE INTELLIGENCE DATA') return;
-    payload.batchId = cleanupBatch.value.trim();
-    payload.confirm = 'RESTORE INTELLIGENCE DATA';
-  }
-  if (operation === 'purge') {
-    const batchId = cleanupBatch.value.trim();
-    if (!/^[0-9a-f]{32}$/.test(batchId)) { cleanupOutput.textContent = 'Choose a valid quarantine batch before permanent deletion.'; return; }
-    if (window.prompt('Permanently delete quarantine batch ' + batchId + '? Verify an external backup and stop all writers first. Type PURGE BACKED UP INTELLIGENCE DATA.') !== 'PURGE BACKED UP INTELLIGENCE DATA') return;
-    payload.batchId = batchId;
-    payload.confirm = 'PURGE BACKED UP INTELLIGENCE DATA';
-  }
-  clearCleanupPreview();
-  cleanupSubmitting = true;
-  try {
-    const queued = await api.intelligenceCleanup(scope, payload);
-    cleanupRequest = { scope, id: queued.requestId, operation, experimentId };
-    cleanupOutput.textContent = 'Queued: ' + queued.requestId + '. Checking automatically while Data Manager is open.';
-    void pollCleanupRequest(queued.requestId);
-  } catch (error) {
-    cleanupOutput.textContent = (error as Error).message;
-  } finally {
-    cleanupSubmitting = false;
-  }
-}
-async function pollCleanupRequest(id: string): Promise<void> {
-  cleanupPolling = true;
-  try {
-    // Bound browser polling and never infer successful deletion from a queued request.
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await new Promise<void>(resolve => window.setTimeout(resolve, 2000));
-      if (!cleanupVisible() || cleanupRequest?.id !== id || cleanupRequest.scope !== selectedCleanupScope()) return;
-      if (await checkIntelligenceCleanup()) return;
-    }
-    cleanupOutput.textContent += '\nStill pending or result unavailable. Use Check result; do not submit the operation again blindly.';
-  } finally {
-    cleanupPolling = false;
-  }
-}
-async function checkIntelligenceCleanup(): Promise<boolean> {
-  const scope = selectedCleanupScope();
-  const generation = ++cleanupReadGeneration;
-  try {
-    const status = await api.intelligenceCleanupStatus(scope);
-    if (generation !== cleanupReadGeneration || scope !== selectedCleanupScope()) return false;
-    const op = status.operation;
-    const result = op?.result;
-    const experiments = status.experiments?.map(e => e.experiment_id + ' — ' + e.lifecycle_state).join('\n') ?? '';
-    cleanupOutput.textContent = (op?.action === 'cleanup' ? JSON.stringify(op, null, 2) : 'No current cleanup result.') + (experiments ? '\nLab experiments:\n' + experiments : '');
-    clearCleanupPreview();
-    if (op?.action === 'cleanup' && op.state === 'SUCCESS' && cleanupRequest?.scope === scope && cleanupRequest.id === op.request_id && cleanupRequest.operation === 'preview' && typeof result?.preview_token === 'string' && Array.isArray(result.targets) && result.targets.length > 0) {
-      cleanupPreview = { scope, experimentId: cleanupRequest.experimentId, token: result.preview_token };
-      cleanupReset.disabled = false;
-    }
-    const matched = op?.action === 'cleanup' && cleanupRequest?.scope === scope && cleanupRequest.id === op.request_id;
-    if (matched && op?.state === 'SUCCESS' && typeof result?.batch_id === 'string') cleanupBatch.value = result.batch_id;
-    if (matched && op?.state === 'SUCCESS' && cleanupRequest?.operation === 'purge') {
-      void loadStorageHealth();
-    }
-    return Boolean(matched && (op?.state === 'SUCCESS' || op?.state === 'FAILED' || op?.state === 'ERROR'));
-  } catch (error) {
-    if (generation === cleanupReadGeneration) {
-      cleanupOutput.textContent = (error as Error).message;
-      clearCleanupPreview();
-    }
-    return false;
-  }
-}
-document.querySelector('#intelligence-cleanup-preview')!.addEventListener('click', () => void queueIntelligenceCleanup('preview'));
-document.querySelector('#intelligence-cleanup-status')!.addEventListener('click', () => void checkIntelligenceCleanup());
-cleanupReset.addEventListener('click', () => void queueIntelligenceCleanup('quarantine'));
-document.querySelector('#intelligence-cleanup-restore')!.addEventListener('click', () => void queueIntelligenceCleanup('restore'));
-document.querySelector('#intelligence-cleanup-purge')!.addEventListener('click', () => void queueIntelligenceCleanup('purge'));
 
 let latestStorageInventory: StorageDayInventory | null = null;
 let storageReadGeneration = 0;
@@ -2336,53 +2176,33 @@ document.querySelector<HTMLFormElement>('#custom-indicator-form')!.addEventListe
 document.querySelector('#refresh')!.addEventListener('click', () => void refresh());
 document.querySelector('#refresh-feed')!.addEventListener('click', () => void loadFeedStatus());
 document.querySelector('#refresh-symbol-universes')!.addEventListener('click', () => void loadFeedStatus());
-document.querySelector('#refresh-okx-gold')!.addEventListener('click', () => void loadOKXGold());
-document.querySelector('#save-okx-gold')!.addEventListener('click', async () => {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-gold-enabled')!;
-  const button = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
-  const enabled = checkbox.checked;
-  if (!window.confirm(`Save OKX XAUUSD as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
-    await loadOKXGold();
-    return;
-  }
-  button.disabled = true;
-  checkbox.disabled = true;
-  try {
-    const result = await api.saveOKXGold(enabled);
-    toast(result.changed
-      ? `OKX XAUUSD saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
-      : 'OKX XAUUSD configuration is already up to date.');
-    await loadOKXGold();
-    await loadFeedStatus();
-  } catch (error) {
-    toast((error as Error).message, true);
-    await loadOKXGold();
-  }
-});
-
-document.querySelector('#refresh-okx-swap')!.addEventListener('click', () => void loadOKXSwap());
-document.querySelector('#save-okx-swap')!.addEventListener('click', async () => {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-swap-enabled')!;
-  const button = document.querySelector<HTMLButtonElement>('#save-okx-swap')!;
-  const enabled = checkbox.checked;
-  if (!window.confirm(`Save OKX XAU-USDT-SWAP as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
-    await loadOKXSwap();
-    return;
-  }
-  button.disabled = true;
-  checkbox.disabled = true;
-  try {
-    const result = await api.saveOKXSwap(enabled);
-    toast(result.changed
-      ? `OKX XAU-USDT-SWAP saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
-      : 'OKX XAU-USDT-SWAP configuration is already up to date.');
-    await loadOKXSwap();
-    await loadFeedStatus();
-  } catch (error) {
-    toast((error as Error).message, true);
-    await loadOKXSwap();
-  }
-});
+for (const kind of ['gold', 'swap'] as const) {
+  const name = kind === 'gold' ? 'OKX XAUUSD' : 'OKX XAU-USDT-SWAP';
+  document.querySelector(`#refresh-okx-${kind}`)!.addEventListener('click', () => void loadOKXFeed(kind));
+  document.querySelector(`#save-okx-${kind}`)!.addEventListener('click', async () => {
+    const checkbox = document.querySelector<HTMLInputElement>(`#okx-${kind}-enabled`)!;
+    const button = document.querySelector<HTMLButtonElement>(`#save-okx-${kind}`)!;
+    const enabled = checkbox.checked;
+    if (!window.confirm(`Save ${name} as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
+      await loadOKXFeed(kind);
+      return;
+    }
+    button.disabled = true;
+    checkbox.disabled = true;
+    try {
+      const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
+      const result = await (kind === 'gold' ? api.saveOKXGold(enabled, record.disabled ? undefined : record.checked, okxVersions[kind]) : api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked, okxVersions[kind]));
+      toast(result.changed
+        ? `${name} saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
+        : `${name} configuration is already up to date.`);
+      await loadOKXFeed(kind);
+      await loadFeedStatus();
+    } catch (error) {
+      toast((error as Error).message, true);
+      await loadOKXFeed(kind);
+    }
+  });
+}
 
 document.querySelector('#probe-stream')!.addEventListener('click', () => void probeBrowserStream());
 document.querySelector('#verify-dhan')!.addEventListener('click', async () => {
@@ -2727,7 +2547,7 @@ pollPage('runtime', 5000, async () => {
   }
 });
 pollPage('storage', 15000, async () => {
-  if (storageMutationPending || !cleanupVisible()) return;
+  if (storageMutationPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'storage') return;
   const previous = latestStorageReceipt?.manual_remove;
   await loadStorageReceipt();
   const receipt = latestStorageReceipt?.manual_remove;

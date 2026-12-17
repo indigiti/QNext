@@ -2,6 +2,7 @@ package research
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -208,5 +209,66 @@ func TestCompactSynPlusJournalRetainsRecoveryAndLiveDiagnostics(t *testing.T) {
 	if err != nil || len(recovered) != 1 || recovered[0].Value != snapshot.Value ||
 		recovered[0].Expiry != snapshot.Expiry || recovered[0].ValidCandidates != 3 {
 		t.Fatalf("recovery contract changed: %+v %v", recovered, err)
+	}
+}
+
+func TestSynPlusJournalRejectsUnterminatedRecordAndPreservesBytes(t *testing.T) {
+	root := t.TempDir()
+	at := time.Now().UTC().Truncate(time.Second)
+	id := "QNEXT:NIFTY-SYN+"
+	relative := filepath.Join("research", "synthetic", "1s", at.Format("2006"), at.Format("01"), at.Format("2006-01-02")+".jsonl")
+	path := filepath.Join(root, relative)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(SynPlusSnapshot{Schema: SynPlusSnapshotSchema, InstrumentID: id,
+		Version: "fixture", SnapshotAtMS: at.UnixMilli(), SourceCurrentTSMS: at.UnixMilli(),
+		Value: 25000, Quality: "GOOD", TickOrdinal: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	visited := 0
+	_, err = ReplaySynPlusDay(root, id, at, func(SynPlusSnapshot) error {
+		visited++
+		return nil
+	})
+	if !errors.Is(err, errIncompleteResearchTail) || visited != 0 {
+		t.Fatalf("unterminated journal accepted: visits=%d err=%v", visited, err)
+	}
+	store, err := NewJSONLStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	line := append(append([]byte(nil), raw...), '\n')
+	if err := store.Append(relative, line); !errors.Is(err, errIncompleteResearchTail) {
+		t.Fatalf("append accepted torn journal: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(raw) {
+		t.Fatalf("torn journal modified: %v", err)
+	}
+	// Simulate an explicitly repaired fixture; production must not do this
+	// automatically. The store must reopen and accept a complete boundary.
+	if err := os.WriteFile(path, line, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(relative, line); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := ReadSynPlusDay(root, id, at)
+	if err != nil || len(replayed) != 1 {
+		t.Fatalf("complete duplicate replay: %+v %v", replayed, err)
+	}
+	// Replay visitors operate on private candidate state. If a writer
+	// changes the journal during the scan, that state must not be adopted.
+	_, err = ReplaySynPlusDay(root, id, at, func(SynPlusSnapshot) error {
+		return store.Append(relative, line)
+	})
+	if err == nil {
+		t.Fatal("changed journal accepted as immutable replay")
 	}
 }

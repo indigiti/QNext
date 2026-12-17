@@ -70,6 +70,7 @@ type DerivedReader struct {
 	resolve           HistoricalSourceResolver
 	reconstruct       HistoricalReconstructor
 	utcIDs            map[string]bool   // explicitly registered direct-market session policy
+	utcReadOnlyIDs    map[string]bool   // additional UTC feeds, never partial cutover
 	calendarIDs       map[string]string // explicitly registered non-synthetic calendar lanes
 	calendars         *marketcalendar.Registry
 	minuteOnlyIDs     map[string]bool // historical NSE/BSE watchlist, never live tick formation
@@ -105,6 +106,21 @@ func NewDerivedReaderWithUTCInstruments(store *Store, resolve HistoricalSourceRe
 	return &DerivedReader{store: store, resolve: resolve, reconstruct: reconstruct, utcIDs: utcIDs, cache: make(map[derivedDayKey]derivedDay), builds: make(map[derivedDayKey]*derivedBuild)}
 }
 
+// RegisterUTCReadOnlyInstruments admits certified continuous UTC feeds to
+// absent-target reconstruction, without authorizing mixed-day cutover.
+func (r *DerivedReader) RegisterUTCReadOnlyInstruments(ids map[string]bool) {
+	r.utcReadOnlyIDs = make(map[string]bool, len(ids))
+	for id, enabled := range ids {
+		if enabled && !r.utcIDs[id] {
+			r.utcReadOnlyIDs[id] = true
+		}
+	}
+}
+
+func (r *DerivedReader) utcInstrument(id string) bool {
+	return r.utcIDs[id] || r.utcReadOnlyIDs[id]
+}
+
 // EnableUTCPartialTargetsFrom allows the cutover day to contain both
 // retained legacy/fallback bars and canonical-derived missing buckets.
 // Stored bars remain authoritative. Never use this for other instruments.
@@ -128,7 +144,7 @@ func (r *DerivedReader) EnableIndianPartialTargetsFrom(from time.Time, ids map[s
 		if !enabled {
 			continue
 		}
-		if r.utcIDs[id] || r.minuteOnlyIDs[id] || !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:")) {
+		if r.utcInstrument(id) || r.minuteOnlyIDs[id] || !(strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:") || strings.HasPrefix(id, "QNEXT:")) {
 			return fmt.Errorf("invalid Indian live read identity")
 		}
 		selected[id] = true
@@ -150,7 +166,7 @@ func (r *DerivedReader) indianPartial(id string, day time.Time) bool {
 func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 	r.minuteOnlyIDs = make(map[string]bool, len(ids))
 	for id, enabled := range ids {
-		if enabled && (strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) && !r.utcIDs[id] {
+		if enabled && (strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) && !r.utcInstrument(id) {
 			r.minuteOnlyIDs[id] = true
 		}
 	}
@@ -239,7 +255,7 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	// Indian instruments keep their existing session policy. Direct feeds
 	// use only explicitly registered UTC identities.
 	if !supported || len(id) > 128 || (r.minuteOnlyIDs[id] && sourceTF != "1m") ||
-		!(r.utcIDs[id] || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
+		!(r.utcInstrument(id) || strings.HasPrefix(id, "QNEXT:") || strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) {
 		return r.store.LoadRange(id, target, from, to)
 	}
 	from, to = from.UTC(), to.UTC()
@@ -258,8 +274,8 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	}
 	var extra []domain.Bar
 	for ; day.Before(to) && !day.After(today); day = day.AddDate(0, 0, 1) {
-		// An existing (even empty) target file is authoritative. Never mask
-		// corruption, partial days or revisions with reconstructed records.
+		// Stored target records remain authoritative. Certified partial reads
+		// and exact subminute read repair may fill only absent timestamps.
 		if !r.canDerive(id, target, day) {
 			continue
 		}
@@ -307,7 +323,11 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 }
 
 func (r *DerivedReader) canDerive(id, target string, day time.Time) bool {
-	if !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
+	source, supported := r.resolve(target)
+	// Exact subminute read repair is safe for registered UTC lanes too.
+	// This does not grant minute-rollup cutover or write omission authority.
+	secondReadRepair := supported && source == "5s" && !r.minuteOnlyIDs[id]
+	if !secondReadRepair && !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
 		return r.targetAbsent(id, target, day)
 	}
 	path := r.store.dayPath(id, target, day)
@@ -497,7 +517,7 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		return nil, nil
 	}
 	policy := candle.New("history-derived-read")
-	if r.utcIDs[id] {
+	if r.utcInstrument(id) {
 		policy = candle.NewWithUTCInstruments("history-derived-read", map[string]bool{id: true})
 	}
 	for _, bar := range source {
@@ -507,10 +527,11 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	step, err := candle.ParseTimeframe(sourceTF)
 	// Direct markets may have started mid-day or have bounded REST repairs.
 	// Permit independently complete UTC buckets, never fill a missing child.
-	// Indian sessions retain their existing complete-session/prefix gate.
-	utc := r.utcIDs[id]
+	// Indian minute rollups retain the complete-session/prefix gate unless
+	// certified. Exact second buckets may be read-repaired without cutover.
+	utc := r.utcInstrument(id)
 	minuteOnly := r.minuteOnlyIDs[id] && sourceTF == "1m"
-	indianPartial := r.indianPartial(id, day)
+	indianPartial := r.indianPartial(id, day) || (sourceTF == "5s" && !utc && !minuteOnly)
 	sparse := utc || minuteOnly || indianPartial
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
 		len(source) > int(end.Sub(start)/step) || (!sparse && !current && len(source) != int(end.Sub(start)/step)) ||
@@ -536,7 +557,9 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 		filtered := source[:0]
 		for _, bar := range source {
 			volumeOK := bar.VolumeSource == "" || (utc && strings.EqualFold(bar.AuthorityProvider, "okx") &&
-				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES"))
+				strings.HasPrefix(bar.VolumeSource, "OKX_") && strings.HasSuffix(bar.VolumeSource, "_CONTRACT_TRADES")) ||
+				(utc && strings.EqualFold(bar.AuthorityProvider, "bitunix") &&
+					bar.VolumeSource == "BITUNIX_BASE_TRADES" && bar.VolumeStatus == "OBSERVED")
 			if indianPartial {
 				volumeOK = bar.VolumeSource == "" || bar.VolumeSource == "FUTURES_PROXY"
 			}
@@ -626,12 +649,10 @@ func (r *DerivedReader) expireSource(now time.Time) {
 }
 
 func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, current bool, info derivedSourceIdentity) ([]domain.Bar, error) {
-	// Only durable current-day sources may be shared by file identity.
-	// Legacy optimistic cache data can contain uncommitted corrections.
+	// Both source and target caches are keyed by durable file identity.
+	// Never populate either from optimistic accepted-but-unwritten finals,
+	// including legacy minute lanes before canonical cutover.
 	current = current || r.store.isCurrentDay(day)
-	if current && !r.requiresDurableSource(id, day) {
-		return r.loadBoundedSource(id, tf, day)
-	}
 	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02"), current: current}
 	path := r.store.dayPath(id, tf, day)
 	now := time.Now()
@@ -663,8 +684,8 @@ func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, curren
 	return bars, nil
 }
 
-// Preserve current-day cache semantics but bound any new disk hydration,
-// including the combined decoded gzip base and plain correction overlay.
+// Read only durable canonical source history, including current-day minute
+// lanes. Bound the combined decoded gzip base and plain correction overlay.
 // The closed-partition lock remains shared with the retirement worker.
 func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domain.Bar, error) {
 	unlock, err := retention.LockClosed(r.store.root, day.UTC().Truncate(24*time.Hour), time.Now())
@@ -673,16 +694,5 @@ func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domai
 	}
 	defer unlock()
 	budget := int64(derivedMaxSourceBytes)
-	// Certified partial targets and permanent history require durable source
-	// authority. The optimistic current-day cache may contain a queued
-	// correction not represented by the physical source fingerprint.
-	if r.requiresDurableSource(id, day) {
-		return r.store.loadDayDisk(id, tf, day, &budget)
-	}
-	return r.store.loadDay(id, tf, day, true, &budget)
-}
-
-func (r *DerivedReader) requiresDurableSource(id string, day time.Time) bool {
-	return r.store.permanentHistory || r.indianPartial(id, day) ||
-		(r.utcIDs[id] && !r.utcPartialFrom.IsZero() && !day.Before(r.utcPartialFrom))
+	return r.store.loadDayDisk(id, tf, day, &budget)
 }

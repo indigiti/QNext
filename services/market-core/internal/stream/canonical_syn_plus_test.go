@@ -98,3 +98,40 @@ func TestCanonicalSynPlusLiveHistoryAndExpiryParity(t *testing.T) {
 		t.Fatal("post-expiry snapshot changed canonical history")
 	}
 }
+
+func TestOrderedSynPlusClockClosesWithoutCarryAndRejectsLatePrice(t *testing.T) {
+	t.Setenv("QNEXT_MARKET_CONFIG", "")
+	t.Setenv("QNEXT_SYN_PLUS_ENABLED_MARKETS", "NIFTY")
+	t.Setenv("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:NIFTY-SYN+")
+	id := "QNEXT:NIFTY-SYN+"
+	broker := NewBroker(64, 8)
+	handler := NewWebSocketHandler(broker).(*WebSocketHandler)
+	history := &canonicalTestHistory{}
+	if err := handler.EnableCanonicalSynPlus(id, []string{"1s", "5s", "1m"}, history); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 8, 4, 0, 0, 0, time.UTC)
+	snapshot := research.SynPlusSnapshot{Schema: research.SynPlusSnapshotSchema, InstrumentID: id,
+		Version: "test", Expiry: "2026-12-08", SnapshotAtMS: at.UnixMilli(), Value: 25000, Quality: "GOOD"}
+	if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.AdvanceLocalSynPlusClock(id, at.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.bars) != 2 {
+		t.Fatalf("expected only observed 1s and 5s finals: %+v", history.bars)
+	}
+	for _, bar := range history.bars {
+		if !bar.Final || bar.CarryForward || bar.Close != 25000 {
+			t.Fatalf("invalid clock final: %+v", bar)
+		}
+	}
+	snapshot.Value = 99999
+	if err := handler.ObserveLocalSynPlus(snapshot); err == nil {
+		t.Fatal("sealed clock prefix accepted late price")
+	}
+	if err := handler.AdvanceLocalSynPlusClock(id, at.Add(time.Minute)); err != nil || len(history.bars) != 2 {
+		t.Fatalf("clock manufactured missing data: %+v %v", history.bars, err)
+	}
+}

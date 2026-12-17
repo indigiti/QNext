@@ -72,3 +72,25 @@ func TestOKXSwapAdminFlagIndependentOfXPerp(t *testing.T) {
 		t.Fatalf("invalid swap setting must fail closed: %v %v", enabled, err)
 	}
 }
+
+func TestOKXRecordingProfileIsIndependentAndDefaultsOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "q1-market.json")
+	for _, tc := range []struct {
+		raw     string
+		record  bool
+		wantErr bool
+	}{
+		{`{"enabled":true}`, false, false},
+		{`{"enabled":true,"record_1s":true}`, true, false},
+		{`{"enabled":true,"record_1s":"true"}`, false, true},
+		{`{"enabled":true,"record_1s":null}`, false, true},
+	} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "okx-xauusdt.json"), []byte(tc.raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		enabled, record, err := okxMarketRecording(path, "okx-xauusdt.json", "QNEXT_OKX_XAUUSDT")
+		if (err != nil) != tc.wantErr || enabled == tc.wantErr || record != tc.record {
+			t.Fatalf("unexpected recording profile: %v %v %v", enabled, record, err)
+		}
+	}
+}

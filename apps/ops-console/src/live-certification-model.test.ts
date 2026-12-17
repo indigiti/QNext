@@ -124,3 +124,48 @@ it('detects oldest stalled write and cache pressure, not just recent flush lag',
   expect(row('cache', { feed: evidence }).state).toBe('degraded');
   expect(row('cache', { feed: undefined }).state).toBe('unknown');
 });
+
+it('uses the direct instrument calendar rather than Indian calendar expiry', () => {
+  const id = 'OKX:XAU-USDT-SWAP';
+  const rows = buildCertification({ now, symbol: id, healthGeneratedAt: now,
+    health: {...health, instrument_id: id, calendar_id: 'OKX_CRYPTO_24_7'},
+    feed: {telemetry: {system_flow: {market_session: {calendar_expiry: [
+      {calendar_id: 'NSE_EQ', certified_until: '2027-01-01', days_remaining: 0, status: 'EXPIRED'},
+      {calendar_id: 'OKX_CRYPTO_24_7', certified_until: '2030-01-01', days_remaining: 1000, status: 'CERTIFIED'},
+    ]}}}},
+  });
+  expect(rows.find(r => r.id === 'calendar')?.state).toBe('live');
+});
+
+it('distinguishes accepted final coverage from disk durability during a session break', () => {
+  const recess = { ...health, session_state: 'BREAK' };
+  expect(row('session', { health: recess }).detail).toBe('Scheduled session break');
+  expect(row('price', { health: recess }).state).toBe('closed');
+  expect(row('storage5s', { health: recess }).title).toBe('5s accepted final coverage');
+  expect(row('storage5s', { health: recess }).detail).toContain('not disk proof');
+  expect(row('storage5s', { health: { ...recess, missing: 1, present: 11 } }).state).toBe('degraded');
+});
+
+it('shows active persistence duration and separates admission rejections from retries', () => {
+  const evidence: FlowFeed = { telemetry: { runtime: { history: {
+    persistence: { pending: 1, queued: 0, capacity: 4096, flush_lag_ms: 31_000,
+      active: { operation: 'journal_replay', started_at_ms: now - 30_000 },
+      admission_rejected: 2, write_retries: 4 },
+  } } } };
+  const queue = row('queue', { feed: evidence });
+  expect(queue.state).toBe('degraded');
+  expect(queue.detail).toContain('30000 ms active');
+  expect(queue.detail).toContain('2 rejected');
+  expect(queue.detail).toContain('4 retries');
+});
+
+it('shows store-wide active lock and completed sync timings without claiming a per-request cause', () => {
+  const evidence: FlowFeed = { telemetry: { runtime: { history: {
+    persistence: { pending: 1, queued: 0, capacity: 4096, flush_lag_ms: 31_000 },
+    stage_timings: { stripe_lock: { active: 1, count: 2, total_us: 1000 },
+      file_sync: { active: 0, count: 2, total_us: 20000 } },
+  } } } };
+  const queue = row('queue', { feed: evidence });
+  expect(queue.detail).toContain('active stages: stripe_lock');
+  expect(queue.detail).toContain('slowest mean: file_sync 10 ms (store-wide)');
+});

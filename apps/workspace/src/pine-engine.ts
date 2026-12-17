@@ -333,9 +333,10 @@ function revisionSafeLiveSession(
       // window need only exact tail comparison. Boundary/completion notifications
       // and callers without that contract retain the full exact scan.
       const tailOnly = historyRevision !== undefined && currentHistory === observedHistory &&
-        !pendingBackfill && reason === undefined && oldCount > 0 && bars.length === oldCount &&
-        Object.is(firstTime, bars[0]?.time) && Object.is(lastTime, bars.at(-1)?.time);
-      const prefix = tailOnly ? (revisions.matchesAt(bars, oldCount - 1) ? oldCount : oldCount - 1) : revisions.prefix(bars);
+        !pendingBackfill && reason === undefined && oldCount > 0 &&
+        (bars.length === oldCount || bars.length === oldCount + 1) &&
+        Object.is(firstTime, bars[0]?.time) && Object.is(lastTime, bars[oldCount - 1]?.time);
+      const prefix = tailOnly ? revisions.fencedTailPrefix(bars) : revisions.prefix(bars);
       observedHistory = currentHistory;
       const changed = prefix !== bars.length || oldCount !== bars.length;
       const correction = readCorrection?.();

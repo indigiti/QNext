@@ -23,6 +23,10 @@ import (
 
 const checkpointMaxBytes = 64 * 1024 * 1024
 
+// Set only by the clean, revision-bound release build. The release disables
+// Go VCS stamping to keep backend identity independent of frontend changes.
+var checkpointBuildRevision string
+
 type priceCheckpoint struct {
 	Version    string
 	Calendar   string
@@ -50,11 +54,15 @@ type priceReplay struct {
 	unchanged  bool
 	checkpoint []byte
 	used       bool
+	tickMode   bool
 }
 
 // Bind persisted recurrence state to an exact clean source revision. A
 // binary without build provenance uses the full authoritative replay.
 func checkpointVersion() string {
+	if checkpointBuildRevision != "" {
+		return checkpointRevisionVersion(checkpointBuildRevision)
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
@@ -68,7 +76,17 @@ func checkpointVersion() string {
 			modified = setting.Value
 		}
 	}
-	if revision == "" || modified != "false" {
+	if modified != "false" {
+		return ""
+	}
+	return checkpointRevisionVersion(revision)
+}
+
+func checkpointRevisionVersion(revision string) string {
+	if len(revision) != 40 {
+		return ""
+	}
+	if _, err := hex.DecodeString(revision); err != nil {
 		return ""
 	}
 	return "QNEXT.SYNPLUS.PRICE.CHECKPOINT/1:" + revision
@@ -181,7 +199,7 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 	if version != "" {
 		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version && calendar != "" && state.Calendar == calendar &&
 			state.Instrument == id && state.Initial == initial && state.Cursor.Complete &&
-			state.Cursor.Count >= 0 && state.Cursor.Count <= 86400 &&
+			state.Cursor.Count >= 0 && state.Cursor.Count <= research.MaxSynPlusReplayObservations &&
 			state.Sequence == initial+uint64(state.Cursor.Count) && !state.LastPrice.After(state.Cursor.Through) &&
 			len(state.Bars) <= 100000 {
 			saved = &state
@@ -243,6 +261,7 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 			return priceReplay{}, errors.New("session calendar changed during SYN+ replay")
 		}
 		out.count = cursor.Count
+		out.tickMode = cursor.Last.TickOrdinal > 0
 		if prior != nil && cursor.Complete && cursor.Bytes == prior.Bytes && cursor.Digest == prior.Digest {
 			out.unchanged = true
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
@@ -20,42 +21,82 @@ import (
 )
 
 type directFeedState struct {
-	Spec              directfeed.Spec    `json:"spec"`
-	Active            bool               `json:"active"`
-	Error             string             `json:"error,omitempty"`
-	Provider          string             `json:"provider,omitempty"`
-	Exchange          string             `json:"exchange,omitempty"`
-	HistoryTimeframes []string           `json:"history_timeframes,omitempty"`
-	Binding           directfeed.Binding `json:"-"`
+	Spec                         directfeed.Spec    `json:"spec"`
+	Active                       bool               `json:"active"`
+	Error                        string             `json:"error,omitempty"`
+	Provider                     string             `json:"provider,omitempty"`
+	Exchange                     string             `json:"exchange,omitempty"`
+	HistoryTimeframes            []string           `json:"history_timeframes,omitempty"`
+	CanonicalRecordingTimeframes []string           `json:"canonical_recording_timeframes,omitempty"`
+	Binding                      directfeed.Binding `json:"-"`
 }
 
 func prepareDirectFeeds(ctx context.Context, adapters *directfeed.Registry, symbols *symbol.Registry, calendars *marketcalendar.Registry, specs []directfeed.Spec) []directFeedState {
-	states := make([]directFeedState, 0, len(specs))
-	// Bound aggregate startup discovery rather than multiplying timeout by symbols.
+	states := make([]directFeedState, len(specs))
+	// Four bounded discovery workers prevent one unavailable market from
+	// consuming the entire startup deadline before other feeds are attempted.
 	discoveryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	for _, spec := range specs {
-		state := directFeedState{Spec: spec}
-		if spec.Enabled {
-			single, stop := context.WithTimeout(discoveryCtx, 15*time.Second)
-			binding, err := adapters.Prepare(single, spec, symbols, calendars)
-			stop()
+	workers := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, spec := range specs {
+		states[i].Spec = spec
+		if !spec.Enabled {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, spec directfeed.Spec) {
+			defer wg.Done()
+			select {
+			case workers <- struct{}{}:
+			case <-discoveryCtx.Done():
+				states[i].Error = discoveryCtx.Err().Error()
+				return
+			}
+			defer func() { <-workers }()
+			single, stop := context.WithTimeout(discoveryCtx, 10*time.Second)
+			defer stop()
+			binding, err := adapters.Discover(single, spec, calendars)
 			if err != nil {
+				states[i].Error = err.Error()
+				return
+			}
+			states[i].Binding = binding
+		}(i, spec)
+	}
+	wg.Wait()
+	for i := range states {
+		state := &states[i]
+		if !state.Spec.Enabled {
+			continue
+		}
+		binding := state.Binding
+		if state.Error == "" {
+			if err := symbols.RegisterMapped(binding.Instrument, symbol.ProviderInstrument{
+				Provider: binding.Provider, InstrumentID: binding.Instrument.ID, ProviderKey: binding.Key,
+			}); err != nil {
 				state.Error = err.Error()
-				log.Printf("direct feed %s unavailable: %v", spec.InstrumentID, err)
-			} else {
-				state.Active = true
-				state.Binding = binding
-				state.Provider = binding.Provider
-				state.Exchange = binding.Instrument.Exchange
-				for _, tf := range []string{"1s", "5s", "1m"} {
-					if binding.SupportsHistory(tf) {
-						state.HistoryTimeframes = append(state.HistoryTimeframes, tf)
-					}
-				}
 			}
 		}
-		states = append(states, state)
+		if state.Error != "" {
+			log.Printf("direct feed %s unavailable: %s", state.Spec.InstrumentID, state.Error)
+			state.Binding = directfeed.Binding{}
+			continue
+		}
+		state.Active = true
+		state.Provider = binding.Provider
+		state.Exchange = binding.Instrument.Exchange
+		// Prepared streaming lanes are independent of REST repair support.
+		// This is a recording plan, not evidence of received/durable candles.
+		state.CanonicalRecordingTimeframes = []string{"5s", "1m"}
+		if state.Spec.Record1s {
+			state.CanonicalRecordingTimeframes = []string{"1s", "5s", "1m"}
+		}
+		for _, tf := range []string{"1s", "5s", "1m"} {
+			if binding.SupportsHistory(tf) {
+				state.HistoryTimeframes = append(state.HistoryTimeframes, tf)
+			}
+		}
 	}
 	return states
 }
@@ -129,34 +170,81 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 		}
 		binding := state.Binding
 		go func() {
-			select {
-			case initial <- struct{}{}:
-			case <-ctx.Done():
-				return
+			// Capture a closed-minute cutoff before live ingestion. Initial recovery
+			// never waits on the live path or rewrites its current forming minute.
+			cutoff := time.Now().UTC().Truncate(time.Minute)
+			repairGate := make(chan struct{}, 1)
+			repair := func(repairCtx context.Context, from, to time.Time) error {
+				select {
+				case repairGate <- struct{}{}:
+				case <-repairCtx.Done():
+					return repairCtx.Err()
+				}
+				defer func() { <-repairGate }()
+				select {
+				case initial <- struct{}{}:
+				case <-repairCtx.Done():
+					return repairCtx.Err()
+				}
+				defer func() { <-initial }()
+				return repairDirectFeed(repairCtx, binding, store, broker, from, to, state.Spec.Record1s)
 			}
-			now := time.Now().UTC()
-			if err := repairDirectFeed(ctx, binding, store, broker, now.Add(-24*time.Hour), now); err != nil {
-				log.Printf("direct feed %s initial backfill incomplete: %v", binding.Instrument.ID, err)
-			}
-			<-initial
+			go func() {
+				if err := repair(ctx, cutoff.Add(-24*time.Hour), cutoff); err != nil && ctx.Err() == nil {
+					log.Printf("direct feed %s initial backfill incomplete: %v", binding.Instrument.ID, err)
+				}
+			}()
+
 			handle := func(tick domain.Tick) error {
 				if tick.InstrumentID != binding.Instrument.ID || tick.Provider != binding.Provider {
 					return errors.New("direct adapter tick identity mismatch")
 				}
 				return sink.Handle(tick)
 			}
-			if err := binding.Run(ctx, handle, func(ctx context.Context) error {
+			reconnect := func(ctx context.Context) error {
 				to := time.Now().UTC()
-				return repairDirectFeed(ctx, binding, store, broker, to.Add(-5*time.Minute), to)
-			}); err != nil && ctx.Err() == nil {
-				log.Printf("direct feed %s ingestion stopped: %v", binding.Instrument.ID, err)
+				return repair(ctx, to.Add(-5*time.Minute), to)
 			}
+			superviseDirectFeed(ctx, binding, handle, reconnect, 3*time.Second)
 		}()
 	}
 	return nil
 }
 
-func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *history.Store, broker *stream.Broker, from, to time.Time) error {
+// Restart only the failed direct adapter. Its own reconnect logic remains
+// responsible for transient socket errors; this covers unexpected Run exit.
+func superviseDirectFeed(ctx context.Context, binding directfeed.Binding, handle func(domain.Tick) error, repair func(context.Context) error, delay time.Duration) {
+	backoff := delay
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := binding.Run(ctx, handle, repair)
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("direct feed %s ingestion stopped; retry in %s: %v", binding.Instrument.ID, backoff, err)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if time.Since(started) >= time.Minute {
+			backoff = delay
+		} else {
+			backoff = min(backoff*2, time.Minute)
+		}
+		// Bound the recovery request before starting the replacement socket.
+		// A slow repair must not delay the replacement indefinitely.
+		repairCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := repair(repairCtx); err != nil && ctx.Err() == nil {
+			log.Printf("direct feed %s restart repair incomplete: %v", binding.Instrument.ID, err)
+		}
+		cancel()
+	}
+}
+
+func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *history.Store, broker *stream.Broker, from, to time.Time, record1s ...bool) error {
 	if binding.Instrument.ID == "" {
 		return errors.New("direct feed canonical instrument ID missing")
 	}
@@ -167,7 +255,11 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 	// A failed history endpoint must not prevent the other canonical lane
 	// from recovering. Cancellation still stops both lanes.
 	var failures []error
-	for _, tf := range []string{"1m", "5s"} {
+	frames := []string{"1m", "5s"}
+	if len(record1s) > 0 && record1s[0] {
+		frames = append(frames, "1s")
+	}
+	for _, tf := range frames {
 		if !binding.SupportsHistory(tf) {
 			continue
 		}
@@ -175,7 +267,7 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 			return errors.Join(append(failures, err)...)
 		}
 		start := from
-		if tf == "5s" && to.Sub(start) > 5*time.Minute {
+		if (tf == "5s" || tf == "1s") && to.Sub(start) > 5*time.Minute {
 			start = to.Add(-5 * time.Minute)
 		}
 		if !start.Before(to) {

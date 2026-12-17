@@ -104,7 +104,11 @@ func Load(path string) ([]Spec, error) {
 		return nil, errors.New("direct feed configuration too large")
 	}
 	var cfg struct {
-		Feeds []Spec `json:"feeds"`
+		Feeds []struct {
+			Spec
+			Enabled  json.RawMessage `json:"enabled"`
+			Record1s json.RawMessage `json:"record_1s"`
+		} `json:"feeds"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
@@ -120,7 +124,18 @@ func Load(path string) ([]Spec, error) {
 	}
 	seen := make(map[string]bool)
 	seenProvider := make(map[string]bool)
-	for _, spec := range cfg.Feeds {
+	specs := make([]Spec, 0, len(cfg.Feeds))
+	for _, entry := range cfg.Feeds {
+		spec := entry.Spec
+		// Omitted flags retain the legacy false default. Explicit null is
+		// not a boolean and must not silently disable an existing lane.
+		for _, raw := range []json.RawMessage{entry.Enabled, entry.Record1s} {
+			if len(raw) != 0 && string(raw) != "true" && string(raw) != "false" {
+				return nil, errors.New("direct feed recording flags must be boolean")
+			}
+		}
+		spec.Enabled = string(entry.Enabled) == "true"
+		spec.Record1s = string(entry.Record1s) == "true"
 		if err := spec.Validate(); err != nil {
 			return nil, err
 		}
@@ -135,13 +150,33 @@ func Load(path string) ([]Spec, error) {
 			}
 			seenProvider[key] = true
 		}
+		specs = append(specs, spec)
 	}
-	return cfg.Feeds, nil
+	return specs, nil
 }
 
 // Prepare performs discovery before atomically making the symbol visible.
 // It never starts ingestion for disabled, unknown or unverified instruments.
 func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Registry, calendars *marketcalendar.Registry) (Binding, error) {
+	if symbols == nil {
+		return Binding{}, errors.New("direct feed requires symbol registry")
+	}
+	binding, err := r.Discover(ctx, spec, calendars)
+	if err != nil {
+		return Binding{}, err
+	}
+	if err := symbols.RegisterMapped(binding.Instrument, symbol.ProviderInstrument{
+		Provider: binding.Provider, InstrumentID: binding.Instrument.ID, ProviderKey: binding.Key,
+	}); err != nil {
+		return Binding{}, err
+	}
+	return binding, nil
+}
+
+// Discover validates the adapter result without publishing a symbol. Startup
+// can perform independent network discovery concurrently, then commit mappings
+// in configuration order so provider-key collisions remain deterministic.
+func (r *Registry) Discover(ctx context.Context, spec Spec, calendars *marketcalendar.Registry) (Binding, error) {
 	if err := spec.Validate(); err != nil {
 		return Binding{}, err
 	}
@@ -152,8 +187,8 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	if !ok {
 		return Binding{}, errors.New("unknown direct adapter")
 	}
-	if symbols == nil || calendars == nil {
-		return Binding{}, errors.New("direct feed requires symbol and calendar registries")
+	if calendars == nil {
+		return Binding{}, errors.New("direct feed requires calendar registry")
 	}
 	binding, err := adapter(ctx, spec)
 	if err != nil {
@@ -170,7 +205,7 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	}
 	seenFrames := make(map[string]bool, len(binding.HistoryTimeframes))
 	for _, tf := range binding.HistoryTimeframes {
-		if seenFrames[tf] || (tf != "1m" && tf != "5s") {
+		if seenFrames[tf] || (tf != "1m" && tf != "5s" && tf != "1s") {
 			return Binding{}, errors.New("unsupported or duplicate direct history capability")
 		}
 		seenFrames[tf] = true
@@ -183,11 +218,6 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	// unsupported calendar before exposing a symbol to the shared engine.
 	if !cal.Continuous || cal.Timezone != "UTC" {
 		return Binding{}, errors.New("direct calendar requires continuous UTC policy")
-	}
-	if err := symbols.RegisterMapped(binding.Instrument, symbol.ProviderInstrument{
-		Provider: binding.Provider, InstrumentID: binding.Instrument.ID, ProviderKey: binding.Key,
-	}); err != nil {
-		return Binding{}, err
 	}
 	return binding, nil
 }

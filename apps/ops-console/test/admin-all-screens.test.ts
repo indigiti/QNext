@@ -9,7 +9,7 @@ const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 const bootstrap = readFileSync(new URL('../src/admin-bootstrap.ts', import.meta.url), 'utf8');
 
 const routeNames = [
-  'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence',
+  'market', 'candles', 'synthetic', 'indicators',
   'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security', 'routing', 'sessions',
 ];
 
@@ -41,7 +41,7 @@ describe('all QNext specialist screens use a real shared workspace structure', (
     expect(shell).toContain("from './admin-screens'");
   });
 
-  it('handles delayed dynamic Market Core and Quant/Lab panels without polling or scroll jumps', () => {
+  it('handles delayed dynamic Market Core panels without polling or scroll jumps', () => {
     expect(shell).toContain('installScreenPages(grid, (view) => applyView(view, true))');
     expect(shell).toContain('syncScreenPageSections(grid);');
     expect(shell).toContain('cardObserver.observe(grid, { childList: true })');
