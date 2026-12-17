@@ -5,7 +5,7 @@ export function installEvidencePages(grid: HTMLElement) {
     const panel = document.createElement('section');
     panel.className = 'card universal-directory';
     panel.dataset.opsView = id; panel.id = 'ops-evidence-'+id; panel.hidden = true;
-    panel.innerHTML = `<header class="universal-head"><h2 tabindex="-1">${title}</h2><button type="button" class="secondary">Refresh</button></header><p class="muted" role="status"></p><div class="universal-table-wrap"><table class="universal-table"><tbody></tbody></table></div>`;
+    panel.innerHTML = `<header class="universal-head"><h2 tabindex="-1">${title}</h2><button type="button" class="secondary">Refresh</button></header><p class="muted" role="status"></p><div class="universal-table-wrap"><table class="universal-table"><thead></thead><tbody></tbody></table></div>`;
     panel.querySelector('button')!.onclick = () => refreshEvidencePage(id);
     grid.append(panel);
   }
@@ -46,11 +46,15 @@ export async function refreshEvidencePage(view: string) {
       ];
       status.textContent = 'Latest observed operation results. Open the owning workspace to run or recover an action; API acceptance is not completion.';
     }
-    body.replaceChildren(...rows.map((values,i)=>{
+    const head = panel.querySelector('thead')!;
+    const heading = document.createElement('tr');
+    for (const value of rows[0] ?? []) { const cell = document.createElement('th'); cell.scope = 'col'; cell.textContent = value; heading.append(cell); }
+    head.replaceChildren(heading);
+    body.replaceChildren(...rows.slice(1).map((values)=>{
       const tr = document.createElement('tr');
       for (const [column, value] of values.entries()) {
-        const td = document.createElement(i ? 'td' : 'th');
-        if (view === 'jobs' && i && column === 2) {
+        const td = document.createElement('td');
+        if (view === 'jobs' && column === 2) {
           const link = document.createElement('button');
           link.type = 'button'; link.className = 'secondary'; link.textContent = 'Open';
           link.setAttribute('aria-label', 'Open ' + values[0] + ' workspace');
@@ -61,6 +65,6 @@ export async function refreshEvidencePage(view: string) {
       }
       return tr;
     }));
-  } catch {status.textContent='Evidence unavailable'; body.replaceChildren();}
+  } catch {status.textContent='Evidence unavailable'; body.replaceChildren(); panel.querySelector('thead')!.replaceChildren();}
   finally {button.disabled=false;}
 }

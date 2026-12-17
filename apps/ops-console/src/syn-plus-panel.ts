@@ -90,20 +90,25 @@ function ensurePanel() {
   panel.innerHTML = `
     <div class="card-head">
       <div>
-        <p class="eyebrow">Research synthetic</p>
+        <p class="eyebrow">Synthetic engine</p>
         <h2>NIFTY-SYN+</h2>
-        <p class="muted">Live synthetic formation; no broker execution or paper runtime.</p>
+        <p class="muted">NIFTY synthetic formation and live candle health.</p>
       </div>
       <button id="refresh-syn-plus" class="secondary">Refresh SYN+</button>
     </div>
     <div id="syn-plus-summary" class="status-grid"></div>
-    <div id="syn-plus-quality" class="feed-provider-grid"></div>
-    <div id="syn-plus-diagnostics" class="feed-provider-card" style="margin-top: .8rem" aria-live="polite">Loading runtime diagnostics…</div>
+    <details id="syn-plus-technical" class="storage-advanced"><summary>Formation details and runtime diagnostics</summary>
+      <div id="syn-plus-quality" class="feed-provider-grid"></div>
+      <div id="syn-plus-diagnostics" class="feed-provider-card" aria-live="polite">Open to inspect runtime diagnostics.</div>
+    </details>
 
   `;
   feedCard.insertAdjacentElement('afterend', panel);
   panel.querySelector<HTMLButtonElement>('#refresh-syn-plus')?.addEventListener('click', () => {
     void loadAll(true);
+  });
+  panel.querySelector<HTMLDetailsElement>('#syn-plus-technical')?.addEventListener('toggle', event => {
+    if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'synthetic') void loadAll(true);
   });
   return panel;
 }
@@ -166,10 +171,9 @@ function renderFeed(response: FeedStatusResponse) {
     <div><span>Basis to spot</span><strong>${price(runtime.basis_to_spot)}</strong></div>
     <div><span>ATM</span><strong>${price(runtime.atm)}</strong></div>
     <div><span>Expiry</span><strong>${escapeHTML(runtime.expiry)}</strong></div>
-    <div><span>Version</span><strong>${escapeHTML(runtime.version)}</strong></div>
-    <div><span>Instrument</span><strong>${escapeHTML(instrumentID)}</strong></div>
   `;
 
+  if (!panel.querySelector<HTMLDetailsElement>('#syn-plus-technical')?.open) return;
   quality.innerHTML = `
     <div class="feed-provider-card">
       <div class="line"><strong>CANDIDATE QUALITY</strong>${badge(good, runtime.quality ?? 'WAITING')}</div>
@@ -178,7 +182,7 @@ function renderFeed(response: FeedStatusResponse) {
       <div class="feed-kv"><span>Snapshot</span><strong>${ageLabel(runtime.snapshot_at_ms)}</strong></div>
     </div>
     <div class="feed-provider-card">
-      <div class="line"><strong>FAIR PRICE SOURCES</strong>${badge(true, 'RESEARCH')}</div>
+      <div class="line"><strong>FAIR PRICE SOURCES</strong></div>
       <div class="feed-kv"><span>Microprice legs</span><strong>${runtime.microprice_legs ?? 0}</strong></div>
       <div class="feed-kv"><span>Mid legs</span><strong>${runtime.mid_legs ?? 0}</strong></div>
       <div class="feed-kv"><span>LTP legs</span><strong>${runtime.ltp_legs ?? 0}</strong></div>
@@ -187,7 +191,7 @@ function renderFeed(response: FeedStatusResponse) {
       <div class="line"><strong>CHART OUTPUT</strong>${badge(runtime.chart_visible === true, runtime.chart_visible ? 'VISIBLE' : 'HIDDEN')}</div>
       <div class="feed-kv"><span>Timeframes</span><strong>${escapeHTML(runtime.chart_timeframes?.join(', ') || '—')}</strong></div>
       <div class="feed-kv"><span>Provider</span><strong>${escapeHTML(instrument?.provider ?? 'qnext-syn-plus-shadow')}</strong></div>
-      <div class="feed-kv"><span>Trading authority</span><strong>DISABLED</strong></div>
+      <div class="feed-kv"><span>Engine version</span><strong>${escapeHTML(runtime.version)}</strong></div>
     </div>
   `;
 }
@@ -238,7 +242,8 @@ async function loadDiagnostics(force = false) {
 }
 
 async function loadAll(forceDiagnostics = false) {
-  await Promise.all([loadFeed(), loadDiagnostics(forceDiagnostics)]);
+  const advanced = document.querySelector<HTMLDetailsElement>('#syn-plus-technical')?.open;
+  await Promise.all([loadFeed(), advanced ? loadDiagnostics(forceDiagnostics) : Promise.resolve()]);
 }
 
 function start() {

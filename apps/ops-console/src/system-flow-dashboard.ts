@@ -245,7 +245,10 @@ async function loadSymbols(): Promise<void> {
   const control = document.querySelector<HTMLSelectElement>('#flow-symbol');
   if (!control) return;
   if (!symbols.some(s => s.instrument_id === selected)) selected = symbols[0]?.instrument_id ?? '';
-  control.replaceChildren(...(symbols.length ? symbols.map(s => new Option(s.ticker + ' · ' + s.instrument_id, s.instrument_id)) : [new Option('No eligible instruments', '')]));
+  const options = symbols.length ? symbols.map(s => ({label:s.ticker + ' · ' + s.instrument_id,value:s.instrument_id})) : [{label:'No eligible instruments',value:''}];
+  if (control.options.length !== options.length || options.some((option, i) => control.options[i]?.value !== option.value || control.options[i]?.text !== option.label)) {
+    control.replaceChildren(...options.map(option => new Option(option.label, option.value)));
+  }
   control.disabled = !symbols.length;
   control.value = selected;
 }
@@ -282,7 +285,7 @@ async function refresh(force = false): Promise<void> {
       });
     }
     await Promise.all([feedJob, healthJob, identityJob]);
-  } finally { inFlight = false; render(); }
+  } finally { inFlight = false; if (active()) render(); }
 }
 export function startSystemFlow(): void {
   if (initialized) return;

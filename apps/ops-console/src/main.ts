@@ -17,6 +17,9 @@ import { datedStorageMarkup, formatStorageBytes, storageEscape } from './storage
 import { pollPage } from './page-polling';
 import { coreIdentityEvidence } from './live-certification-model';
 import { readReleaseIdentity } from './release-identity';
+import { readLiveFeed } from './live-feed-snapshot';
+import type { FlowFeed } from './system-flow-model';
+import { calendarRenewalRows } from './calendar-renewal';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -533,15 +536,15 @@ root.innerHTML = `
 </div>
 <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
 </div>
-<pre id="session-policy-status" aria-live="polite">Not loaded</pre>
-<form id="session-policy-form" class="stack">
+<div id="session-calendar-renewal" class="status-grid" aria-live="polite">Checking loaded calendar coverage…</div>
+<details class="storage-advanced"><summary>Saved policy and calendar history</summary><pre id="session-policy-status" aria-live="polite">Not loaded</pre></details>
+<details class="storage-advanced"><summary>Append future derivative rule</summary><form id="session-policy-form" class="stack">
 <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
 <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
 <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
 <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
 <button type="submit" disabled>Append future rule</button>
-</form>
-<hr />
+</form></details>
 <form id="session-calendar-form" class="stack">
 <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
 <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
@@ -1990,6 +1993,19 @@ const sessionCalendarSubmit = sessionCalendarForm.querySelector<HTMLButtonElemen
 const rollbackRule = document.querySelector<HTMLButtonElement>('#rollback-session-rule')!;
 const rollbackCalendar = document.querySelector<HTMLButtonElement>('#rollback-calendar-year')!;
 
+async function refreshCalendarRenewal(): Promise<void> {
+  const target = document.getElementById('session-calendar-renewal')!;
+  try {
+    const feed = await readLiveFeed<FlowFeed>();
+    const rows = calendarRenewalRows(feed.telemetry?.system_flow?.market_session?.calendar_expiry);
+    const markup = rows.map(row => '<div><span>' + storageEscape(row.id) + '</span>' +
+      badge(row.state === 'CERTIFIED', row.state) + '<small>' + storageEscape(row.detail) + '</small></div>').join('');
+    if (target.innerHTML !== markup) target.innerHTML = markup;
+  } catch (error) {
+    target.textContent = 'Loaded calendar coverage unavailable: ' + (error as Error).message;
+  }
+}
+pollPage('sessions', 60000, refreshCalendarRenewal);
 async function loadSessionPolicy(): Promise<void> {
   sessionPolicySubmit.disabled = true;
   sessionCalendarSubmit.disabled = true;
@@ -2013,7 +2029,7 @@ async function loadSessionPolicy(): Promise<void> {
   }
 }
 
-document.querySelector('#session-policy-reload')!.addEventListener('click', () => void loadSessionPolicy());
+document.querySelector('#session-policy-reload')!.addEventListener('click', () => { void loadSessionPolicy(); void refreshCalendarRenewal(); });
 sessionPolicyForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!sessionPolicyVersion) return;
