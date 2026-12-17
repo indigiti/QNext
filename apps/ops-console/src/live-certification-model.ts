@@ -115,6 +115,13 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   add('recovery', 'Independent recovery', storage?.independent_active ? 'unknown' : storage?.independent_requested ? 'fault' : 'unknown',
     storage?.independent_active ? 'Journal active; independent failure test required' : 'Independent device not active or unverified');
   const persistence = feed?.telemetry?.runtime?.history?.persistence;
+  const timings = feed?.telemetry?.runtime?.history?.stage_timings;
+  const activeStages = Object.entries(timings ?? {}).filter(([, stage]) => (stage.active ?? 0) > 0).map(([name]) => name);
+  const completedStages = Object.entries(timings ?? {}).filter(([, stage]) => valid(stage.count) && stage.count > 0 && valid(stage.total_us))
+    .map(([name, stage]) => ({ name, mean: stage.total_us! / stage.count! }))
+    .sort((a, b) => b.mean - a.mean);
+  const stageDetail = (activeStages.length ? ' · active stages: ' + activeStages.join(', ') : '') +
+    (completedStages.length ? ' · slowest mean: ' + completedStages[0].name + ' ' + Math.round(completedStages[0].mean / 1000) + ' ms (store-wide)' : '');
   const completeQueue = valid(persistence?.pending) && valid(persistence?.queued) && valid(persistence?.capacity) &&
     persistence.capacity > 0 && valid(persistence?.flush_lag_ms);
   if (!completeQueue || !persistence) {
@@ -123,7 +130,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     const issue = ((persistence.pending! > 0 || persistence.independent_admission) && Boolean(persistence.last_error)) ||
       (persistence.pending! > 0 && Math.max(persistence.flush_lag_ms!, persistence.oldest_pending_age_ms ?? 0) >= 30_000) || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
     add('queue', 'History persistence queue', issue ? 'degraded' : 'live',
-      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : '') + (persistence.active ? ' · ' + (persistence.active.operation ?? 'write') + ' · ' + (persistence.active.instrument_id ?? 'unknown') + ' ' + (persistence.active.timeframe ?? '') + (valid(persistence.active.started_at_ms) ? ' · ' + Math.max(0, now - persistence.active.started_at_ms!) + ' ms active' : '') : '') + (valid(persistence.admission_rejected) ? ' · ' + persistence.admission_rejected + ' rejected' : '') + (valid(persistence.write_retries) ? ' · ' + persistence.write_retries + ' retries' : ''));
+      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : '') + (persistence.active ? ' · ' + (persistence.active.operation ?? 'write') + ' · ' + (persistence.active.instrument_id ?? 'unknown') + ' ' + (persistence.active.timeframe ?? '') + (valid(persistence.active.started_at_ms) ? ' · ' + Math.max(0, now - persistence.active.started_at_ms!) + ' ms active' : '') : '') + (valid(persistence.admission_rejected) ? ' · ' + persistence.admission_rejected + ' rejected' : '') + (valid(persistence.write_retries) ? ' · ' + persistence.write_retries + ' retries' : '') + stageDetail);
   }
   const cache = feed?.telemetry?.runtime?.history?.cache;
   add('cache', 'Current-day cache budget', typeof cache?.budget_exceeded !== 'boolean' ? 'unknown' :

@@ -285,3 +285,31 @@ func TestIndependentAdmissionQueueFullRejectsBeforeDurableAppend(t *testing.T) {
 		t.Fatal("successful retry did not restore admission")
 	}
 }
+
+func TestPersistenceStagesIdentifyBlockedStripeAndCompletedSync(t *testing.T) {
+	store := New(t.TempDir())
+	at := time.Now().UTC().Truncate(30 * time.Second)
+	bar := testBar(at, 100, 0)
+	lock := store.diskLock(store.dayPath(bar.InstrumentID, bar.Timeframe, bar.OpenTime))
+	lock.Lock()
+	done := make(chan error, 1)
+	go func() { done <- store.AppendBar(bar) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for store.persistStages.snapshot()["stripe_lock"].Active == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	blocked := store.persistStages.snapshot()
+	lock.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if blocked["stripe_lock"].Active != 1 || blocked["file_sync"].Count != 0 {
+		t.Fatalf("blocked lock was not distinguished from sync: %+v", blocked)
+	}
+	stats := store.persistStages.snapshot()
+	for _, stage := range []string{"stripe_lock", "dependency_check", "file_lock", "write", "file_sync"} {
+		if stats[stage].Count != 1 || stats[stage].Active != 0 {
+			t.Fatalf("incomplete stage %s: %+v", stage, stats[stage])
+		}
+	}
+}

@@ -38,7 +38,9 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 		return errors.New("offline replay requires stopped ordinary store")
 	}
 	if s.admission != nil {
+		start := s.persistStages[stageAdmissionLock].begin()
 		s.admissionMu.Lock()
+		s.persistStages[stageAdmissionLock].end(start)
 		defer s.admissionMu.Unlock()
 		if err := s.admission.VerifyCanonical(); err != nil {
 			return err
@@ -102,7 +104,9 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 			}
 		}
 		budget := int64(128 * 1024 * 1024)
+		start := s.persistStages[stageReplayScan].begin()
 		latest, err := s.scanDayDiskWindow(path, from, to, &budget)
+		s.persistStages[stageReplayScan].end(start)
 		if err != nil {
 			return err
 		}
@@ -173,7 +177,10 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 			return errors.New("admission partition identity changed")
 		}
 		if item.after != nil && (!cached || item.before == nil) {
-			if err := syncAdmissionPath(root, item.name); err != nil {
+			start := s.persistStages[stageAncestorSync].begin()
+			err := syncAdmissionPath(root, item.name)
+			s.persistStages[stageAncestorSync].end(start)
+			if err != nil {
 				return err
 			}
 		}

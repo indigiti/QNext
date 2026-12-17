@@ -184,8 +184,9 @@ func asyncWriterFor(store *Store) *AsyncWriter {
 	asyncRegistry.writers[store] = writer
 	observability.SetHistorySource(func() any {
 		return map[string]any{
-			"cache":       store.CacheStats(),
-			"persistence": writer.Stats(),
+			"cache":         store.CacheStats(),
+			"persistence":   writer.Stats(),
+			"stage_timings": store.persistStages.snapshot(),
 		}
 	})
 	return writer
@@ -261,7 +262,10 @@ func (w *AsyncWriter) AppendBar(bar domain.Bar) error {
 		if len(w.queue) == cap(w.queue) {
 			return w.recordAdmissionError(errors.New("independent history admission queue full"))
 		}
-		if err := w.store.admission.Admit(bar); err != nil {
+		start := w.store.persistStages[stageAdmit].begin()
+		err := w.store.admission.Admit(bar)
+		w.store.persistStages[stageAdmit].end(start)
+		if err != nil {
 			return w.recordAdmissionError(err)
 		}
 		w.errMu.Lock()
@@ -391,7 +395,9 @@ func (w *AsyncWriter) persist(request persistRequest) {
 	for {
 		var err error
 		if w.store.admission != nil {
+			start := w.store.persistStages[stageReplay].begin()
 			err = w.store.replayLiveAdmission(request.bar)
+			w.store.persistStages[stageReplay].end(start)
 		} else {
 			err = w.writeFn(request.bar)
 		}

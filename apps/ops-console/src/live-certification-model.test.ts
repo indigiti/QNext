@@ -158,3 +158,14 @@ it('shows active persistence duration and separates admission rejections from re
   expect(queue.detail).toContain('2 rejected');
   expect(queue.detail).toContain('4 retries');
 });
+
+it('shows store-wide active lock and completed sync timings without claiming a per-request cause', () => {
+  const evidence: FlowFeed = { telemetry: { runtime: { history: {
+    persistence: { pending: 1, queued: 0, capacity: 4096, flush_lag_ms: 31_000 },
+    stage_timings: { stripe_lock: { active: 1, count: 2, total_us: 1000 },
+      file_sync: { active: 0, count: 2, total_us: 20000 } },
+  } } } };
+  const queue = row('queue', { feed: evidence });
+  expect(queue.detail).toContain('active stages: stripe_lock');
+  expect(queue.detail).toContain('slowest mean: file_sync 10 ms (store-wide)');
+});
