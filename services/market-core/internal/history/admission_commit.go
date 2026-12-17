@@ -87,7 +87,7 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 	var found bool
 	if !cached || !at.After(high) {
 		from, to := at, at.Add(time.Millisecond)
-		full := s.admission != nil && !cached
+		full := s.admissionWatermarks != nil && !cached
 		if full {
 			from, to = time.Time{}, time.Time{}
 			high = time.Time{}
@@ -182,6 +182,8 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 		if err := s.admission.VerifyCanonical(); err != nil {
 			return err
 		}
+	}
+	if s.admissionWatermarks != nil {
 		if at.After(high) {
 			high = at
 		}

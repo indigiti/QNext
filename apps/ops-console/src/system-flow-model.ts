@@ -26,7 +26,7 @@ export type FlowFeed = {
     system_flow?: { upstox?: Wire; shared_research?: Research; market_session?: { date_ist?: string; cash_phase?: string; cash_close?: string; derivative_close?: string; index_expiry_close?: string; calendar_version?: string; policy_version?: string; certified_until?: string; calendar_expiry?: CalendarExpiryEvidence[] } };
     runtime?: {
       subminute?: { integrity?: { latest?: Record<string, Integrity> } };
-      history?: { cache?: { budget_exceeded?: boolean; pinned_bars?: number; bars?: number }; persistence?: { oldest_pending_age_ms?: number; pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string; independent_admission?: boolean; active?: { instrument_id?: string; timeframe?: string; open_time_ms?: number; operation?: string } } };
+      history?: { cache?: { budget_exceeded?: boolean; pinned_bars?: number; bars?: number }; persistence?: { oldest_pending_age_ms?: number; pending?: number; errors?: number; last_flush_at_ms?: number; queued?: number; capacity?: number; flush_lag_ms?: number; last_error?: string; independent_admission?: boolean; admission_rejected?: number; write_retries?: number; active?: { instrument_id?: string; timeframe?: string; open_time_ms?: number; operation?: string; started_at_ms?: number } } };
       broker?: { details?: Stream[]; websocket_connections?: number; websocket_opened?: number; websocket_write_errors?: number; dropped_forming?: number };
       http_bars?: { started?: number; completed?: number; in_flight?: number; client_errors?: number; server_errors?: number };
     };

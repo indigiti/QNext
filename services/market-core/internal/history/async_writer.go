@@ -21,6 +21,7 @@ type persistActivity struct {
 	Timeframe    string `json:"timeframe"`
 	OpenTimeMS   int64  `json:"open_time_ms"`
 	Operation    string `json:"operation"`
+	StartedAtMS  int64  `json:"started_at_ms"`
 }
 
 type AsyncWriter struct {
@@ -45,6 +46,9 @@ type AsyncWriter struct {
 	activeSinceMS  atomic.Int64
 	active         atomic.Pointer[persistActivity]
 
+	admissionRejected atomic.Uint64
+	writeRetries      atomic.Uint64
+
 	errMu          sync.RWMutex
 	lastError      string
 	admissionError string
@@ -67,6 +71,9 @@ type PersistenceStats struct {
 	LastError            string           `json:"last_error,omitempty"`
 	IndependentAdmission bool             `json:"independent_admission,omitempty"`
 	Active               *persistActivity `json:"active,omitempty"`
+
+	AdmissionRejected uint64 `json:"admission_rejected"`
+	WriteRetries      uint64 `json:"write_retries"`
 }
 
 var asyncRegistry = struct {
@@ -300,7 +307,7 @@ func (w *AsyncWriter) run() {
 }
 
 func (w *AsyncWriter) setActive(bar domain.Bar, operation string) {
-	w.active.Store(&persistActivity{InstrumentID: bar.InstrumentID, Timeframe: bar.Timeframe, OpenTimeMS: bar.OpenTime.UnixMilli(), Operation: operation})
+	w.active.Store(&persistActivity{InstrumentID: bar.InstrumentID, Timeframe: bar.Timeframe, OpenTimeMS: bar.OpenTime.UnixMilli(), Operation: operation, StartedAtMS: time.Now().UTC().UnixMilli()})
 }
 
 func (w *AsyncWriter) persistAvailable(first persistRequest) {
@@ -407,6 +414,7 @@ func (w *AsyncWriter) persist(request persistRequest) {
 }
 
 func (w *AsyncWriter) recordAdmissionError(err error) error {
+	w.admissionRejected.Add(1)
 	w.errors.Add(1)
 	w.errMu.Lock()
 	w.admissionError = err.Error()
@@ -423,6 +431,7 @@ func (w *AsyncWriter) recordWriteSuccess(count uint64) {
 }
 
 func (w *AsyncWriter) recordWriteError(err error) {
+	w.writeRetries.Add(1)
 	w.errors.Add(1)
 	w.errMu.Lock()
 	w.lastError = err.Error()
@@ -531,5 +540,7 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		LastError:            lastError,
 		IndependentAdmission: w.store != nil && w.store.admission != nil,
 		Active:               w.active.Load(),
+		AdmissionRejected:    w.admissionRejected.Load(),
+		WriteRetries:         w.writeRetries.Load(),
 	}
 }

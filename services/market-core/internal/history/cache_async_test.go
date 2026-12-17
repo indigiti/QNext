@@ -196,7 +196,7 @@ func TestAsyncWriterReturnsWhileDiskFlushIsBlocked(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("background disk writer did not start")
 	}
-	if stats := writer.Stats(); stats.Pending != 1 || stats.Active == nil || stats.Active.Operation != "primary_write" || stats.Active.Timeframe == "" {
+	if stats := writer.Stats(); stats.Pending != 1 || stats.Active == nil || stats.Active.Operation != "primary_write" || stats.Active.Timeframe == "" || stats.Active.StartedAtMS <= 0 {
 		t.Fatalf("expected one pending final while disk is blocked: %+v", stats)
 	}
 
@@ -274,14 +274,14 @@ func TestIndependentAdmissionQueueFullRejectsBeforeDurableAppend(t *testing.T) {
 		<-done
 		t.Fatal("independent admission waited on stalled primary queue")
 	}
-	if inbox.Pending() != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError == "" {
+	if inbox.Pending() != 1 || writer.Stats().Enqueued != 1 || writer.Stats().LastError == "" || writer.Stats().AdmissionRejected != 1 {
 		t.Fatalf("unadmitted bar entered durable queue: %+v", writer.Stats())
 	}
 	<-writer.queue
 	if err := writer.AppendBar(next); err != nil {
 		t.Fatal("queue did not resume after capacity became available", err)
 	}
-	if inbox.Pending() != 2 || writer.Stats().LastError != "" {
+	if inbox.Pending() != 2 || writer.Stats().LastError != "" || writer.Stats().AdmissionRejected != 1 {
 		t.Fatal("successful retry did not restore admission")
 	}
 }
