@@ -81,17 +81,17 @@ func (r *rollupEngine) Apply(oneMinute domain.Bar, timeframe string) ([]domain.B
 		r.states[key] = state
 	}
 
+	if previous, exists := state.minutes[oneMinute.OpenTime.UnixMilli()]; exists &&
+		!newerMinute(previous, oneMinute) && state.terminalFinalEmitted {
+		return updates, nil
+	}
 	state.applyMinute(oneMinute)
 	forming := aggregateRollup(state, timeframe, r.version)
-	// Session bounds are only needed for a complete, finalized source.
-	// Preserve exchange-close finalization without calendar work on forming updates.
-	forming.Final = false
-	if oneMinute.Final && completeRollup(state) {
-		_, sessionClose := r.policy.InstrumentSessionBounds(oneMinute.InstrumentID, oneMinute.OpenTime)
-		if !oneMinute.CloseTime.Before(sessionClose) {
-			forming.Final = true
-			state.terminalFinalEmitted = true
-		}
+	// Finalize on complete children rather than waiting for the next
+	// minute or the session close. Incomplete buckets remain forming.
+	forming.Final = oneMinute.Final && completeRollup(state)
+	if forming.Final {
+		state.terminalFinalEmitted = true
 	}
 	updates = append(updates, forming)
 	return updates, nil

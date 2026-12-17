@@ -68,15 +68,12 @@ func TestIncrementalRollupReplacesFormingVolumeWithoutDoubleCount(t *testing.T) 
 	}
 
 	second.Final = true
-	if _, err := engine.Apply(second, "2m"); err != nil {
-		t.Fatal(err)
-	}
-	updates, err = engine.Apply(rollupMinute(base.Add(2*time.Minute), 103, 103, 103, 103, 1, 4, false), "2m")
+	updates, err = engine.Apply(second, "2m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(updates) != 2 {
-		t.Fatalf("expected finalized prior rollup plus new forming bar, got %+v", updates)
+	if len(updates) != 1 {
+		t.Fatalf("expected immediate final rollup, got %+v", updates)
 	}
 	final := updates[0]
 	if !final.Final || final.Volume != 30 || final.Open != 100 || final.High != 104 || final.Low != 98 || final.Close != 103 {
@@ -84,6 +81,14 @@ func TestIncrementalRollupReplacesFormingVolumeWithoutDoubleCount(t *testing.T) 
 	}
 	if final.CandleEngineVersion != "candle-rollup-v2-incremental" {
 		t.Fatalf("unexpected rollup version: %q", final.CandleEngineVersion)
+	}
+	updates, err = engine.Apply(second, "2m")
+	if err != nil || len(updates) != 0 {
+		t.Fatalf("duplicate final: %+v %v", updates, err)
+	}
+	updates, err = engine.Apply(rollupMinute(base.Add(2*time.Minute), 103, 103, 103, 103, 1, 4, false), "2m")
+	if err != nil || len(updates) != 1 || updates[0].Final {
+		t.Fatalf("next bucket must not repeat final: %+v %v", updates, err)
 	}
 }
 

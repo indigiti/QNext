@@ -549,3 +549,22 @@ func TestCanonicalSecondRollupsAddHiddenSource(t *testing.T) {
 		t.Fatal("missing hidden canonical source or duplicated derived lane")
 	}
 }
+
+func TestClockFinalizesCompleteMinuteWithoutNextTick(t *testing.T) {
+	store := history.New(t.TempDir())
+	pipe, err := New(candle.New("candle-v3"), syncHistoryWriter{store: store}, []string{"1s", "5s", "15s", "1m", "2m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 9, 24, 3, 45, 0, 0, time.UTC)
+	applyFiveSecondSeries(t, pipe, start, 24, 25100)
+	if _, err := pipe.AdvanceClock(start.Add(2*time.Minute), func(string, domain.Tick, time.Time) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	for tf, count := range map[string]int{"5s": 24, "15s": 8, "1m": 2, "2m": 1} {
+		bars, err := store.LoadDay("NSE:NIFTY50", tf, start)
+		if err != nil || len(bars) != count || !bars[len(bars)-1].Final || !bars[len(bars)-1].CloseTime.Equal(start.Add(2*time.Minute)) {
+			t.Fatalf("%s: expected %d complete finals, got %+v %v", tf, count, bars, err)
+		}
+	}
+}

@@ -79,6 +79,9 @@ func (r *subminuteRollupEngine) Apply(source domain.Bar, timeframe string) ([]do
 
 	childKey := source.OpenTime.UnixMilli()
 	previous, exists := state.children[childKey]
+	if exists && !newerFiveSecond(previous, source) && state.terminalFinalEmitted {
+		return updates, nil
+	}
 	if !exists || newerFiveSecond(previous, source) {
 		if exists && previous.Final {
 			state.finals--
@@ -90,15 +93,11 @@ func (r *subminuteRollupEngine) Apply(source domain.Bar, timeframe string) ([]do
 	}
 	forming := aggregateSubminute(state, timeframe)
 	if forming.InstrumentID != "" {
-		// At session close there may be no next 5s tick to trigger rollover.
-		// Consult the same session policy only for a complete final bucket.
-		forming.Final = false
-		if source.Final && subminuteComplete(state) {
-			_, sessionClose := r.policy.InstrumentSessionBounds(source.InstrumentID, source.OpenTime)
-			if state.close.Equal(sessionClose) {
-				forming.Final = true
-				state.terminalFinalEmitted = true
-			}
+		// A complete set of finalized children is sufficient at every
+		// bucket boundary, even if no next tick arrives.
+		forming.Final = source.Final && subminuteComplete(state)
+		if forming.Final {
+			state.terminalFinalEmitted = true
 		}
 		updates = append(updates, forming)
 	}
