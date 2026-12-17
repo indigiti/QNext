@@ -476,7 +476,15 @@ func TestHistoricalDependencySourceProtectedAfterOmissionDisabled(t *testing.T) 
 	if err := os.WriteFile(path+".ref", append(append(append(header, '\n'), line...), '\n'), 0640); err != nil {
 		t.Fatal(err)
 	}
+	// A copied or restored storage root may lack the original activation
+	// marker. Existing dependency evidence must still protect revisions.
+	if err := os.Remove(filepath.Join(config, "canonical-candles-permanent")); err != nil {
+		t.Fatal(err)
+	}
 	store = New(store.root)
+	if store.permanentHistory {
+		t.Fatal("fixture unexpectedly has permanent history enabled")
+	}
 	store.cache.now = func() time.Time { return day.AddDate(0, 0, 1) }
 	bad := source[0]
 	bad.Volume++

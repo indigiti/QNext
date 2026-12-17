@@ -363,7 +363,10 @@ func (s *Store) readDependencyRevisionSetLocked(path, id, tf string, wanted map[
 // revisions reconstructible; a correction must use a higher revision.
 func (s *Store) protectExistingDependencySourceLocked(path string, bars []domain.Bar) error {
 	first := bars[0]
-	if !s.permanentHistory || (first.Timeframe != "5s" && first.Timeframe != "1m") || s.omissionScoped(first) {
+	// A restored storage copy can contain references even if its permanent
+	// history marker is absent. Existing proofs, not the current activation
+	// policy, determine whether a source revision must remain immutable.
+	if (first.Timeframe != "5s" && first.Timeframe != "1m") || s.omissionScoped(first) {
 		return nil
 	}
 	targets := []string{"10s", "15s", "30s", "45s"}

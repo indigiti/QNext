@@ -1144,7 +1144,7 @@ def restore_day(root, relative, h):
             try:
                 with os.fdopen(fd, "wb") as output:
                     with gzip.GzipFile(fileobj=packed) as decoded:
-                        base_sha, base_size = bounded_digest(decoded, output)
+                        base_sha, base_size = bounded_digest(decoded, output, limit=MAX_BYTES)
                     if os.path.lexists(local_gzip):
                         # A crash after publishing a reference but before unlink
                         # can leave the original gzip. Accept only exact content.
@@ -1169,7 +1169,11 @@ def restore_day(root, relative, h):
                                 remaining -= len(chunk)
                             if remaining or prefix.hexdigest() != base_sha:
                                 overlay.seek(0)
-                            h["digest"](overlay, output)
+                            # Bound the complete restored partition, not
+                            # only the archive. A large correction overlay
+                            # must not publish unreadable history or remove
+                            # the only active recovery reference.
+                            bounded_digest(overlay, output, limit=MAX_BYTES - base_size)
                             h["stable"](source, overlay, overlay_info)
                     output.flush()
                     os.fchmod(output.fileno(), 0o640)

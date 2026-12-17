@@ -182,6 +182,31 @@ managed_storage_profile_identity
                 self.assertFalse(reference.exists())
                 self.assertTrue(archive.exists())
 
+    def test_restore_combined_partition_bound_preserves_reference_and_overlay(self):
+        (self.root / "config/candle-retirement-enabled").write_text(retirement.CONFIRM)
+        archive = self.root / "backup.gz"
+        with patch.object(retirement, "certify", return_value=self.audit):
+            with patch.object(retirement, "backup_path", return_value=archive):
+                report = retirement.sweep(self.root, "fixture", self.now, "", self.h)
+                self.assertEqual(report["state"], "RETIRED_WITH_VERIFIED_BACKUP")
+                reference = Path(str(self.source) + ".ref")
+                proof = reference.read_bytes()
+                backup = archive.read_bytes()
+                overlay = b'{"correction":1}\n'
+                self.source.write_bytes(overlay)
+                with patch.object(retirement, "MAX_BYTES", len(self.raw) + len(overlay) - 1):
+                    with self.assertRaisesRegex(ValueError, "partition exceeds bound"):
+                        retirement.restore_day(self.root, str(self.source.relative_to(self.root)), self.h)
+                self.assertEqual(self.source.read_bytes(), overlay)
+                self.assertEqual(reference.read_bytes(), proof)
+                self.assertEqual(archive.read_bytes(), backup)
+                # Exact-bound retry must succeed without duplicating the base.
+                with patch.object(retirement, "MAX_BYTES", len(self.raw) + len(overlay)):
+                    restored = retirement.restore_day(self.root, str(self.source.relative_to(self.root)), self.h)
+                self.assertEqual(restored["state"], "RESTORED")
+                self.assertEqual(self.source.read_bytes(), self.raw + overlay)
+                self.assertFalse(reference.exists())
+
     def test_optional_dependencies_preserve_reference_budget_and_restore(self):
         (self.root / "config/candle-retirement-enabled").write_text(retirement.CONFIRM)
         archive = self.root / "backup.gz"
