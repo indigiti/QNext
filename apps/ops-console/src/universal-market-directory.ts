@@ -103,7 +103,7 @@ function renderDirectory(): void {
   const visible = filterRows(rows[tab], '', 'All', includeCandidates);
   const families = ['All', ...Array.from(new Set(visible.map(row => row.family))).sort()];
   if (!families.includes(family)) family = 'All';
-  category.replaceChildren(...families.map(value => new Option(value, value)));
+  if (category.options.length !== families.length || families.some((value, i) => category.options[i]?.value !== value)) category.replaceChildren(...families.map(value => new Option(value, value)));
   category.value = family;
   const matched = filterRows(visible, search, family);
   page = Math.min(page, Math.max(0, Math.ceil(matched.length / PAGE_SIZE) - 1));

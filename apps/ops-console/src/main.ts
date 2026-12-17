@@ -107,7 +107,7 @@ root.innerHTML = `
 <p id="recycle-dispatch-status" class="muted"></p>
 <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
 </div>
-<details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
+<details class="storage-advanced" id="storage-candle-details"><summary>Inspect history by date and symbol</summary>
 <div class="card-head storage-days-heading">
 <div>
 <p class="eyebrow">History inventory</p>
@@ -173,8 +173,8 @@ root.innerHTML = `
 <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
 <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
 <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-<label>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
-<label>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
+<label hidden>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
+<label hidden>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
 <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
 <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
 </div>
@@ -603,7 +603,9 @@ function renderStatus(status: OpsStatus) {
   const directMode = status.release.mode === 'direct';
 
   const priorRelease = select.value;
-  select.replaceChildren(...status.release.available.map(version => new Option(version, version)));
+  if (select.options.length !== status.release.available.length || status.release.available.some((version, i) => select.options[i]?.value !== version)) {
+    select.replaceChildren(...status.release.available.map(version => new Option(version, version)));
+  }
   select.value = status.release.available.includes(priorRelease) ? priorRelease : status.release.current ?? '';
   const releaseBlocked = directMode || !status.host.processControl || !status.host.helperAvailable;
   select.disabled = releaseBlocked || status.release.available.length === 0;
@@ -1051,7 +1053,7 @@ document.querySelector('#refresh-storage')!.addEventListener('click', () => {
   void loadStorageReceipt();
   void loadStorageHealth();
   void loadStoragePolicy();
-  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')) {
+  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) {
     void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 });
@@ -2512,7 +2514,7 @@ function refreshStorageOnEntry(): void {
     void loadStorageReceipt();
     void loadStorageHealth();
     void loadStoragePolicy();
-    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
@@ -2531,8 +2533,8 @@ function loadSelectedView(): void {
   const jobs: Promise<unknown>[] = [];
   if (view === 'routing') jobs.push(loadConfig());
   if (view === 'sessions') jobs.push(loadSessionPolicy());
-  if (view === 'market') jobs.push(loadActiveMarkets(), probeBrowserStream());
-  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes(), loadHistoricalRepairStatus());
+  if (view === 'market') jobs.push(loadActiveMarkets());
+  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes());
   if (view === 'settings') jobs.push(loadChartTimeframes());
   if (view === 'indicators') jobs.push(loadCustomIndicators());
   if (view === 'diagnostics' || view === 'releases') jobs.push(refresh());
@@ -2552,7 +2554,7 @@ pollPage('storage', 15000, async () => {
   await loadStorageReceipt();
   const receipt = latestStorageReceipt?.manual_remove;
   if (previous?.deleted_files !== receipt?.deleted_files || previous?.state !== receipt?.state) {
-    await Promise.all([loadStorageDays(latestStorageInventory?.symbol ?? undefined), loadStorageHealth()]);
+    await Promise.all([document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open ? loadStorageDays(latestStorageInventory?.symbol ?? undefined) : Promise.resolve(), loadStorageHealth()]);
   }
 });
 let marketOverviewPending = false;
