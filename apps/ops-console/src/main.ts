@@ -2547,7 +2547,7 @@ pollPage('runtime', 5000, async () => {
   }
 });
 pollPage('storage', 15000, async () => {
-  if (storageMutationPending || !cleanupVisible()) return;
+  if (storageMutationPending || document.visibilityState !== 'visible' || document.body.dataset.opsView !== 'storage') return;
   const previous = latestStorageReceipt?.manual_remove;
   await loadStorageReceipt();
   const receipt = latestStorageReceipt?.manual_remove;

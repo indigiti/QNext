@@ -106,6 +106,15 @@ describe('QNeXT admin UX contract', () => {
     expect(indicatorPage).toContain("api.service('restart')");
   });
 
+  it('keeps core storage receipt polling independent of retired research cleanup', () => {
+    const storagePoll = indicatorPage.split("pollPage('storage', 15000")[1]?.split("pollPage('market'")[0] ?? '';
+    expect(storagePoll).toContain("document.visibilityState !== 'visible'");
+    expect(storagePoll).toContain("document.body.dataset.opsView !== 'storage'");
+    expect(storagePoll).toContain('storageMutationPending');
+    expect(storagePoll).toContain('await loadStorageReceipt()');
+    expect(indicatorPage).not.toContain('cleanupVisible(');
+  });
+
   it('defaults to Indian markets and loads other exchanges and detailed telemetry on selection', () => {
     const screens = readFileSync(new URL('../src/admin-screens.ts', import.meta.url), 'utf8');
     const observability = readFileSync(new URL('../src/observability.ts', import.meta.url), 'utf8');
