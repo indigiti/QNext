@@ -2,6 +2,7 @@ package upstox
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 )
@@ -101,5 +102,24 @@ func TestResearchPlanPromotesNextIndexExpiryAtCutoff(t *testing.T) {
 	// chain is incomplete.
 	if _, err := BuildResearchPlan(makeResearchContracts(underlying, expiries[:2], 24000, 50, 2), underlying, 24000, cutoff, 2, 1); err == nil {
 		t.Fatal("incomplete replacement expiry chain accepted")
+	}
+}
+
+func TestResearchATMCompletePairAndTieParity(t *testing.T) {
+	const expiry = "2026-12-24"
+	const underlying = "NSE_INDEX|Nifty 50"
+	contracts := makeResearchContracts(underlying, []string{expiry}, 24000, 50, 2)
+	contracts = append(contracts, OptionContract{Expiry: expiry, StrikePrice: 24025, InstrumentType: "CE"})
+	for _, spot := range []float64{23900, 23925, 24025, 24150} {
+		plan, err := BuildCurrentExpiryResearchPlan(contracts, underlying, spot, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), 2, 1)
+		atm, ok := ResearchATM(contracts, expiry, spot)
+		if err != nil || !ok || atm != plan.ATM {
+			t.Fatalf("ATM parity at %v: %v vs %v (%v)", spot, atm, plan.ATM, err)
+		}
+	}
+	for _, spot := range []float64{math.NaN(), math.Inf(1), 0} {
+		if _, ok := ResearchATM(contracts, expiry, spot); ok {
+			t.Fatal("invalid spot accepted")
+		}
 	}
 }

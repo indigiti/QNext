@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
 type admissionWatermark struct {
@@ -214,23 +215,7 @@ func (s *Store) commitAdmissionBar(bar domain.Bar, offlineLocked bool) error {
 // could lose the newly created directory entry. Sync every parent before
 // allowing the independent journal to remove its acknowledged record.
 func syncAdmissionPath(root, path string) error {
-	for {
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(file.Sync(), file.Close()); err != nil {
-			return err
-		}
-		if path == root {
-			return nil
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return errors.New("admission replay sync escaped storage root")
-		}
-		path = parent
-	}
+	return retention.SyncPath(root, path)
 }
 
 func admissionPartitionIdentity(path string) (derivedSourceIdentity, os.FileInfo, error) {

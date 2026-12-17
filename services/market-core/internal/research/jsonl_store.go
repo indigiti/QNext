@@ -117,7 +117,7 @@ func (s *JSONLStore) Append(relativePath string, payload []byte) error {
 	if err == nil && firstAppend {
 		// A file fsync does not make a newly created partition's directory
 		// entries durable. Do this once per open, before acknowledging data.
-		err = syncResearchParents(s.root, filepath.Dir(path))
+		err = retention.SyncPath(s.root, filepath.Dir(path))
 	}
 	if err != nil && !historical {
 		// Do not reuse a handle after an ambiguous or partial append. A
@@ -161,27 +161,6 @@ func appendResearchRecords(file *os.File, payload []byte) error {
 		return io.ErrShortWrite
 	}
 	return file.Sync()
-}
-
-func syncResearchParents(root, dir string) error {
-	root = filepath.Clean(root)
-	for {
-		file, err := os.Open(dir)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(file.Sync(), file.Close()); err != nil {
-			return err
-		}
-		if dir == root {
-			return nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return errors.New("research sync escaped storage root")
-		}
-		dir = parent
-	}
 }
 
 func (s *JSONLStore) Close() error {

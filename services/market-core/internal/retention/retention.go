@@ -3,6 +3,7 @@
 package retention
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -68,4 +69,28 @@ func LockClosed(root string, day, now time.Time) (func(), error) {
 		return func() {}, nil
 	}
 	return sharedLock(root)
+}
+
+// SyncPath persists a partition and its ancestor directory entries through
+// the storage root. A caller must already own the relevant writer lock.
+func SyncPath(root, path string) error {
+	root = filepath.Clean(root)
+	path = filepath.Clean(path)
+	for {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(file.Sync(), file.Close()); err != nil {
+			return err
+		}
+		if path == root {
+			return nil
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return errors.New("partition sync escaped storage root")
+		}
+		path = parent
+	}
 }
