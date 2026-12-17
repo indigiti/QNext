@@ -34,6 +34,7 @@ type SynPlusConfig struct {
 	OnSnapshot              func(SynPlusSnapshot)
 	OnSnapshotChecked       func(SynPlusSnapshot) error
 	OnChartError            func(error)
+	OnClockChecked          func(time.Time) error
 	TickFlow                bool
 	TickFlowStartAfter      time.Time
 	TickFlowInitialCount    int
@@ -113,7 +114,6 @@ type SynPlusCollector struct {
 	tickPlan      upstox.ResearchPlan
 	tickPending   []SynPlusSnapshot
 	tickLast      SynPlusSnapshot
-	tickCommitted SynPlusSnapshot
 	tickLastFrame int64
 	tickFailure   error
 	tickLate      uint64
@@ -271,13 +271,11 @@ func (c *SynPlusCollector) ResetLiveState() {
 	c.lastBucket = time.Time{}
 	c.lastSource = 0
 	c.tickPlan = upstox.ResearchPlan{}
-	// Uncommitted frames after a mailbox gap must not be published.
-	if c.tickFailure == nil {
-		c.tickCount -= len(c.tickPending)
-		c.tickLast = c.tickCommitted
+	// The accepted prefix precedes the mailbox gap. Commit it before
+	// resetting option state; never silently discard accepted prices.
+	if c.cfg.TickFlow && c.tickFailure == nil {
+		_ = c.flushTickFlow()
 	}
-	c.tickPending = c.tickPending[:0]
-	c.tickLastFrame = 0
 }
 
 func (c *SynPlusCollector) Close() error {

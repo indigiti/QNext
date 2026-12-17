@@ -82,7 +82,19 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 			return err
 		}
 	}
-	return c.flushTickFlow()
+	if err := c.flushTickFlow(); err != nil {
+		return err
+	}
+	if sample && c.cfg.OnClockChecked != nil && at.UnixMilli() > c.tickLastFrame {
+		// No queued frames remain. Seal only the event-time prefix; a
+		// later frame older than this boundary is counted as late.
+		if err := c.cfg.OnClockChecked(at); err != nil {
+			c.tickFailure = err
+			return err
+		}
+		c.tickLastFrame = at.UnixMilli()
+	}
+	return nil
 }
 
 func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
@@ -166,7 +178,6 @@ func (c *SynPlusCollector) flushTickFlow() error {
 			return err
 		}
 	}
-	c.tickCommitted = c.tickLast
 	c.tickPending = c.tickPending[:0]
 	return nil
 }

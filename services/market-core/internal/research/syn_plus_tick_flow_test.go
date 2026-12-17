@@ -84,8 +84,9 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	}
 }
 
-func TestTickFlowResetDiscardsUncommittedFrames(t *testing.T) {
-	collector, err := NewSynPlusCollector(t.TempDir(), SynPlusConfig{
+func TestTickFlowResetCommitsAcceptedPrefix(t *testing.T) {
+	root := t.TempDir()
+	collector, err := NewSynPlusCollector(root, SynPlusConfig{
 		InstrumentID:           "QNEXT:NIFTY-SYN+",
 		Version:                "fixture",
 		MinimumValidCandidates: 1,
@@ -108,5 +109,9 @@ func TestTickFlowResetDiscardsUncommittedFrames(t *testing.T) {
 	}
 	if collector.TickFlowStatus()["pending"] != 0 {
 		t.Fatal("reset retained uncommitted data")
+	}
+	bars, err := ReadSynPlusDay(root, "QNEXT:NIFTY-SYN+", at.Add(time.Second))
+	if err != nil || len(bars) != 1 || bars[0].Value != 25010 {
+		t.Fatalf("accepted prefix lost at reset: %+v %v", bars, err)
 	}
 }

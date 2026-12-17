@@ -140,6 +140,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		TickFlowStartAfter:      tickStart,
 		TickFlowInitialCount:    tickCount,
 		TickFlowInitialBytes:    tickBytes,
+		OnClockChecked: func(at time.Time) error {
+			return handler.AdvanceLocalSynPlusClock(instrumentID, at)
+		},
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {

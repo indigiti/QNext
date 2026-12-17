@@ -58,13 +58,19 @@ func (h *WebSocketHandler) RecoverCanonicalSynPlus(root, id string, store *histo
 	remember := func(bars []domain.Bar) { rememberPriceBars(replayed, bars) }
 	if !lastPriceAt.IsZero() {
 		_, end := engine.InstrumentSessionBounds(b.instrumentID, lastPriceAt)
-		if !through.Before(end) {
-			bars, err := canonical.AdvanceClock(end, func(string, domain.Tick, time.Time) bool { return false })
+		cutoff := end
+		if price.tickMode && through.Before(end) {
+			cutoff = through.UTC().Add(-500 * time.Millisecond).Truncate(time.Second)
+		}
+		if price.tickMode || !through.Before(end) {
+			bars, err := canonical.AdvanceClock(cutoff, func(string, domain.Tick, time.Time) bool { return false })
 			if err != nil {
 				return recoveryPreflight(err)
 			}
 			remember(bars)
-			lastClose = end
+			if !cutoff.Before(end) {
+				lastClose = end
+			}
 		}
 	}
 	// Check all existing intraday finals before performing any writes. A

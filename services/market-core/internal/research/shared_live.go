@@ -183,7 +183,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			if clocked, ok := sink.(interface {
 				AdvanceResearchClock(time.Time, bool) error
 			}); ok {
-				if err := clocked.AdvanceResearchClock(now, active && len(r.frames) == 0); err != nil {
+				if err := clocked.AdvanceResearchClock(now, len(r.frames) == 0); err != nil {
 					r.mark("SINK_FAILED")
 					return err
 				}

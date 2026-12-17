@@ -50,6 +50,7 @@ type priceReplay struct {
 	unchanged  bool
 	checkpoint []byte
 	used       bool
+	tickMode   bool
 }
 
 // Bind persisted recurrence state to an exact clean source revision. A
@@ -243,6 +244,7 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 			return priceReplay{}, errors.New("session calendar changed during SYN+ replay")
 		}
 		out.count = cursor.Count
+		out.tickMode = cursor.Last.TickOrdinal > 0
 		if prior != nil && cursor.Complete && cursor.Bytes == prior.Bytes && cursor.Digest == prior.Digest {
 			out.unchanged = true
 		}
