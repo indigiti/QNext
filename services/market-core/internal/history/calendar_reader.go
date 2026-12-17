@@ -106,7 +106,7 @@ func (r *DerivedReader) loadCalendarRange(id, target string, from, to time.Time)
 
 func (r *DerivedReader) reconstructCalendarBucket(id, target, calendarID string, loc *time.Location, open, closeAt time.Time, budget *int64) (domain.Bar, bool, error) {
 	windows, _, err := r.calendars.Windows(calendarID, open, closeAt, marketcalendar.SessionRegular)
-	if err != nil || len(windows) == 0 || len(windows) > 366 {
+	if err != nil || len(windows) == 0 || len(windows) > 8*366 {
 		return domain.Bar{}, false, err
 	}
 	var children []domain.Bar

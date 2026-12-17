@@ -1031,14 +1031,14 @@ final class OpsController
         return $this->okxFeedState(true);
     }
 
-    public function setOKXGold(bool $enabled, ?bool $record1s = null): array
+    public function setOKXGold(bool $enabled, ?bool $record1s = null, ?string $expectedVersion = null): array
     {
-        return $this->setOKXFeed(false, $enabled, $record1s);
+        return $this->setOKXFeed(false, $enabled, $record1s, $expectedVersion);
     }
 
-    public function setOKXSwap(bool $enabled, ?bool $record1s = null): array
+    public function setOKXSwap(bool $enabled, ?bool $record1s = null, ?string $expectedVersion = null): array
     {
-        return $this->setOKXFeed(true, $enabled, $record1s);
+        return $this->setOKXFeed(true, $enabled, $record1s, $expectedVersion);
     }
 
     private function okxFeedState(bool $swap): array
@@ -1080,14 +1080,15 @@ final class OpsController
         $instrument = is_array($instrument) ? $instrument : [];
         $lastMS = (int) ($instrument['last_event_time_ms'] ?? 0);
         $lastReceivedMS = (int) ($instrument['last_received_time_ms'] ?? 0);
-        $fresh = $running && $lastReceivedMS > 0 &&
-            (((int) floor(microtime(true) * 1000)) - $lastReceivedMS) <= 30000;
+        $ageMS = ((int) floor(microtime(true) * 1000)) - $lastReceivedMS;
+        $fresh = $running && $lastReceivedMS > 0 && $ageMS >= 0 && $ageMS <= 30000;
         $controlAvailable = $this->service->controlMode() !== 'setup';
         return [
             'supported' => $supported,
             'configured' => $desired,
             'running_enabled' => $running,
             'live' => $fresh,
+            'version' => hash('sha256', json_encode([$id, $desired, $record1s], JSON_THROW_ON_ERROR)),
             'record_1s_supported' => $record1sSupported,
             'record_1s' => $record1s,
             'running_record_1s' => $runningRecord1s,
@@ -1112,15 +1113,18 @@ final class OpsController
      * persisted in the private market config directory, then restarted using
      * the existing direct/cron supervisor. No broker secrets are modified.
      */
-    private function setOKXFeed(bool $swap, bool $enabled, ?bool $record1s): array
+    private function setOKXFeed(bool $swap, bool $enabled, ?bool $record1s, ?string $expectedVersion): array
     {
         $path = $swap ? $this->config->okxSwapConfigPath() : $this->config->okxGoldConfigPath();
-        return AtomicFile::withLock($path, fn (): array => $this->setOKXFeedLocked($swap, $enabled, $record1s, $path));
+        return AtomicFile::withLock($path, fn (): array => $this->setOKXFeedLocked($swap, $enabled, $record1s, $path, $expectedVersion));
     }
 
-    private function setOKXFeedLocked(bool $swap, bool $enabled, ?bool $record1s, string $path): array
+    private function setOKXFeedLocked(bool $swap, bool $enabled, ?bool $record1s, string $path, ?string $expectedVersion): array
     {
         $state = $this->okxFeedState($swap);
+        if ($expectedVersion !== null && !hash_equals($state['version'], $expectedVersion)) {
+            throw new RuntimeException('OKX configuration changed; reload before saving.');
+        }
         if (!$state['supported']) {
             throw new RuntimeException($swap ? 'OKX XAU-USDT-SWAP is unavailable in the running Market Core release; deploy the swap-enabled release first.' : 'OKX XAUUSD is not supported by the running Market Core release. Deploy PR #171 first.');
         }

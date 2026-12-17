@@ -457,7 +457,10 @@ try {
         if (array_key_exists('record_1s', $body) && !is_bool($body['record_1s'])) {
             respond(400, ['error' => 'record_1s must be a JSON boolean']);
         }
-        respond(200, $controller->setOKXGold($body['enabled'], $body['record_1s'] ?? null));
+        if (array_key_exists('expected_version', $body) && (!is_string($body['expected_version']) || !preg_match('/^[a-f0-9]{64}$/D', $body['expected_version']))) {
+            respond(400, ['error' => 'invalid expected_version']);
+        }
+        respond(200, $controller->setOKXGold($body['enabled'], $body['record_1s'] ?? null, $body['expected_version'] ?? null));
     }
     if ($method === 'GET' && $path === '/okx-xauusdt') {
         respond(200, $controller->okxSwapState());
@@ -470,7 +473,10 @@ try {
         if (array_key_exists('record_1s', $body) && !is_bool($body['record_1s'])) {
             respond(400, ['error' => 'record_1s must be a JSON boolean']);
         }
-        respond(200, $controller->setOKXSwap($body['enabled'], $body['record_1s'] ?? null));
+        if (array_key_exists('expected_version', $body) && (!is_string($body['expected_version']) || !preg_match('/^[a-f0-9]{64}$/D', $body['expected_version']))) {
+            respond(400, ['error' => 'invalid expected_version']);
+        }
+        respond(200, $controller->setOKXSwap($body['enabled'], $body['record_1s'] ?? null, $body['expected_version'] ?? null));
     }
     // Routes below this point inherit the existing admin token/session gate.
     // POST performs one rate-limited, read-only backend telemetry snapshot.

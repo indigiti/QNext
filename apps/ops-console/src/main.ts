@@ -869,11 +869,13 @@ async function probeBrowserStream() {
   });
 }
 
+const okxVersions: Partial<Record<'gold' | 'swap', string>> = {};
+
 async function loadOKXFeed(kind: 'gold' | 'swap'): Promise<void> {
   const checkbox = document.querySelector<HTMLInputElement>(`#okx-${kind}-enabled`)!;
   const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
   record.disabled = true;
-  const save = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
+  const save = document.querySelector<HTMLButtonElement>(`#save-okx-${kind}`)!;
   const label = document.querySelector<HTMLElement>(`#okx-${kind}-setting-label`)!;
   const status = document.querySelector<HTMLElement>(`#okx-${kind}-runtime-status`)!;
   const last = document.querySelector<HTMLElement>(`#okx-${kind}-last-trade`)!;
@@ -882,6 +884,7 @@ async function loadOKXFeed(kind: 'gold' | 'swap'): Promise<void> {
   save.disabled = true;
   try {
     const state = await (kind === 'gold' ? api.okxGold() : api.okxSwap());
+    okxVersions[kind] = state.version;
     checkbox.checked = state.configured;
     record.checked = state.record_1s === true;
     record.disabled = !(state.record_1s_supported && state.can_restart);
@@ -2328,7 +2331,7 @@ for (const kind of ['gold', 'swap'] as const) {
     checkbox.disabled = true;
     try {
       const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
-      const result = await (kind === 'gold' ? api.saveOKXGold(enabled, record.disabled ? undefined : record.checked) : api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked));
+      const result = await (kind === 'gold' ? api.saveOKXGold(enabled, record.disabled ? undefined : record.checked, okxVersions[kind]) : api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked, okxVersions[kind]));
       toast(result.changed
         ? `${name} saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
         : `${name} configuration is already up to date.`);
