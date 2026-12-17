@@ -86,6 +86,11 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	if !info.Mode().IsRegular() || info.Size() > MaxSynPlusReplayBytes {
 		return SynPlusReplayCursor{}, errors.New("SYN+ recovery journal exceeds bounded day size")
 	}
+	// Even a syntactically valid final JSON object is not a complete
+	// journal record without its delimiter. Reject before visiting data.
+	if err := checkResearchTail(file, info); err != nil {
+		return SynPlusReplayCursor{}, err
+	}
 	hash := sha256.New()
 	var offset int64
 	count := 0
@@ -110,12 +115,6 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	scanner := bufio.NewScanner(io.TeeReader(io.NewSectionReader(file, offset, info.Size()-offset), hash))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	complete := info.Size() > 0
-	if complete {
-		var tail [1]byte
-		if _, err := file.ReadAt(tail[:], info.Size()-1); err != nil || tail[0] != '\n' {
-			complete = false
-		}
-	}
 	for scanner.Scan() {
 		var snapshot SynPlusSnapshot
 		if err := json.Unmarshal(scanner.Bytes(), &snapshot); err != nil {
@@ -165,6 +164,10 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	}
 	if err := scanner.Err(); err != nil {
 		return SynPlusReplayCursor{}, err
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+		return SynPlusReplayCursor{}, errors.New("SYN+ recovery journal changed during replay")
 	}
 	return SynPlusReplayCursor{Bytes: info.Size(), Digest: hex.EncodeToString(hash.Sum(nil)),
 		Count: count, Last: last, Through: through.UTC(), Complete: complete}, nil
