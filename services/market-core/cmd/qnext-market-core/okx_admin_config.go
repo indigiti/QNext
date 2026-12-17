@@ -40,8 +40,8 @@ func okxMarketRecording(marketConfigPath, filename, envFlag string) (bool, bool,
 		return false, false, fmt.Errorf("read OKX gold admin config: %w", err)
 	}
 	var setting struct {
-		Enabled  *bool `json:"enabled"`
-		Record1s bool  `json:"record_1s,omitempty"`
+		Enabled  *bool           `json:"enabled"`
+		Record1s json.RawMessage `json:"record_1s,omitempty"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.DisallowUnknownFields()
@@ -55,5 +55,15 @@ func okxMarketRecording(marketConfigPath, filename, envFlag string) (bool, bool,
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		return false, false, errors.New("OKX gold config must contain exactly one JSON object")
 	}
-	return *setting.Enabled, setting.Record1s, nil
+	var record1s bool
+	if len(setting.Record1s) != 0 {
+		switch string(setting.Record1s) {
+		case "true":
+			record1s = true
+		case "false":
+		default:
+			return false, false, errors.New("OKX config requires boolean record_1s")
+		}
+	}
+	return *setting.Enabled, record1s, nil
 }

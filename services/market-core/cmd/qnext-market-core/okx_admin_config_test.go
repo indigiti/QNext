@@ -83,6 +83,7 @@ func TestOKXRecordingProfileIsIndependentAndDefaultsOff(t *testing.T) {
 		{`{"enabled":true}`, false, false},
 		{`{"enabled":true,"record_1s":true}`, true, false},
 		{`{"enabled":true,"record_1s":"true"}`, false, true},
+		{`{"enabled":true,"record_1s":null}`, false, true},
 	} {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "okx-xauusdt.json"), []byte(tc.raw), 0600); err != nil {
 			t.Fatal(err)

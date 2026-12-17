@@ -260,7 +260,7 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 	next.OpenTime = day.Add(4 * time.Minute)
 	next.CloseTime = next.OpenTime.Add(time.Minute)
 	out, err := roll.Apply(next, "2m")
-	if err != nil || len(out) != 2 || !out[0].Final || out[0].Quality != domain.QualityGood || out[0].Recovered {
+	if err != nil || len(out) != 1 || out[0].Final || !out[0].OpenTime.Equal(next.OpenTime) || out[0].Quality != domain.QualityGood || out[0].Recovered {
 		t.Fatalf("minute state retained earlier bucket: %+v %v", out, err)
 	}
 }
