@@ -151,9 +151,9 @@ func main() {
 		env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
 		strings.Join(candleTimeframes, ","),
 	)
-	hub := research.NewResearchStateHub(synPlus)
+	hub := research.NewChartResearchStateHub(synPlus)
 	if collector != nil {
-		hub = research.NewResearchStateHub(collector, synPlus)
+		hub = research.NewChartResearchStateHub(collector, synPlus)
 	}
 	if err := runner.Run(ctx, accessToken, market.Underlying.ProviderKey, hub); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("qnext-data-collector stopped: %v", err)

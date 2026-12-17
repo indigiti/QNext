@@ -3,6 +3,7 @@ package research
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -172,5 +173,29 @@ func TestResearchStateHubSpotOnlyDoesNotAllocateOptionUpdates(t *testing.T) {
 	if len(consumer.updates) != 1 || !consumer.updates[0].SpotUpdated ||
 		consumer.updates[0].Spot != 25010 || consumer.updates[0].Updates != nil {
 		t.Fatalf("unexpected spot-only update: %+v", consumer.updates)
+	}
+}
+
+func TestChartResearchHubPreservesUpdatesWithoutDuplicateState(t *testing.T) {
+	regularConsumer, leanConsumer := &recordingStateConsumer{}, &recordingStateConsumer{}
+	regular := NewResearchStateHub(regularConsumer)
+	lean := NewChartResearchStateHub(leanConsumer)
+	plan := testPlan()
+	addContractPair(&plan, "p", 25000, plan.CurrentExpiry)
+	at := time.Date(2026, 9, 28, 4, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		frame := testEnvelope(at.Add(time.Duration(i)*time.Second), 25010, 110, 100)
+		if err := regular.Observe(frame, plan); err != nil {
+			t.Fatal(err)
+		}
+		if err := lean.Observe(frame, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(regularConsumer.updates, leanConsumer.updates) {
+		t.Fatal("chart hub changed normalized input")
+	}
+	if lean.state != nil {
+		t.Fatal("chart hub retained unnecessary rich state")
 	}
 }

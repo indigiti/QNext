@@ -17,6 +17,9 @@ import (
 
 const ProviderName = "upstox"
 
+// Exchange-local session identity must not allocate a location or date string per tick.
+var volumeSessionLocation = time.FixedZone("IST", 5*60*60+30*60)
+
 type LTPC struct {
 	LTP float64 `json:"ltp"`
 	LTT string  `json:"ltt"`
@@ -109,7 +112,7 @@ type Normalizer struct {
 }
 
 type tradeVolumeState struct {
-	session        string
+	session        int
 	cumulativeVTT  int64
 	cumulativeSeen bool
 	lastTradeMS    int64
@@ -197,7 +200,11 @@ func (n *Normalizer) normalizeEnvelope(
 		return nil, errors.New("processed time precedes provider receive time")
 	}
 
-	keys := make([]string, 0, len(envelope.Feeds))
+	var smallKeys [16]string
+	keys := smallKeys[:0]
+	if len(envelope.Feeds) > len(smallKeys) && selected == nil {
+		keys = make([]string, 0, len(envelope.Feeds))
+	}
 	for key := range envelope.Feeds {
 		if selected == nil || selected(key) {
 			keys = append(keys, key)
@@ -308,7 +315,7 @@ func (n *Normalizer) normalizedQuantity(
 	cumulativeVTT := int64(cumulativeVolume)
 	hasVTT := cumulativeVTT > 0
 
-	session := marketTime.In(time.FixedZone("IST", 5*60*60+30*60)).Format("2006-01-02")
+	session := volumeSessionDay(marketTime)
 
 	n.volumeMu.Lock()
 	defer n.volumeMu.Unlock()
@@ -360,6 +367,11 @@ func (n *Normalizer) normalizedQuantity(
 	return ltq, nil
 }
 
+func volumeSessionDay(at time.Time) int {
+	year, month, day := at.In(volumeSessionLocation).Date()
+	return year*10000 + int(month)*100 + day
+}
+
 func (n *Normalizer) recordOptionPriceSource(source optionPriceSource) {
 	switch source {
 	case optionPriceMicroprice:
@@ -390,8 +402,13 @@ func normalizedPrice(assetClass string, feed Feed) (float64, optionPriceSource) 
 		return feed.LTPC.LTP, optionPriceLTP
 	}
 
-	state, ok := feed.ResearchState()
-	if ok && len(state.Depth) > 0 {
+	// The production pricing path reads only the first quote. Do not clone
+	// the full research state, depth, LTPC or Greeks for this calculation.
+	state := feed.FullFeed
+	if state == nil {
+		state = feed.FirstLevelWithGreeks
+	}
+	if state != nil && len(state.Depth) > 0 {
 		if price, ok := quoteMicroprice(state.Depth[0]); ok {
 			return price, optionPriceMicroprice
 		}

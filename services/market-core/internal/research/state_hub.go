@@ -47,6 +47,13 @@ func NewResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
 	}
 }
 
+// NewChartResearchStateHub fans out identical updates without retaining a
+// redundant rich snapshot. The production consumers already own their live
+// state and never use Snapshot; diagnostic/replay callers keep the old API.
+func NewChartResearchStateHub(consumers ...ResearchStateConsumer) *ResearchStateHub {
+	return &ResearchStateHub{consumers: append([]ResearchStateConsumer(nil), consumers...)}
+}
+
 // NewParallelResearchStateHub is restricted to independent consumers that
 // treat normalized updates as read-only and own distinct persistence paths.
 // It overlaps second-boundary durable writes without accepting unflushed
@@ -98,7 +105,9 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 			continue
 		}
 		entry := ResearchStateEntry{State: market, UpdatedAt: sourceTime}
-		h.state[providerKey] = entry
+		if h.state != nil {
+			h.state[providerKey] = entry
+		}
 		if update.Updates == nil {
 			update.Updates = make(map[string]ResearchStateEntry)
 		}

@@ -221,15 +221,15 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		reset := func() upstox.ResearchSink {
 			plus.ResetLiveState()
 			if options == nil {
-				return research.NewResearchStateHub(plus)
+				return research.NewChartResearchStateHub(plus)
 			}
 			if optionalLane != nil {
 				optionalLane.ResetLiveState()
 				// Mandatory pricing goes first; optional disk stalls never hold it.
-				return research.NewResearchStateHub(plus, optionalLane)
+				return research.NewChartResearchStateHub(plus, optionalLane)
 			}
 			options.ResetLiveState()
-			return research.NewResearchStateHub(options, plus)
+			return research.NewChartResearchStateHub(options, plus)
 		}
 		if err := worker.Run(ctx, upstox.OptionContractsClient{}, token, market.Underlying.ProviderKey, wing, fullWing, reset, func(err error) {
 			if optionalLane != nil {

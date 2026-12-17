@@ -378,3 +378,50 @@ func TestNormalizeRejectsUnknownProviderKey(t *testing.T) {
 		t.Fatal("expected unknown provider key to fail")
 	}
 }
+
+func TestVolumeSessionDayMatchesExchangeDate(t *testing.T) {
+	for _, at := range []time.Time{
+		time.Date(2026, 12, 31, 18, 29, 59, 999000000, time.UTC),
+		time.Date(2026, 12, 31, 18, 30, 0, 0, time.UTC),
+		time.Date(2028, 2, 29, 18, 30, 0, 0, time.UTC),
+	} {
+		want, err := strconv.Atoi(at.In(time.FixedZone("IST", 19800)).Format("20060102"))
+		if err != nil || volumeSessionDay(at) != want {
+			t.Fatalf("session day for %v: got %d want %d", at, volumeSessionDay(at), want)
+		}
+	}
+}
+
+func TestReadOnlyOptionPriceParityAndAllocations(t *testing.T) {
+	for _, feed := range []Feed{
+		{LTPC: &LTPC{LTP: 100}, FullFeed: &MarketState{Depth: []Quote{{BidP: 99, AskP: 101, BidQ: 5, AskQ: 10}}}},
+		{LTPC: &LTPC{LTP: 100}, FirstLevelWithGreeks: &MarketState{Depth: []Quote{{BidP: 98, AskP: 104}}}},
+		{LTPC: &LTPC{LTP: 100}, FullFeed: &MarketState{}, FirstLevelWithGreeks: &MarketState{Depth: []Quote{{BidP: 98, AskP: 104}}}},
+		{LTPC: &LTPC{LTP: 100}},
+	} {
+		want, source := feed.LTPC.LTP, optionPriceLTP
+		if state, ok := feed.ResearchState(); ok && len(state.Depth) > 0 {
+			if value, valid := quoteMicroprice(state.Depth[0]); valid {
+				want, source = value, optionPriceMicroprice
+			} else if value, valid := quoteMidpoint(state.Depth[0]); valid {
+				want, source = value, optionPriceMidpoint
+			}
+		}
+		if got, gotSource := normalizedPrice("OPTION", feed); got != want || gotSource != source {
+			t.Fatalf("price/source = %v/%v want %v/%v", got, gotSource, want, source)
+		}
+		if allocs := testing.AllocsPerRun(100, func() { _, _ = normalizedPrice("OPTION", feed) }); allocs != 0 {
+			t.Fatalf("read-only option price allocated %v times", allocs)
+		}
+	}
+}
+
+func BenchmarkReadOnlyOptionPrice(b *testing.B) {
+	feed := Feed{LTPC: &LTPC{LTP: 100}, FullFeed: &MarketState{Depth: []Quote{{BidP: 99, AskP: 101, BidQ: 5, AskQ: 10}}}}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if price, source := normalizedPrice("OPTION", feed); price <= 0 || source != optionPriceMicroprice {
+			b.Fatal("invalid price")
+		}
+	}
+}
