@@ -6,7 +6,8 @@ it('uses shared adapter evidence without fetching the two legacy controls', asyn
   const api = {
     feedStatus:vi.fn(async()=>({ok:true,body:{direct_feeds:{feeds:[
       {spec:{adapter:'okx-xperp',instrument_id:'OKX:XAUUSD-XPERP',enabled:false},active:false},
-      {spec:{adapter:'okx-linear-swap',instrument_id:'OKX:XAU-USDT-SWAP',enabled:false},active:false},
+      {spec:{adapter:'okx-linear-swap',instrument_id:'OKX:XAU-USDT-SWAP',enabled:true,record_1s:true},active:true,
+        canonical_recording_timeframes:['1s','5s','1m'],history_timeframes:['1m']},
     ]}}})),
     activeMarkets:vi.fn(async()=>({available:['NIFTY'],active:[]})),
     directFeeds:vi.fn(async()=>({version:'v',max_feeds:8,activation:'restart_required',feeds:[]})),
@@ -14,7 +15,13 @@ it('uses shared adapter evidence without fetching the two legacy controls', asyn
     okxGold:vi.fn(async()=>({supported:true})),
     okxSwap:vi.fn(async()=>({supported:true})),
   };
-  const snapshot=await loadDirectorySnapshot(api as unknown as Source,async()=>[],false);
+  const snapshot=await loadDirectorySnapshot(api as unknown as Source,async()=>[
+    {instrument_id:'OKX:XAU-USDT-SWAP',exchange:'OKX'},
+    {instrument_id:'OKX:XAUUSD-XPERP',exchange:'OKX'},
+  ],false);
+  expect(snapshot.rows.symbols.find(x=>x.name==='OKX:XAU-USDT-SWAP')?.detail)
+    .toContain('Prepared recording 1s/5s/1m · REST repair 1m');
+  expect(snapshot.rows.symbols.find(x=>x.name==='OKX:XAUUSD-XPERP')?.detail).toContain('Not prepared');
   expect(api.okxGold).not.toHaveBeenCalled();
   expect(api.okxSwap).not.toHaveBeenCalled();
   expect(api.minuteWatchlist).not.toHaveBeenCalled();

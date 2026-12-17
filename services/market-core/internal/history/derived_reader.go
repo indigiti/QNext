@@ -649,12 +649,10 @@ func (r *DerivedReader) expireSource(now time.Time) {
 }
 
 func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, current bool, info derivedSourceIdentity) ([]domain.Bar, error) {
-	// Only durable current-day sources may be shared by file identity.
-	// Legacy optimistic cache data can contain uncommitted corrections.
+	// Both source and target caches are keyed by durable file identity.
+	// Never populate either from optimistic accepted-but-unwritten finals,
+	// including legacy minute lanes before canonical cutover.
 	current = current || r.store.isCurrentDay(day)
-	if current && tf != "5s" && !r.requiresDurableSource(id, day) {
-		return r.loadBoundedSource(id, tf, day)
-	}
 	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02"), current: current}
 	path := r.store.dayPath(id, tf, day)
 	now := time.Now()
@@ -686,8 +684,8 @@ func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, curren
 	return bars, nil
 }
 
-// Preserve current-day cache semantics but bound any new disk hydration,
-// including the combined decoded gzip base and plain correction overlay.
+// Read only durable canonical source history, including current-day minute
+// lanes. Bound the combined decoded gzip base and plain correction overlay.
 // The closed-partition lock remains shared with the retirement worker.
 func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domain.Bar, error) {
 	unlock, err := retention.LockClosed(r.store.root, day.UTC().Truncate(24*time.Hour), time.Now())
@@ -696,16 +694,5 @@ func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domai
 	}
 	defer unlock()
 	budget := int64(derivedMaxSourceBytes)
-	// Certified partial targets and permanent history require durable source
-	// authority. The optimistic current-day cache may contain a queued
-	// correction not represented by the physical source fingerprint.
-	if tf == "5s" || r.requiresDurableSource(id, day) {
-		return r.store.loadDayDisk(id, tf, day, &budget)
-	}
-	return r.store.loadDay(id, tf, day, true, &budget)
-}
-
-func (r *DerivedReader) requiresDurableSource(id string, day time.Time) bool {
-	return r.store.permanentHistory || r.indianPartial(id, day) ||
-		(r.utcIDs[id] && !r.utcPartialFrom.IsZero() && !day.Before(r.utcPartialFrom))
+	return r.store.loadDayDisk(id, tf, day, &budget)
 }

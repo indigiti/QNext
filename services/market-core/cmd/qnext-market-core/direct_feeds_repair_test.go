@@ -188,8 +188,9 @@ func TestDirectDiscoveryDoesNotSerializeIndependentMarkets(t *testing.T) {
 				AssetClass: "FUTURES", Exchange: "TEST", Currency: "USD", Timezone: "UTC",
 				CalendarID: "OKX_CRYPTO_24_7", DataMode: "stream", Visible: true},
 			Provider: "fixture", Key: "shared-key",
-			History: func(context.Context, string, time.Time, time.Time) ([]domain.Bar, error) { return nil, nil },
-			Run:     func(context.Context, func(domain.Tick) error, func(context.Context) error) error { return nil },
+			HistoryTimeframes: []string{"1m"},
+			History:           func(context.Context, string, time.Time, time.Time) ([]domain.Bar, error) { return nil, nil },
+			Run:               func(context.Context, func(domain.Tick) error, func(context.Context) error) error { return nil },
 		}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -198,11 +199,17 @@ func TestDirectDiscoveryDoesNotSerializeIndependentMarkets(t *testing.T) {
 	defer cancel()
 	symbols := symbol.NewRegistry()
 	states := prepareDirectFeeds(ctx, reg, symbols, marketcalendar.DefaultRegistry(), []directfeed.Spec{
-		{Adapter: "fixture", InstrumentID: "TEST:A", Enabled: true},
+		{Adapter: "fixture", InstrumentID: "TEST:A", Enabled: true, Record1s: true},
 		{Adapter: "fixture", InstrumentID: "TEST:B", Enabled: true},
 	})
 	if !states[0].Active || states[1].Active || states[1].Error == "" || len(symbols.ListVisible()) != 1 {
 		t.Fatalf("discovery or deterministic collision failed: %+v", states)
+	}
+	frames := states[0].CanonicalRecordingTimeframes
+	if len(frames) != 3 || frames[0] != "1s" || frames[1] != "5s" || frames[2] != "1m" ||
+		len(states[0].HistoryTimeframes) != 1 || states[0].HistoryTimeframes[0] != "1m" ||
+		len(states[1].CanonicalRecordingTimeframes) != 0 {
+		t.Fatalf("recording plan confused with REST repair or unavailable binding: %+v", states)
 	}
 }
 

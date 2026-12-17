@@ -247,7 +247,7 @@ export interface NSEMinuteFeedSnapshot {
 }
 
 export interface FeedStatusBody {
-  direct_feeds?: { feeds?: { spec: { adapter: string; instrument_id: string; enabled: boolean }; active: boolean; error?: string; provider?: string; exchange?: string; history_timeframes?: string[] }[] };
+  direct_feeds?: { feeds?: { spec: { adapter: string; instrument_id: string; enabled: boolean; record_1s?: boolean }; active: boolean; error?: string; provider?: string; exchange?: string; history_timeframes?: string[]; canonical_recording_timeframes?: string[] }[] };
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
   option_recording?: 'off' | '15s' | '1s+15s';
   raw_capture_configured?: boolean;

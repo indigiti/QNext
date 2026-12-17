@@ -21,13 +21,14 @@ import (
 )
 
 type directFeedState struct {
-	Spec              directfeed.Spec    `json:"spec"`
-	Active            bool               `json:"active"`
-	Error             string             `json:"error,omitempty"`
-	Provider          string             `json:"provider,omitempty"`
-	Exchange          string             `json:"exchange,omitempty"`
-	HistoryTimeframes []string           `json:"history_timeframes,omitempty"`
-	Binding           directfeed.Binding `json:"-"`
+	Spec                         directfeed.Spec    `json:"spec"`
+	Active                       bool               `json:"active"`
+	Error                        string             `json:"error,omitempty"`
+	Provider                     string             `json:"provider,omitempty"`
+	Exchange                     string             `json:"exchange,omitempty"`
+	HistoryTimeframes            []string           `json:"history_timeframes,omitempty"`
+	CanonicalRecordingTimeframes []string           `json:"canonical_recording_timeframes,omitempty"`
+	Binding                      directfeed.Binding `json:"-"`
 }
 
 func prepareDirectFeeds(ctx context.Context, adapters *directfeed.Registry, symbols *symbol.Registry, calendars *marketcalendar.Registry, specs []directfeed.Spec) []directFeedState {
@@ -85,6 +86,12 @@ func prepareDirectFeeds(ctx context.Context, adapters *directfeed.Registry, symb
 		state.Active = true
 		state.Provider = binding.Provider
 		state.Exchange = binding.Instrument.Exchange
+		// Prepared streaming lanes are independent of REST repair support.
+		// This is a recording plan, not evidence of received/durable candles.
+		state.CanonicalRecordingTimeframes = []string{"5s", "1m"}
+		if state.Spec.Record1s {
+			state.CanonicalRecordingTimeframes = []string{"1s", "5s", "1m"}
+		}
 		for _, tf := range []string{"1s", "5s", "1m"} {
 			if binding.SupportsHistory(tf) {
 				state.HistoryTimeframes = append(state.HistoryTimeframes, tf)

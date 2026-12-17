@@ -684,6 +684,45 @@ func TestIndianPartialReconstructionUsesDurableSourceNotQueuedCorrection(t *test
 	}
 }
 
+func TestLegacyCurrentMinuteDerivedCacheUsesOnlyDurableRevisions(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	store.cache.now = func() time.Time { return day.Add(12 * time.Hour) }
+	derivedFixture(t, store, day, -1)
+	source, err := store.LoadDay(derivedFixtureID, "1m", day)
+	if err != nil || len(source) != 375 {
+		t.Fatal("source fixture", err)
+	}
+	correction := source[0]
+	correction.Revision++
+	correction.Volume += 100
+	correction.Corrected = true
+	store.observeBar(correction)
+	// No partial-target or permanent-history activation. A queued revision
+	// must not enter a derived cache keyed by unchanged physical identity.
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	for _, tf := range []string{"5m", "3m", "5m"} {
+		bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", tf, day, true)
+		want := float64(25)
+		if tf == "3m" {
+			want = 15
+		}
+		if err != nil || len(bars) == 0 || bars[0].Volume != want {
+			t.Fatalf("queued correction contaminated %s: %v", tf, err)
+		}
+	}
+	if stats := reader.Stats(); stats.SourceLoads != 1 || stats.SourceHits != 1 || stats.Hits != 1 {
+		t.Fatalf("durable source and target cache not shared: %+v", stats)
+	}
+	if err := store.AppendBar(correction); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := reader.loadDerivedDay(derivedFixtureID, "1m", "5m", day, true)
+	if err != nil || len(bars) != 75 || bars[0].Volume != 125 {
+		t.Fatalf("durable correction not reflected: %v", err)
+	}
+}
+
 func TestLiveDurableSourceSharedAcrossTargetsAndCorrections(t *testing.T) {
 	store := New(t.TempDir())
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)

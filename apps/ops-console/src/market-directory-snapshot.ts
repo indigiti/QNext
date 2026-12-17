@@ -73,6 +73,17 @@ export async function loadDirectorySnapshot(api: Pick<OpsAPI,'feedStatus'|'activ
       state: 'Registered',
       ...registeredSymbolRoute(symbol.instrument_id, symbol.exchange || symbol.instrument_id.split(':')[0], symbol.data_mode, directIDs),
     }));
+    // Runtime preparation and REST repair are separate from saved settings
+    // and from actual candle coverage. Older cores must remain unknown.
+    const prepared = new Map(specs.map(item => [item.spec.instrument_id, item]));
+    for (const row of rows.symbols) {
+      const item = prepared.get(row.name);
+      if (!item) continue;
+      row.detail += item.active
+        ? ' · Prepared recording ' + (item.canonical_recording_timeframes?.join('/') || 'unknown') +
+          ' · REST repair ' + (item.history_timeframes?.join('/') || 'unknown')
+        : ' · Not prepared';
+    }
     if (includeSettings) {
       rows.symbols = configuredSymbolRows(rows.symbols, direct.status === 'fulfilled' ? direct.value : undefined, minute.status === 'fulfilled' ? minute.value : undefined);
     }
