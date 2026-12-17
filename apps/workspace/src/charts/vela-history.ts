@@ -54,8 +54,9 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
       let continuationBudget = 0;
       let disposed = false;
       let pendingRange: { from: number; to: number } | undefined;
-      const marketKey = () => JSON.stringify([chart.market.symbol, chart.market.timeframe]);
-      let identity = marketKey();
+      let symbol = chart.market.symbol;
+      let timeframe = chart.market.timeframe;
+      const sameMarket = () => symbol === chart.market.symbol && timeframe === chart.market.timeframe;
       const cancelTimer = () => {
         const timer = timers.get(chart);
         if (timer) clearTimeout(timer);
@@ -77,12 +78,12 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
         return oldest;
       };
       const scheduleExtension = () => {
-        if (disposed || identity !== marketKey() || inFlight || Date.now() < retryAt ||
+        if (disposed || !sameMarket() || inFlight || Date.now() < retryAt ||
             chart.replay?.state?.active || timers.has(chart)) return;
         const requestedGeneration = generation;
         timers.set(chart, setTimeout(() => {
           timers.delete(chart);
-          if (disposed || requestedGeneration !== generation || identity !== marketKey() ||
+          if (disposed || requestedGeneration !== generation || !sameMarket() ||
               inFlight || Date.now() < retryAt || chart.replay?.state?.active) return;
           if (!nearEdge(pendingRange, refreshEdge())) return;
           const requested = Math.max(depth, chart.market.bars ?? VELA_INITIAL_HISTORY);
@@ -96,11 +97,11 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
           void chart.setMarket({ bars: target }).then(async () => {
             await chart.historyComplete?.();
             if (disposed || requestedGeneration !== generation || serial !== requestSerial ||
-                identity !== marketKey()) return;
+                !sameMarket()) return;
             if (inFlight) deferRetry(5_000);
           }).catch((error) => {
             if (disposed || requestedGeneration !== generation || serial !== requestSerial ||
-                identity !== marketKey()) return;
+                !sameMarket()) return;
             continuationBudget = 0;
             deferRetry(5_000);
             console.warn('QNext Vela historical pan load failed', error);
@@ -110,7 +111,7 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
 
       const disposers = [
         chart.on('history:complete', (event) => {
-          if (identity !== marketKey()) return;
+          if (!sameMarket()) return;
           const previousOldest = oldest;
           const wasInFlight = inFlight;
           oldest = Number.isFinite(event.oldestTime) && event.oldestTime > 0
@@ -136,7 +137,8 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
           generation++;
           requestSerial++;
           continuationBudget = 0;
-          identity = marketKey();
+          symbol = chart.market.symbol;
+          timeframe = chart.market.timeframe;
           oldest = loadedEdge();
           lastFrom = chart.getVisibleRange?.()?.from;
           depth = chart.market.bars ?? VELA_INITIAL_HISTORY;
@@ -152,7 +154,7 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
           lastFrom = range.from;
           refreshEdge();
           pendingRange = range;
-          if (disposed || identity !== marketKey() || inFlight || Date.now() < retryAt ||
+          if (disposed || !sameMarket() || inFlight || Date.now() < retryAt ||
               chart.replay?.state?.active || !shouldFetchOlderVela(range, previous, oldest) ||
               timers.has(chart)) return;
           continuationBudget = 1;

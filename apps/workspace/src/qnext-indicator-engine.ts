@@ -136,9 +136,10 @@ export class QNextIndicatorEngine implements ScriptingEngine {
         const bars = req.getBars?.() ?? req.bars;
         const revision = this.readHistoryRevision?.();
         const fencedTail = ordinaryTick && revision !== undefined && revision === observedHistory &&
-          !!rendered && rendered.times.length === bars.length && bars.length > 0 &&
+          !!rendered && rendered.times.length > 0 &&
+          (rendered.times.length === bars.length || rendered.times.length + 1 === bars.length) &&
           Object.is(rendered.times[0], bars[0]?.time) &&
-          Object.is(rendered.times.at(-1), bars.at(-1)?.time);
+          Object.is(rendered.times.at(-1), bars[rendered.times.length - 1]?.time);
         const result = calculator.calculate(bars, settings, fencedTail);
         observedHistory = revision;
         if (skipUnchanged && result === emitted) return;
@@ -492,9 +493,7 @@ export function createAdaptiveEmaCalculator() {
         settings.atrMultiplier === priorSettings.atrMultiplier;
       let start = 0;
       if (previous && sameMath) {
-        start = fencedTail && revisions.length === bars.length && bars.length > 0
-          ? (revisions.matchesAt(bars, bars.length - 1) ? bars.length : bars.length - 1)
-          : revisions.prefix(bars);
+        start = fencedTail ? revisions.fencedTailPrefix(bars) : revisions.prefix(bars);
         numericPrefix = start;
         if (start === bars.length && revisions.length === bars.length) {
           if (sameThresholds) {

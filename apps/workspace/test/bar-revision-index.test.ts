@@ -45,3 +45,18 @@ describe('exact bounded candle revisions', () => {
     expect(index.capacityBytes).toBe(0);
   });
 });
+
+it('uses the fenced append tail without scanning earlier bars and falls back for shifted windows', () => {
+  const make = (time: number) => ({time, open: 1, high: 2, low: 1, close: 2, volume: 3});
+  const bars = Array.from({length: 1000}, (_, i) => make(i + 1));
+  const index = new BarRevisionIndex(2000, true);
+  index.capture(bars);
+  const appended = [...bars, make(1001)];
+  expect(index.fencedTailPrefix(appended)).toBe(1000);
+  appended[999] = {...appended[999]!, volume: 4};
+  expect(index.fencedTailPrefix(appended)).toBe(999);
+  const shifted = appended.slice(1);
+  expect(index.fencedTailPrefix(shifted)).toBe(0);
+  index.capture(appended, 999);
+  expect(index.prefix(appended)).toBe(1001);
+});

@@ -451,3 +451,27 @@ it('uses live native capability and exact range tokens, revalidating historical 
     expect(handlers.onError).not.toHaveBeenCalled();
   } finally {active.stop();}
 });
+
+it('reuses the native immutable prefix on fenced append and retains prior model geometry', async () => {
+  let revision = 0;
+  const engine = new QNextIndicatorEngine(() => revision);
+  const prepared = await engine.prepare(JSON.stringify({schema:'QNEXT.INDICATOR/1',id:'adaptive-ema-qalg',name:'EMA',kind:'adaptive-ema-qalg',defaults:settings}), 'append-range');
+  const bars = Array.from({length:100},(_,i)=>({time:(i+1)*5000,open:100,high:102,low:98,close:100}));
+  const handlers = {onModel:vi.fn(),onError:vi.fn()};
+  const active = engine.execute({prepared,market:{symbol:'NIFTY',timeframe:'5s'},bars,getBars:()=>bars,mode:'live'},handlers);
+  try {
+    const before = handlers.onModel.mock.calls[0]![0];
+    bars[99]!.close = 101;
+    bars.push({...bars[99]!,time:505000});
+    active.notifyBars();
+    const after = handlers.onModel.mock.calls.at(-1)![0];
+    expect(after.series[0].points[98]).toBe(before.series[0].points[98]);
+    expect(before.series[0].points).toHaveLength(100);
+    expect(after.series[0].points.map((p:{value:number})=>p.value)).toEqual(calculateAdaptiveEma(bars,settings).ema);
+    bars[4]!.close=99;
+    revision++;
+    active.notifyBars();
+    expect(handlers.onModel.mock.calls.at(-1)![0].series[0].points.map((p:{value:number})=>p.value)).toEqual(calculateAdaptiveEma(bars,settings).ema);
+    expect(handlers.onError).not.toHaveBeenCalled();
+  } finally { active.stop(); }
+});
