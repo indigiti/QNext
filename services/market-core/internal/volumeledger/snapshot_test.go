@@ -3,6 +3,7 @@ package volumeledger
 import (
 	"bufio"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -40,5 +41,28 @@ func TestLedgerSnapshotExcludesSubsequentAppend(t *testing.T) {
 	entries, err := ledger.Read("target", at, at.Add(time.Minute))
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("new read should see both durable records: len=%d err=%v", len(entries), err)
+	}
+}
+
+func TestLedgerReadRejectsIncompleteTrailingRecord(t *testing.T) {
+	ledger := New(t.TempDir())
+	at := time.Unix(1700000000, 0).UTC()
+	source := domain.Tick{InstrumentID: "source", Provider: "upstox", EventTime: at, Quantity: 5}
+	routed := source
+	routed.InstrumentID = "target"
+	routed.Provider = "upstox-futures-proxy"
+	if err := ledger.Record(source, routed); err != nil {
+		t.Fatal(err)
+	}
+	path := ledger.path("target", at)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, info.Size()-1); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ledger.Read("target", at, at.Add(time.Minute)); err == nil || got != nil {
+		t.Fatalf("unterminated JSON accepted as complete record: %+v %v", got, err)
 	}
 }
