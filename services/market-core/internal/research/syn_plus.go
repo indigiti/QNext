@@ -34,6 +34,8 @@ type SynPlusConfig struct {
 	OnSnapshot              func(SynPlusSnapshot)
 	OnSnapshotChecked       func(SynPlusSnapshot) error
 	OnChartError            func(error)
+	TickFlow                bool
+	TickFlowStartAfter      time.Time
 }
 
 type SynPlusCandidate struct {
@@ -52,6 +54,7 @@ type SynPlusSnapshot struct {
 	InstrumentID            string             `json:"instrument_id"`
 	Version                 string             `json:"version"`
 	SnapshotAtMS            int64              `json:"snapshot_at_ms"`
+	TickOrdinal             uint32             `json:"tick_ordinal,omitempty"`
 	SourceCurrentTSMS       int64              `json:"source_current_ts_ms"`
 	Expiry                  string             `json:"expiry"`
 	ATM                     float64            `json:"atm"`
@@ -105,6 +108,11 @@ type SynPlusCollector struct {
 	lastSource    int64
 	chartSequence uint64
 	closed        bool
+	tickPlan      upstox.ResearchPlan
+	tickPending   []SynPlusSnapshot
+	tickLast      SynPlusSnapshot
+	tickFailure   error
+	tickLate      uint64
 
 	// Private scratch is reused only under the collector lock. Published
 	// candidate diagnostics are never backed by these buffers.
@@ -201,6 +209,9 @@ func (c *SynPlusCollector) ObserveState(update ResearchStateUpdate) error {
 		return errors.New("SYN+ collector is closed")
 	}
 
+	if c.cfg.TickFlow {
+		return c.observeTickFlow(update)
+	}
 	plan := update.Plan
 	if marketcalendar.IndexExpiryClosed(update.SourceTime, plan.CurrentExpiry) {
 		clear(c.legs)
@@ -249,6 +260,9 @@ func (c *SynPlusCollector) ResetLiveState() {
 	c.spot = 0
 	c.lastBucket = time.Time{}
 	c.lastSource = 0
+	c.tickPlan = upstox.ResearchPlan{}
+	// Uncommitted frames after a mailbox gap must not be published.
+	c.tickPending = c.tickPending[:0]
 }
 
 func (c *SynPlusCollector) Close() error {
@@ -257,12 +271,16 @@ func (c *SynPlusCollector) Close() error {
 		c.mu.Unlock()
 		return nil
 	}
+	var err error
+	if c.cfg.TickFlow {
+		err = c.flushTickFlow()
+	}
 	c.closed = true
 	c.mu.Unlock()
 	if c.ownsStore {
-		return c.store.Close()
+		return errors.Join(err, c.store.Close())
 	}
-	return nil
+	return err
 }
 
 func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sourceMS int64) SynPlusSnapshot {
@@ -300,7 +318,7 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		switch {
 		case entry.callKey == "" || entry.putKey == "" || !callOK || !putOK:
 			candidate.RejectionReason = "MISSING_LEG"
-		case at.Sub(call.updatedAt) > c.cfg.MaxLegAge || at.Sub(put.updatedAt) > c.cfg.MaxLegAge:
+		case at.Before(call.updatedAt) || at.Before(put.updatedAt) || at.Sub(call.updatedAt) > c.cfg.MaxLegAge || at.Sub(put.updatedAt) > c.cfg.MaxLegAge:
 			candidate.RejectionReason = "STALE_LEG"
 		case absDuration(call.updatedAt.Sub(put.updatedAt)) > c.cfg.MaxLegTimeSkew:
 			candidate.RejectionReason = "LEG_TIME_SKEW"
@@ -511,6 +529,11 @@ func (c *SynPlusCollector) persist(snapshot SynPlusSnapshot) error {
 		return err
 	}
 
+	return c.publishSnapshot(snapshot)
+}
+
+func (c *SynPlusCollector) publishSnapshot(snapshot SynPlusSnapshot) error {
+	at := time.UnixMilli(snapshot.SnapshotAtMS).UTC()
 	if c.chart != nil && snapshot.Value > 0 && strings.EqualFold(snapshot.Quality, string(domain.QualityGood)) {
 		c.chartSequence++
 		_, err := c.chart.ApplyTick(domain.Tick{

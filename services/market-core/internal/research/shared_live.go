@@ -159,6 +159,8 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	var failures int
 	var day string
 	var spot float64
+	clock := time.NewTicker(25 * time.Millisecond)
+	defer clock.Stop()
 	for {
 		if r.failed.Load() {
 			return errors.New("shared research mailbox overflow; research halted")
@@ -166,6 +168,21 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case now := <-clock.C:
+			active := r.WatchdogActive != nil && r.WatchdogActive(now)
+			if active && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
+				r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
+				r.mark("OPTION_FEED_STALE")
+				return errors.New("current expiry full option feed is stale")
+			}
+			if clocked, ok := sink.(interface {
+				AdvanceResearchClock(time.Time, bool) error
+			}); ok {
+				if err := clocked.AdvanceResearchClock(now, active && len(r.frames) == 0); err != nil {
+					r.mark("SINK_FAILED")
+					return err
+				}
+			}
 		case frame := <-r.frames:
 			if r.failed.Load() {
 				return errors.New("shared research mailbox overflow; research halted")

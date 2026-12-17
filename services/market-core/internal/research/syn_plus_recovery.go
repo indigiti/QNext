@@ -17,6 +17,9 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/retention"
 )
 
+// MaxSynPlusReplayObservations bounds both legacy sampled and compact tick journals.
+const MaxSynPlusReplayObservations = 1000000
+
 // ReadSynPlusDay reads a bounded, immutable prefix of the current UTC day's
 // durable research journal before the live collector begins writing. A
 // duplicate observation must agree with the original; conflicting or
@@ -88,7 +91,7 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	var last SynPlusSnapshot
 	if prior != nil {
 		if !prior.Complete || prior.Bytes <= 0 || prior.Bytes > info.Size() || prior.Count < 0 ||
-			prior.Count > 86400 || prior.Through.After(through) || !prior.Through.UTC().Truncate(24*time.Hour).Equal(day) {
+			prior.Count > MaxSynPlusReplayObservations || prior.Through.After(through) || !prior.Through.UTC().Truncate(24*time.Hour).Equal(day) {
 			return SynPlusReplayCursor{}, errors.New("invalid SYN+ checkpoint cursor")
 		}
 		var tail [1]byte
@@ -135,10 +138,12 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 			return SynPlusReplayCursor{}, errors.New("out-of-order SYN+ recovery snapshot")
 		}
 		if snapshot.SnapshotAtMS == last.SnapshotAtMS {
-			if !reflect.DeepEqual(last, snapshot) {
+			if reflect.DeepEqual(last, snapshot) {
+				continue
+			}
+			if snapshot.TickOrdinal == 0 || last.TickOrdinal == 0 || snapshot.TickOrdinal <= last.TickOrdinal {
 				return SynPlusReplayCursor{}, errors.New("conflicting duplicate SYN+ recovery snapshot")
 			}
-			continue
 		}
 		last = snapshot
 		if snapshot.Quality != "GOOD" || snapshot.Value <= 0 {
@@ -147,8 +152,8 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 		if math.IsNaN(snapshot.Value) || math.IsInf(snapshot.Value, 0) {
 			return SynPlusReplayCursor{}, errors.New("invalid SYN+ recovery price")
 		}
-		if count >= 86400 {
-			return SynPlusReplayCursor{}, errors.New("SYN+ recovery exceeds one day of sampled prices")
+		if count >= MaxSynPlusReplayObservations {
+			return SynPlusReplayCursor{}, errors.New("SYN+ recovery exceeds bounded daily price observations")
 		}
 		// Only price authority and source identity are needed by the chart.
 		snapshot.Candidates = nil

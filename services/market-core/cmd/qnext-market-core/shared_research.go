@@ -102,6 +102,26 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	if stats := chartStore.VerifiedCanonicalOmissionStats(); stats.DurableDependencies {
 		dependencyFrom = stats.From
 	}
+	tickFlow := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW")) == "1"
+	if tickFlow && !canonicalEnabled {
+		if options != nil {
+			_ = options.Close()
+		}
+		_ = store.Close()
+		return errors.New("SYN+ tick flow requires certified canonical recovery")
+	}
+	// Do not append observations older than the recovered journal prefix.
+	tickStart := time.Now().UTC()
+	if tickFlow {
+		cursor, replayErr := research.ReplaySynPlusDayFrom(root, instrumentID, tickStart, nil, func(research.SynPlusSnapshot) error { return nil })
+		if replayErr != nil || (cursor.Bytes > 0 && !cursor.Complete) {
+			if options != nil {
+				_ = options.Close()
+			}
+			_ = store.Close()
+			return errors.New("SYN+ tick flow requires a complete ordered journal prefix")
+		}
+	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
 		InstrumentID:            instrumentID,
@@ -112,6 +132,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		ChartTimeframes:         chartTimeframes,
 		CompactJournalFrom:      compactJournalFrom,
 		PermanentDependencyFrom: dependencyFrom,
+		TickFlow:                tickFlow,
+		TickFlowStartAfter:      tickStart,
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {
@@ -170,6 +192,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
+		status["tick_flow"] = plus.TickFlowStatus()
 		return status
 	})
 	wire.SharedDemand = func() upstox.SharedSubscriptionDemand {

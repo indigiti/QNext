@@ -146,3 +146,19 @@ func (h *ResearchStateHub) Snapshot() (float64, map[string]ResearchStateEntry) {
 	}
 	return h.spot, state
 }
+
+// AdvanceResearchClock preserves consumer ordering under the hub lock.
+func (h *ResearchStateHub) AdvanceResearchClock(now time.Time, sample bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, consumer := range h.consumers {
+		if clock, ok := consumer.(interface {
+			AdvanceResearchClock(time.Time, bool) error
+		}); ok {
+			if err := clock.AdvanceResearchClock(now, sample); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
