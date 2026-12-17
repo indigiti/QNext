@@ -99,7 +99,7 @@ root.innerHTML = `
 <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
 <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
 </div>
-<div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
+<div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div><p id="storage-health-alert" role="status" class="muted"></p>
 <div class="storage-recycle-panel">
 <div class="storage-recycle-head"><h3>Cleanup progress</h3><strong id="recycle-state">Checking</strong></div>
 <div class="status-grid" id="recycle-metrics">
@@ -184,7 +184,7 @@ root.innerHTML = `
 <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
 <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
 </details>
-<details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
+<details class="storage-advanced" id="storage-breakdown-details"><summary>Storage breakdown by dataset and timeframe</summary>
 <div id="storage-health-notes" class="muted"></div>
 <div id="storage-health-categories"></div>
 </details>
@@ -485,12 +485,12 @@ root.innerHTML = `
 </div>
 </div>
 
-<div class="indicator-form-grid">
+<details class="storage-advanced"><summary>Attribution and license</summary><div class="indicator-form-grid">
 <label><span>Attribution</span><input name="attribution" placeholder="Author / source" /></label>
 <label><span>License</span><input name="license" placeholder="e.g. MPL-2.0" /></label>
 <label><span>License URL</span><input name="licenseUrl" placeholder="https://..." /></label>
 </div>
-<label><span>Description</span><input name="description" placeholder="What this indicator does" /></label>
+<label><span>Description</span><input name="description" placeholder="What this indicator does" /></label></details>
 <div class="actions indicator-editor-actions">
 <button type="submit" id="save-custom-indicator">Add Pine indicator</button>
 <button type="button" id="cancel-custom-indicator" class="secondary">Reset</button>
@@ -504,10 +504,10 @@ root.innerHTML = `
 <p class="eyebrow">Secrets</p>
 <h2>Broker credentials</h2>
 <p class="muted">Values are write-only. Existing secrets are never returned by the API.</p>
-<form id="secret-form" class="stack">
-<input name="UPSTOX_ACCESS_TOKEN" type="password" placeholder="Upstox access token" />
-<input name="DHAN_CLIENT_ID" type="password" placeholder="Dhan client ID" />
-<input name="DHAN_ACCESS_TOKEN" type="password" placeholder="Dhan access token" />
+<form id="secret-form" class="stack" autocomplete="off">
+<label>Upstox access token<input name="UPSTOX_ACCESS_TOKEN" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
+<label>Dhan client ID<input name="DHAN_CLIENT_ID" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
+<label>Dhan access token<input name="DHAN_ACCESS_TOKEN" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
 <button type="submit">Save provided secrets</button>
 </form>
 </section>
@@ -965,7 +965,9 @@ async function loadDiagnostics() {
 }
 
 let latestFullStorage: StorageHealthSnapshot['full_inventory'];
+let latestStorageHealth: StorageHealthSnapshot | undefined;
 function renderDatedDatasets(): void {
+  if (!document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) return;
   const target = document.getElementById('storage-dated-datasets')!;
   const full = latestFullStorage;
   const manual = (latestStorageReceipt?.manual_actions_enabled ?? latestStorageReceipt?.actions_enabled ?? false) && !latestStorageReceipt?.manual_pending && !storageMutationPending;
@@ -977,12 +979,8 @@ function renderDatedDatasets(): void {
   else target.innerHTML = markup;
 }
 function renderStorageHealth(data: StorageHealthSnapshot): void {
+  latestStorageHealth = data;
   const summary = document.querySelector<HTMLDivElement>('#storage-health-summary')!;
-  const notes = document.querySelector<HTMLDivElement>('#storage-health-notes')!;
-  const categories = document.querySelector<HTMLDivElement>('#storage-health-categories')!;
-  const used = data.disk_total_bytes !== null && data.disk_free_bytes !== null
-    ? data.disk_total_bytes - data.disk_free_bytes : null;
-  const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
   const full = data.full_inventory;
   latestFullStorage = full;
   renderDatedDatasets();
@@ -996,6 +994,17 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     <div><span>Retention target</span><strong>30 calendar days</strong><small>See expiry status below</small></div>
     <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
     <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
+  document.getElementById('storage-health-alert')!.textContent = data.warnings.join(' · ');
+  if (document.querySelector<HTMLDetailsElement>('#storage-breakdown-details')?.open) renderStorageBreakdown(data);
+}
+
+function renderStorageBreakdown(data: StorageHealthSnapshot): void {
+  const notes = document.querySelector<HTMLDivElement>('#storage-health-notes')!;
+  const categories = document.querySelector<HTMLDivElement>('#storage-health-categories')!;
+  const used = data.disk_total_bytes !== null && data.disk_free_bytes !== null
+    ? data.disk_total_bytes - data.disk_free_bytes : null;
+  const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
+  const full = data.full_inventory;
   notes.textContent = [
     ...data.warnings,
     `Probe: ${state}; disk used ${formatStorageBytes(used)} / ${formatStorageBytes(data.disk_total_bytes)}; files scanned ${data.scanned_files}; scanned bytes ${formatStorageBytes(data.scanned_bytes)}; PHP ${data.php_can_read ? 'read' : 'no read'} / ${data.php_can_write ? 'write' : 'no write'}.`,
@@ -2551,7 +2560,16 @@ function refreshStorageOnEntry(): void {
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
 refreshStorageOnEntry();
 document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventListener('toggle', event => {
-  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') {
+    renderDatedDatasets();
+    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+  }
+});
+
+document.querySelector<HTMLDetailsElement>('#storage-breakdown-details')!.addEventListener('toggle', event => {
+  if (!(event.currentTarget as HTMLDetailsElement).open || document.body.dataset.opsView !== 'storage') return;
+  if (latestStorageHealth) renderStorageBreakdown(latestStorageHealth);
+  else void loadStorageHealth();
 });
 
 // Load editor data only on its own route, once until an explicit refresh.

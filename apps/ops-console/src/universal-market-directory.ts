@@ -14,6 +14,7 @@ let settingsAt = 0;
 let search = '';
 let family = 'All';
 let includeCandidates = false;
+let renderedRowsKey = '';
 const PAGE_SIZE = 20;
 
 function text(id: string, value: string): void {
@@ -108,8 +109,11 @@ function renderDirectory(): void {
   const matched = filterRows(visible, search, family);
   page = Math.min(page, Math.max(0, Math.ceil(matched.length / PAGE_SIZE) - 1));
   const target = host.querySelector<HTMLTableSectionElement>('#universal-directory-rows')!;
+  const pageRows = matched.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const key = JSON.stringify([tab, pageRows, pageRows.length === 0 && busy]);
+  if (key !== renderedRowsKey) {
   const fragment = document.createDocumentFragment();
-  for (const row of matched.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
+  for (const row of pageRows) {
     const tr = document.createElement('tr');
     for (const value of [row.name, row.family, row.detail, row.state]) {
       const cell = document.createElement('td'); cell.textContent = value; tr.append(cell);
@@ -126,6 +130,8 @@ function renderDirectory(): void {
     td.colSpan = 5; td.textContent = busy ? 'Loading…' : 'No matching entries.'; tr.append(td); fragment.append(tr);
   }
   target.replaceChildren(fragment);
+  renderedRowsKey = key;
+  }
   text('universal-directory-count', matched.length ? 'Showing ' + (page * PAGE_SIZE + 1) + '–' + Math.min((page + 1) * PAGE_SIZE, matched.length) + ' of ' + matched.length : '0 entries');
   host.querySelector<HTMLButtonElement>('#universal-prev')!.disabled = page === 0;
   host.querySelector<HTMLButtonElement>('#universal-next')!.disabled = (page + 1) * PAGE_SIZE >= matched.length;

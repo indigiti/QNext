@@ -55,6 +55,14 @@ function setNote(message: string, error = false): void {
   note.classList.toggle('bad-text', error);
 }
 
+function syncEngineFields(): void {
+  const vela = document.querySelector<HTMLSelectElement>('#workspace-chart-engine')?.value === 'vela';
+  for (const id of ['workspace-lightweight-layout-field','workspace-lightweight-sync-field']) {
+    const field = document.getElementById(id);
+    if (field) field.hidden = vela;
+  }
+}
+
 let loadedConfig: Awaited<ReturnType<OpsAPI['configSnapshot']>> | undefined;
 async function loadSettings(): Promise<void> {
   const engine = document.querySelector<HTMLSelectElement>('#workspace-chart-engine');
@@ -69,6 +77,7 @@ async function loadSettings(): Promise<void> {
     engine.value = settings.chart_engine;
     layout.value = String(settings.lightweight_layout);
     sync.checked = settings.lightweight_sync;
+    syncEngineFields();
     setNote('Settings loaded. Changes apply to new chart sessions; Market Core restart is not required.');
   } catch (error) {
     setNote(`Unable to load: ${(error as Error).message}`, true);
@@ -139,7 +148,7 @@ function mount(): boolean {
           <option value="auto">Auto (safe policy)</option>
         </select>
       </label>
-      <label>
+      <label id="workspace-lightweight-layout-field">
         <span>Lightweight layout</span>
         <select id="workspace-lightweight-layout">
           <option value="1">1 chart</option>
@@ -147,7 +156,7 @@ function mount(): boolean {
           <option value="4">4 charts</option>
         </select>
       </label>
-      <label class="checkbox-field">
+      <label class="checkbox-field" id="workspace-lightweight-sync-field">
         <span>Crosshair / range sync</span>
         <input id="workspace-lightweight-sync" type="checkbox" checked />
       </label>
@@ -165,6 +174,8 @@ function mount(): boolean {
     grid.append(card);
   }
 
+  card.querySelector('#workspace-chart-engine')?.addEventListener('change', syncEngineFields);
+  syncEngineFields();
   card.querySelector('#reload-workspace-settings')?.addEventListener('click', () => {
     void loadSettings();
   });
