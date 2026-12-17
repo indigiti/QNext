@@ -166,7 +166,7 @@ func (r *DerivedReader) indianPartial(id string, day time.Time) bool {
 func (r *DerivedReader) RegisterMinuteOnlyInstruments(ids map[string]bool) {
 	r.minuteOnlyIDs = make(map[string]bool, len(ids))
 	for id, enabled := range ids {
-		if enabled && (strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) && !r.utcIDs[id] {
+		if enabled && (strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")) && !r.utcInstrument(id) {
 			r.minuteOnlyIDs[id] = true
 		}
 	}

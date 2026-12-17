@@ -224,30 +224,22 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 		return result, nil
 	}
 
-	window := windows[0]
-	result.SessionStartMS = window.Start.UnixMilli()
-	result.SessionEndMS = window.End.UnixMilli()
+	// Read one bounded civil-day range. Session breaks are not missing bars.
+	result.SessionStartMS = windows[0].Start.UnixMilli()
+	result.SessionEndMS = windows[len(windows)-1].End.UnixMilli()
 	elapsedEnd := now
-	if elapsedEnd.Before(window.Start) {
-		elapsedEnd = window.Start
+	if elapsedEnd.Before(windows[0].Start) {
+		elapsedEnd = windows[0].Start
 	}
-	if elapsedEnd.After(window.End) {
-		elapsedEnd = window.End
+	if elapsedEnd.After(windows[len(windows)-1].End) {
+		elapsedEnd = windows[len(windows)-1].End
 	}
-	completeDuration := elapsedEnd.Sub(window.Start)
-	if completeDuration < 0 {
-		completeDuration = 0
-	}
-	result.Expected = int(completeDuration / fiveSecondHealthBucket)
-	elapsedEnd = window.Start.Add(time.Duration(result.Expected) * fiveSecondHealthBucket)
-	result.ElapsedEndMS = elapsedEnd.UnixMilli()
-	if result.Expected == 0 {
-		return result, nil
-	}
-
-	bars, err := s.history.LoadRange(instrument.ID, "5s", window.Start, elapsedEnd)
-	if err != nil {
-		return result, err
+	var bars []domain.Bar
+	if elapsedEnd.After(windows[0].Start) {
+		bars, err = s.history.LoadRange(instrument.ID, "5s", windows[0].Start, elapsedEnd)
+		if err != nil {
+			return result, err
+		}
 	}
 	// Use only observed expiry identity; never infer expiry from the weekday.
 	if instrument.Synthetic && (instrument.CalendarID == "NSE_FO" || instrument.CalendarID == "BSE_FO") {
@@ -265,22 +257,82 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 				expiring = marketcalendar.IndexExpiryClosed(expiryClose, latest.SourceExpiry)
 			}
 		}
-		if expiring && expiryClose.Before(window.End) {
-			window.End = expiryClose.UTC()
-			result.SessionEndMS = window.End.UnixMilli()
-			if elapsedEnd.After(window.End) {
-				elapsedEnd = window.End
+		if expiring {
+			// Clip each regular session to the observed expiry cutoff.
+			kept := windows[:0]
+			for _, window := range windows {
+				if !window.Start.Before(expiryClose) {
+					break
+				}
+				if window.End.After(expiryClose) {
+					window.End = expiryClose.UTC()
+				}
+				kept = append(kept, window)
 			}
-			result.Expected = int(elapsedEnd.Sub(window.Start) / fiveSecondHealthBucket)
-			result.ElapsedEndMS = elapsedEnd.UnixMilli()
+			windows = kept
 		}
 	}
-	if !now.Before(window.End) {
-		result.SessionState = "CLOSED"
-	} else {
-		result.SessionState = "OPEN"
+	return buildFiveSecondWindows(result, windows, now, bars), nil
+}
+
+// Aggregate only complete buckets inside certified windows. A split-session
+// recess and a pre-open interval never enter the completeness denominator.
+func buildFiveSecondWindows(result fiveSecondSymbolHealth, windows []marketcalendar.Window, now time.Time, bars []domain.Bar) fiveSecondSymbolHealth {
+	if len(windows) == 0 {
+		result.Status, result.SessionState = "CLOSED", "CLOSED"
+		return result
 	}
-	return buildFiveSecondSymbolHealth(result, window.Start, elapsedEnd, bars), nil
+	result.SessionStartMS = windows[0].Start.UnixMilli()
+	result.SessionEndMS = windows[len(windows)-1].End.UnixMilli()
+	result.ElapsedEndMS = result.SessionStartMS
+	result.SessionState = "WAITING"
+	if !now.Before(windows[len(windows)-1].End) {
+		result.SessionState = "CLOSED"
+	} else if !now.Before(windows[0].Start) {
+		result.SessionState = "BREAK"
+	}
+	for _, window := range windows {
+		if !now.Before(window.Start) && now.Before(window.End) {
+			result.SessionState = "OPEN"
+		}
+		end := now
+		if end.After(window.End) {
+			end = window.End
+		}
+		if end.Before(window.Start) {
+			continue
+		}
+		count := int(end.Sub(window.Start) / fiveSecondHealthBucket)
+		end = window.Start.Add(time.Duration(count) * fiveSecondHealthBucket)
+		result.ElapsedEndMS = end.UnixMilli()
+		if count == 0 {
+			continue
+		}
+		part := buildFiveSecondSymbolHealth(fiveSecondSymbolHealth{InstrumentID: result.InstrumentID, Expected: count}, window.Start, end, bars)
+		result.Expected += part.Expected
+		result.Present += part.Present
+		result.Good += part.Good
+		result.CarryForward += part.CarryForward
+		result.Recovered += part.Recovered
+		result.Degraded += part.Degraded
+		result.Missing += part.Missing
+		result.LastFiveSecondMS = max(result.LastFiveSecondMS, part.LastFiveSecondMS)
+		result.Timeline = append(result.Timeline, part.Timeline...)
+	}
+	if result.Expected > 0 {
+		result.HealthyPct = percent(result.Good+result.CarryForward+result.Recovered, result.Expected)
+		result.CompletenessPct = percent(result.Present, result.Expected)
+		result.Status = "HEALTHY"
+		if result.Missing > 0 || result.Degraded > 0 {
+			result.Status = "CHECK"
+		}
+	} else {
+		result.Status = "WAITING"
+		if result.SessionState == "CLOSED" {
+			result.Status = "CLOSED"
+		}
+	}
+	return result
 }
 
 func buildFiveSecondSymbolHealth(
@@ -293,7 +345,9 @@ func buildFiveSecondSymbolHealth(
 	byOpen := make([]*domain.Bar, result.Expected)
 	for i := range bars {
 		bar := &bars[i]
-		if !bar.Final || bar.Timeframe != "5s" || bar.OpenTime.Before(start) || !bar.OpenTime.Before(elapsedEnd) {
+		if !bar.Final || bar.Timeframe != "5s" || (result.InstrumentID != "" && bar.InstrumentID != result.InstrumentID) ||
+			!bar.CloseTime.Equal(bar.OpenTime.Add(fiveSecondHealthBucket)) ||
+			bar.OpenTime.Before(start) || !bar.OpenTime.Before(elapsedEnd) {
 			continue
 		}
 		offset := bar.OpenTime.Sub(start)
@@ -347,17 +401,19 @@ func buildFiveSecondSymbolHealth(
 
 func classifyFiveSecondBar(bar domain.Bar) (string, string) {
 	switch {
-	case bar.CarryForward:
-		return "CARRY_FORWARD", "NO_UPDATE"
-	case bar.Recovered || bar.Quality == domain.QualityRecovered:
-		return "RECOVERED", "RECOVERED"
 	case bar.Quality == domain.QualityDegraded,
 		bar.Quality == domain.QualityStale,
 		bar.Quality == domain.QualityInvalid,
 		bar.Quality == domain.QualityPartial:
 		return "DEGRADED", "QUALITY_" + string(bar.Quality)
-	default:
+	case bar.CarryForward:
+		return "CARRY_FORWARD", "NO_UPDATE"
+	case bar.Recovered || bar.Quality == domain.QualityRecovered:
+		return "RECOVERED", "RECOVERED"
+	case bar.Quality == domain.QualityGood:
 		return "GOOD", ""
+	default:
+		return "DEGRADED", "QUALITY_UNVERIFIED"
 	}
 }
 

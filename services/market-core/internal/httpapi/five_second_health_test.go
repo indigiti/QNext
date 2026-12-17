@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/symbol"
 )
 
@@ -112,5 +113,43 @@ func TestFiveSecondHealthIgnoresMisalignedAndUsesLatestRevision(t *testing.T) {
 	got := buildFiveSecondSymbolHealth(fiveSecondSymbolHealth{Expected: 2}, start, start.Add(10*time.Second), []domain.Bar{corrected, old, misaligned})
 	if got.Present != 1 || got.Degraded != 1 || got.Missing != 1 || got.LastFiveSecondMS != start.UnixMilli() {
 		t.Fatalf("invalid slot or revision counted: %+v", got)
+	}
+}
+
+func TestFiveSecondHealthSplitSessionExcludesBreak(t *testing.T) {
+	start := time.Date(2026, 12, 10, 3, 45, 0, 0, time.UTC)
+	second := start.Add(time.Hour)
+	windows := []marketcalendar.Window{
+		{Start: start, End: start.Add(10 * time.Second)},
+		{Start: second, End: second.Add(10 * time.Second)},
+	}
+	bars := []domain.Bar{
+		fiveSecondHealthBar(start, domain.QualityGood, false, false),
+		fiveSecondHealthBar(start.Add(5*time.Second), domain.QualityGood, false, false),
+		fiveSecondHealthBar(second, domain.QualityGood, false, false),
+	}
+	got := buildFiveSecondWindows(fiveSecondSymbolHealth{}, windows, second.Add(-time.Minute), bars)
+	if got.SessionState != "BREAK" || got.Expected != 2 || got.Missing != 0 || got.Status != "HEALTHY" {
+		t.Fatalf("recess counted as missing: %+v", got)
+	}
+	got = buildFiveSecondWindows(fiveSecondSymbolHealth{}, windows, second.Add(time.Second), bars)
+	if got.SessionState != "OPEN" || got.Expected != 2 {
+		t.Fatalf("first forming bucket counted: %+v", got)
+	}
+	got = buildFiveSecondWindows(fiveSecondSymbolHealth{}, windows, second.Add(10*time.Second), bars)
+	if got.SessionState != "CLOSED" || got.Expected != 4 || got.Missing != 1 || got.Present != 3 || len(got.Timeline) != 3 {
+		t.Fatalf("incorrect split session totals: %+v", got)
+	}
+}
+
+func TestFiveSecondHealthRejectsUnverifiedQualityAndWrongIdentity(t *testing.T) {
+	start := time.Date(2026, 12, 10, 3, 45, 0, 0, time.UTC)
+	unknown := fiveSecondHealthBar(start, "", false, false)
+	degraded := fiveSecondHealthBar(start.Add(5*time.Second), domain.QualityDegraded, true, true)
+	wrong := fiveSecondHealthBar(start.Add(10*time.Second), domain.QualityGood, false, false)
+	wrong.InstrumentID = "OTHER:ID"
+	got := buildFiveSecondSymbolHealth(fiveSecondSymbolHealth{InstrumentID: unknown.InstrumentID, Expected: 3}, start, start.Add(15*time.Second), []domain.Bar{unknown, degraded, wrong})
+	if got.Degraded != 2 || got.Missing != 1 || got.Good != 0 || got.Status != "CHECK" {
+		t.Fatalf("false healthy evidence: %+v", got)
 	}
 }

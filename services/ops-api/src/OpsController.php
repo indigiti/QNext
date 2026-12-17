@@ -1114,6 +1114,12 @@ final class OpsController
      */
     private function setOKXFeed(bool $swap, bool $enabled, ?bool $record1s): array
     {
+        $path = $swap ? $this->config->okxSwapConfigPath() : $this->config->okxGoldConfigPath();
+        return AtomicFile::withLock($path, fn (): array => $this->setOKXFeedLocked($swap, $enabled, $record1s, $path));
+    }
+
+    private function setOKXFeedLocked(bool $swap, bool $enabled, ?bool $record1s, string $path): array
+    {
         $state = $this->okxFeedState($swap);
         if (!$state['supported']) {
             throw new RuntimeException($swap ? 'OKX XAU-USDT-SWAP is unavailable in the running Market Core release; deploy the swap-enabled release first.' : 'OKX XAUUSD is not supported by the running Market Core release. Deploy PR #171 first.');
@@ -1130,7 +1136,7 @@ final class OpsController
         }
         $setting = ['enabled' => $enabled];
         if ($record1s !== null || $desiredRecord1s) $setting['record_1s'] = $desiredRecord1s;
-        AtomicFile::writeJson($swap ? $this->config->okxSwapConfigPath() : $this->config->okxGoldConfigPath(), $setting);
+        AtomicFile::writeJson($path, $setting);
         try {
             $restart = $this->serviceAction('restart');
         } catch (RuntimeException $error) {
