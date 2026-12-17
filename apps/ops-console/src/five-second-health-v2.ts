@@ -191,7 +191,7 @@ function ensurePanel(): HTMLElement | null {
     <div class="line five-second-health-head">
       <div>
         <strong>Current-day 5s candle health</strong>
-        <div class="muted">Choose one symbol to inspect. Only the selected timeline is read from persisted 5s history.</div>
+        <div class="muted">Choose one symbol to inspect. Only the selected finalized 5s timeline is read. Accepted candles may still await disk persistence; check Storage &amp; Recovery for durability.</div>
       </div>
       <span id="five-second-day-health-state" class="badge">READY</span>
     </div>

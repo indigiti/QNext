@@ -54,3 +54,29 @@ func TestCertifiedCalendarFallbackRequiresEverySession(t *testing.T) {
 		t.Fatal("stored weekly authority lost", err)
 	}
 }
+
+func TestSplitSessionWeeklyReconstructionDoesNotDoubleVolume(t *testing.T) {
+	store := New(t.TempDir())
+	cal := marketcalendar.NewRegistry()
+	def := marketcalendar.Definition{ID: "TEST_SPLIT", Version: "fixture", Timezone: "UTC",
+		SupportedFrom: "2026-01-01", SupportedTo: "2027-01-01",
+		RegularWindows: []marketcalendar.SessionWindow{{OpenMinute: 540, CloseMinute: 720}, {OpenMinute: 780, CloseMinute: 960}}}
+	if err := cal.Register(def); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	id := "TEST:ABC"
+	reader.RegisterCalendarInstruments(cal, map[string]string{id: def.ID})
+	start := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		at := start.AddDate(0, 0, i)
+		if err := store.AppendBar(domain.Bar{InstrumentID: id, Timeframe: "1D", OpenTime: at, CloseTime: at.AddDate(0, 0, 1),
+			Open: 100, High: 105, Low: 99, Close: 104, Volume: 5, Final: true, AuthorityProvider: "fixture", Quality: domain.QualityGood}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bars, err := reader.LoadRange(id, "1W", start, start.AddDate(0, 0, 7))
+	if err != nil || len(bars) != 1 || bars[0].Volume != 25 {
+		t.Fatalf("split-session daily bars counted twice: %+v %v", bars, err)
+	}
+}

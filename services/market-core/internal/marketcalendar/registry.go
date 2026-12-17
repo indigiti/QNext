@@ -21,18 +21,27 @@ type Clock struct {
 	Minute int
 }
 
+// SessionWindow uses local civil minutes, including 1440 for midnight.
+// Windows are non-overlapping and cannot cross into the next civil day.
+type SessionWindow struct {
+	OpenMinute  int
+	CloseMinute int
+}
+
 type Definition struct {
-	ID            string
-	Version       string
-	Timezone      string
-	Continuous    bool // full local calendar days, including weekends
-	RegularOpen   Clock
-	RegularClose  Clock
-	ExtendedOpen  Clock
-	ExtendedClose Clock
-	ClosedDates   map[string]string
-	SupportedFrom string
-	SupportedTo   string
+	ID              string
+	Version         string
+	Timezone        string
+	Continuous      bool // full local calendar days, including weekends
+	RegularOpen     Clock
+	RegularClose    Clock
+	ExtendedOpen    Clock
+	ExtendedClose   Clock
+	RegularWindows  []SessionWindow
+	ExtendedWindows []SessionWindow
+	ClosedDates     map[string]string
+	SupportedFrom   string
+	SupportedTo     string
 }
 
 type Window struct {
@@ -73,7 +82,7 @@ func (r *Registry) Register(definition Definition) error {
 		return errors.New("calendar already registered")
 	}
 	definition.ID = key
-	definition.ClosedDates = copyClosedDates(definition.ClosedDates)
+	definition = copyDefinition(definition)
 	r.definitions[key] = definition
 	return nil
 }
@@ -83,8 +92,14 @@ func (r *Registry) Definition(id string) (Definition, bool) {
 	defer r.mu.RUnlock()
 	definition, ok := r.definitions[strings.ToUpper(strings.TrimSpace(id))]
 	definition = EffectiveDefinition(definition)
-	definition.ClosedDates = copyClosedDates(definition.ClosedDates)
-	return definition, ok
+	return copyDefinition(definition), ok
+}
+
+func copyDefinition(def Definition) Definition {
+	def.ClosedDates = copyClosedDates(def.ClosedDates)
+	def.RegularWindows = append([]SessionWindow(nil), def.RegularWindows...)
+	def.ExtendedWindows = append([]SessionWindow(nil), def.ExtendedWindows...)
+	return def
 }
 
 func copyClosedDates(dates map[string]string) map[string]string {
@@ -135,9 +150,14 @@ func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Wi
 
 	openClock := definition.RegularOpen
 	closeClock := definition.RegularClose
+	configured := definition.RegularWindows
 	if session == SessionExtended {
 		openClock = definition.ExtendedOpen
 		closeClock = definition.ExtendedClose
+		configured = definition.ExtendedWindows
+		if len(configured) == 0 {
+			configured = definition.RegularWindows
+		}
 	}
 
 	localFrom := from.In(location)
@@ -168,6 +188,23 @@ func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Wi
 		dateKey := cursor.Format("2006-01-02")
 		_, closed := definition.ClosedDates[dateKey]
 		if weekday != time.Saturday && weekday != time.Sunday && !closed {
+			if len(configured) > 0 {
+				for _, span := range configured {
+					start := time.Date(cursor.Year(), cursor.Month(), cursor.Day(), span.OpenMinute/60, span.OpenMinute%60, 0, 0, location)
+					end := time.Date(cursor.Year(), cursor.Month(), cursor.Day(), span.CloseMinute/60, span.CloseMinute%60, 0, 0, location)
+					if start.Before(from) {
+						start = from
+					}
+					if end.After(to) {
+						end = to
+					}
+					if start.Before(end) {
+						windows = append(windows, Window{Start: start.UTC(), End: end.UTC()})
+					}
+				}
+				cursor = cursor.AddDate(0, 0, 1)
+				continue
+			}
 			start := time.Date(
 				cursor.Year(),
 				cursor.Month(),
@@ -220,8 +257,35 @@ func validateDefinition(definition Definition) error {
 		strings.TrimSpace(definition.Timezone) == "" {
 		return errors.New("calendar id, version and timezone are required")
 	}
-	if definition.SupportedFrom == "" || definition.SupportedTo == "" {
-		return errors.New("calendar support window is required")
+	location, err := time.LoadLocation(definition.Timezone)
+	if err != nil {
+		return errors.New("invalid calendar timezone")
+	}
+	from, fromErr := time.ParseInLocation("2006-01-02", definition.SupportedFrom, location)
+	to, toErr := time.ParseInLocation("2006-01-02", definition.SupportedTo, location)
+	if fromErr != nil || toErr != nil || !from.Before(to) {
+		return errors.New("invalid calendar support window")
+	}
+	if definition.Continuous && (len(definition.RegularWindows) != 0 || len(definition.ExtendedWindows) != 0) {
+		return errors.New("continuous calendar cannot define split sessions")
+	}
+	switch strings.ToUpper(strings.TrimSpace(definition.ID)) {
+	case "NSE_EQ", "NSE_FO", "BSE_EQ", "BSE_FO":
+		if len(definition.RegularWindows) != 0 || len(definition.ExtendedWindows) != 0 {
+			return errors.New("built-in segment requires its certified session policy")
+		}
+	}
+	for _, windows := range [][]SessionWindow{definition.RegularWindows, definition.ExtendedWindows} {
+		if len(windows) > 8 {
+			return errors.New("too many daily session windows")
+		}
+		last := 0
+		for _, span := range windows {
+			if span.OpenMinute < last || span.CloseMinute <= span.OpenMinute || span.CloseMinute > 1440 {
+				return errors.New("invalid or overlapping session windows")
+			}
+			last = span.CloseMinute
+		}
 	}
 	if !validClock(definition.RegularOpen) || !validClock(definition.RegularClose) ||
 		!validClock(definition.ExtendedOpen) || !validClock(definition.ExtendedClose) {

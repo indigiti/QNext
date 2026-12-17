@@ -365,7 +365,7 @@ func buildFiveSecondSymbolHealth(
 		openTime := start.Add(time.Duration(index) * fiveSecondHealthBucket)
 		closeTime := openTime.Add(fiveSecondHealthBucket)
 		state := "MISSING"
-		reason := "NO_PERSISTED_5S"
+		reason := "NO_ACCEPTED_5S"
 		if bar := byOpen[index]; bar != nil {
 			result.Present++
 			state, reason = classifyFiveSecondBar(*bar)
@@ -406,6 +406,8 @@ func classifyFiveSecondBar(bar domain.Bar) (string, string) {
 		bar.Quality == domain.QualityInvalid,
 		bar.Quality == domain.QualityPartial:
 		return "DEGRADED", "QUALITY_" + string(bar.Quality)
+	case bar.Quality != domain.QualityGood && bar.Quality != domain.QualityRecovered:
+		return "DEGRADED", "QUALITY_UNVERIFIED"
 	case bar.CarryForward:
 		return "CARRY_FORWARD", "NO_UPDATE"
 	case bar.Recovered || bar.Quality == domain.QualityRecovered:

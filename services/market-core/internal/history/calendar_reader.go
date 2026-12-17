@@ -110,12 +110,17 @@ func (r *DerivedReader) reconstructCalendarBucket(id, target, calendarID string,
 		return domain.Bar{}, false, err
 	}
 	var children []domain.Bar
+	var lastDaily time.Time
 	for _, window := range windows {
 		tf, from, to := "1D", window.Start.In(loc), window.End.In(loc)
 		if target == "1D" {
 			tf, from, to = "1m", window.Start, window.End
 		} else {
 			from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
+			if from.Equal(lastDaily) {
+				continue // split sessions share one authoritative daily bar
+			}
+			lastDaily = from
 			to = from.AddDate(0, 0, 1)
 		}
 		bars, err := r.readCalendarSource(id, tf, from, to, budget)
