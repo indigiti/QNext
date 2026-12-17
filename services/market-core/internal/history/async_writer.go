@@ -16,6 +16,13 @@ type persistRequest struct {
 	queuedAt time.Time
 }
 
+type persistActivity struct {
+	InstrumentID string `json:"instrument_id"`
+	Timeframe    string `json:"timeframe"`
+	OpenTimeMS   int64  `json:"open_time_ms"`
+	Operation    string `json:"operation"`
+}
+
 type AsyncWriter struct {
 	store    *Store
 	queue    chan persistRequest
@@ -36,6 +43,7 @@ type AsyncWriter struct {
 	lastQueuedAtMS atomic.Int64
 	lastFlushAtMS  atomic.Int64
 	activeSinceMS  atomic.Int64
+	active         atomic.Pointer[persistActivity]
 
 	errMu          sync.RWMutex
 	lastError      string
@@ -43,21 +51,22 @@ type AsyncWriter struct {
 }
 
 type PersistenceStats struct {
-	Queued               int    `json:"queued"`
-	Capacity             int    `json:"capacity"`
-	Pending              uint64 `json:"pending"`
-	Enqueued             uint64 `json:"enqueued"`
-	Writes               uint64 `json:"writes"`
-	Expired              uint64 `json:"expired"`
-	DurableBatches       uint64 `json:"durable_batches"`
-	BatchedRecords       uint64 `json:"batched_records"`
-	Errors               uint64 `json:"errors"`
-	LastQueuedAtMS       int64  `json:"last_queued_at_ms,omitempty"`
-	LastFlushAtMS        int64  `json:"last_flush_at_ms,omitempty"`
-	FlushLagMS           int64  `json:"flush_lag_ms"`
-	OldestPendingAgeMS   int64  `json:"oldest_pending_age_ms"`
-	LastError            string `json:"last_error,omitempty"`
-	IndependentAdmission bool   `json:"independent_admission,omitempty"`
+	Queued               int              `json:"queued"`
+	Capacity             int              `json:"capacity"`
+	Pending              uint64           `json:"pending"`
+	Enqueued             uint64           `json:"enqueued"`
+	Writes               uint64           `json:"writes"`
+	Expired              uint64           `json:"expired"`
+	DurableBatches       uint64           `json:"durable_batches"`
+	BatchedRecords       uint64           `json:"batched_records"`
+	Errors               uint64           `json:"errors"`
+	LastQueuedAtMS       int64            `json:"last_queued_at_ms,omitempty"`
+	LastFlushAtMS        int64            `json:"last_flush_at_ms,omitempty"`
+	FlushLagMS           int64            `json:"flush_lag_ms"`
+	OldestPendingAgeMS   int64            `json:"oldest_pending_age_ms"`
+	LastError            string           `json:"last_error,omitempty"`
+	IndependentAdmission bool             `json:"independent_admission,omitempty"`
+	Active               *persistActivity `json:"active,omitempty"`
 }
 
 var asyncRegistry = struct {
@@ -290,9 +299,14 @@ func (w *AsyncWriter) run() {
 	}
 }
 
+func (w *AsyncWriter) setActive(bar domain.Bar, operation string) {
+	w.active.Store(&persistActivity{InstrumentID: bar.InstrumentID, Timeframe: bar.Timeframe, OpenTimeMS: bar.OpenTime.UnixMilli(), Operation: operation})
+}
+
 func (w *AsyncWriter) persistAvailable(first persistRequest) {
 	w.activeSinceMS.Store(first.queuedAt.UnixMilli())
 	defer w.activeSinceMS.Store(0)
+	defer w.active.Store(nil)
 	if w.store.admission != nil || w.batchFn == nil || len(w.queue) == 0 {
 		w.persist(first)
 		return
@@ -332,6 +346,7 @@ drain:
 }
 
 func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
+	w.setActive(bars[0], "batch_write")
 	delay := 100 * time.Millisecond
 	for {
 		if err := w.batchFn(bars); err != nil {
@@ -360,6 +375,11 @@ func (w *AsyncWriter) persistBatch(bars []domain.Bar) {
 }
 
 func (w *AsyncWriter) persist(request persistRequest) {
+	operation := "primary_write"
+	if w.store.admission != nil {
+		operation = "journal_replay"
+	}
+	w.setActive(request.bar, operation)
 	delay := 100 * time.Millisecond
 	for {
 		var err error
@@ -510,5 +530,6 @@ func (w *AsyncWriter) Stats() PersistenceStats {
 		OldestPendingAgeMS:   oldestAge,
 		LastError:            lastError,
 		IndependentAdmission: w.store != nil && w.store.admission != nil,
+		Active:               w.active.Load(),
 	}
 }

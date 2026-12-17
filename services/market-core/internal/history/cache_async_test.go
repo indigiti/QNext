@@ -196,7 +196,7 @@ func TestAsyncWriterReturnsWhileDiskFlushIsBlocked(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("background disk writer did not start")
 	}
-	if stats := writer.Stats(); stats.Pending != 1 {
+	if stats := writer.Stats(); stats.Pending != 1 || stats.Active == nil || stats.Active.Operation != "primary_write" || stats.Active.Timeframe == "" {
 		t.Fatalf("expected one pending final while disk is blocked: %+v", stats)
 	}
 

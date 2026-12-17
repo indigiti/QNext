@@ -123,7 +123,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     const issue = ((persistence.pending! > 0 || persistence.independent_admission) && Boolean(persistence.last_error)) ||
       (persistence.pending! > 0 && Math.max(persistence.flush_lag_ms!, persistence.oldest_pending_age_ms ?? 0) >= 30_000) || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
     add('queue', 'History persistence queue', issue ? 'degraded' : 'live',
-      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : ''));
+      persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : '') + (persistence.active ? ' · ' + (persistence.active.operation ?? 'write') + ' · ' + (persistence.active.instrument_id ?? 'unknown') + ' ' + (persistence.active.timeframe ?? '') : ''));
   }
   const cache = feed?.telemetry?.runtime?.history?.cache;
   add('cache', 'Current-day cache budget', typeof cache?.budget_exceeded !== 'boolean' ? 'unknown' :
