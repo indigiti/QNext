@@ -104,7 +104,11 @@ func Load(path string) ([]Spec, error) {
 		return nil, errors.New("direct feed configuration too large")
 	}
 	var cfg struct {
-		Feeds []Spec `json:"feeds"`
+		Feeds []struct {
+			Spec
+			Enabled  json.RawMessage `json:"enabled"`
+			Record1s json.RawMessage `json:"record_1s"`
+		} `json:"feeds"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
@@ -120,7 +124,18 @@ func Load(path string) ([]Spec, error) {
 	}
 	seen := make(map[string]bool)
 	seenProvider := make(map[string]bool)
-	for _, spec := range cfg.Feeds {
+	specs := make([]Spec, 0, len(cfg.Feeds))
+	for _, entry := range cfg.Feeds {
+		spec := entry.Spec
+		// Omitted flags retain the legacy false default. Explicit null is
+		// not a boolean and must not silently disable an existing lane.
+		for _, raw := range []json.RawMessage{entry.Enabled, entry.Record1s} {
+			if len(raw) != 0 && string(raw) != "true" && string(raw) != "false" {
+				return nil, errors.New("direct feed recording flags must be boolean")
+			}
+		}
+		spec.Enabled = string(entry.Enabled) == "true"
+		spec.Record1s = string(entry.Record1s) == "true"
 		if err := spec.Validate(); err != nil {
 			return nil, err
 		}
@@ -135,8 +150,9 @@ func Load(path string) ([]Spec, error) {
 			}
 			seenProvider[key] = true
 		}
+		specs = append(specs, spec)
 	}
-	return cfg.Feeds, nil
+	return specs, nil
 }
 
 // Prepare performs discovery before atomically making the symbol visible.

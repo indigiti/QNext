@@ -24,3 +24,21 @@ func TestDirectRecordingSelectionAndDuplicateRoute(t *testing.T) {
 		t.Fatal("duplicate active adapter route accepted")
 	}
 }
+
+func TestDirectRecordingRejectsExplicitNonBooleanFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "feeds.json")
+	for _, flags := range []string{
+		`"enabled":null`,
+		`"enabled":true,"record_1s":null`,
+		`"enabled":true,"record_1s":"false"`,
+		`"enabled":1`,
+	} {
+		raw := `{"feeds":[{"adapter":"okx-linear-swap","instrument_id":"OKX:A",` + flags + `}]}`
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil {
+			t.Fatalf("accepted invalid recording flags: %s", flags)
+		}
+	}
+}
