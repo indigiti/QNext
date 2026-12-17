@@ -136,3 +136,12 @@ it('uses the direct instrument calendar rather than Indian calendar expiry', () 
   });
   expect(rows.find(r => r.id === 'calendar')?.state).toBe('live');
 });
+
+it('distinguishes accepted final coverage from disk durability during a session break', () => {
+  const recess = { ...health, session_state: 'BREAK' };
+  expect(row('session', { health: recess }).detail).toBe('Scheduled session break');
+  expect(row('price', { health: recess }).state).toBe('closed');
+  expect(row('storage5s', { health: recess }).title).toBe('5s accepted final coverage');
+  expect(row('storage5s', { health: recess }).detail).toContain('not disk proof');
+  expect(row('storage5s', { health: { ...recess, missing: 1, present: 11 } }).state).toBe('degraded');
+});

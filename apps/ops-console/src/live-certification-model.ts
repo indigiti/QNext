@@ -22,7 +22,7 @@ const sha = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{40}
 
 function sessionState(h: FlowHealth | undefined, now: number): FlowState {
   if (!h || h.status === 'NO_CALENDAR') return 'unknown';
-  if (h.status === 'CLOSED' || h.session_state === 'CLOSED') return 'closed';
+  if (h.status === 'CLOSED' || h.session_state === 'CLOSED' || h.session_state === 'BREAK') return 'closed';
   if (!valid(h.session_start_ms) || !valid(h.session_end_ms) || h.session_start_ms >= h.session_end_ms) return 'unknown';
   if (now < h.session_start_ms) return 'waiting';
   if (now >= h.session_end_ms) return 'closed';
@@ -55,7 +55,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     ready.ok === true && healthy.ok === true ? 'live' : 'fault',
     !ready || !healthy ? 'No recent status probe' : 'Health ' + (healthy.ok ? 'PASS' : 'FAIL') + ' · readiness ' + (ready.ok ? 'PASS' : 'FAIL'));
   add('session', 'Instrument session', session, session === 'unknown' ? 'Session evidence unavailable' :
-    session === 'live' ? 'Regular session' : session === 'closed' ? 'Outside regular session' : 'Awaiting completed bucket');
+    session === 'live' ? 'Regular session' : session === 'closed' ? (health?.session_state === 'BREAK' ? 'Scheduled session break' : 'Outside regular session') : 'Awaiting completed bucket');
 
   // Calendar coverage is an operational gate even outside the trading session.
   // Never interpret a missing segment or malformed expiry as certified.
@@ -83,12 +83,12 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   // slots. It cannot prove no duplicate physical records exist on disk.
   if (!health || ['UNAVAILABLE', 'NO_CALENDAR'].includes(health.status) || ![health.expected, health.present, health.missing, health.degraded].every(valid) ||
       health.present > health.expected || health.missing !== health.expected - health.present || health.degraded > health.present) {
-    add('storage5s', '5s persisted coverage', 'unknown', 'Valid coverage sample unavailable');
+    add('storage5s', '5s accepted final coverage', 'unknown', 'Valid coverage sample unavailable');
   } else {
     const coverageState = health.missing > 0 || health.degraded > 0 ? 'degraded' :
       session === 'live' && health.expected > 0 ? (fresh(health.last_5s_ms, now, 30_000) ? 'live' : 'fault') : session;
-    add('storage5s', '5s persisted coverage', coverageState,
-      health.present + '/' + health.expected + ' final slots · ' + health.missing + ' missing · ' + health.degraded + ' degraded');
+    add('storage5s', '5s accepted final coverage', coverageState,
+      health.present + '/' + health.expected + ' final slots · ' + health.missing + ' missing · ' + health.degraded + ' degraded · not disk proof');
   }
 
   const audit = feed?.live_integrity;

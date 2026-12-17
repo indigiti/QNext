@@ -53,7 +53,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const syn = t?.synthetics?.[symbol];
   const isPlus = symbol.endsWith('-SYN+');
   const isSyn = isPlus || symbol.endsWith('-SYN');
-  const closed = health?.session_state === 'CLOSED' || health?.status === 'CLOSED';
+  const closed = health?.session_state === 'CLOSED' || health?.session_state === 'BREAK' || health?.status === 'CLOSED';
   const preSession = health?.session_state === 'WAITING' || health?.status === 'WAITING';
   const inactive = closed || preSession;
   const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
@@ -113,7 +113,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
       isOtherProvider ? 'No source-specific subscription telemetry' : (w?.subscriptions ?? '—') + (w?.pool ? '/' + (w.desired_keys ?? '—') + ' applied / desired keys' : ' initial / reconciled keys') + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : publishedFinal ? 'SYN+ final observed '+age(publishedFinal,now)+' · formation quality unverified' : 'No per-symbol formation evidence', 'candles'),
-    n('storage', 'Canonical persistence', persistState, (health ? health.present + '/' + health.expected + ' persisted · ' + health.missing + ' missing' : 'No persisted health sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
+    n('storage', 'Finalized coverage / persistence queue', persistState, (health ? health.present + '/' + health.expected + ' accepted finals · ' + health.missing + ' missing · not disk proof' : 'No finalized coverage sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
     n('chart', 'Browser callback', receipt ? 'live' : 'unknown', receipt ? 'Local WSS callback · ' + receipt.dispatch_us + 'µs dispatch' + (receipt.next_frame_us === undefined ? '' : ' · ' + receipt.next_frame_us + 'µs next-frame opportunity') + ' · not paint proof' : 'No matching recent local callback; broker publish is not delivery proof', 'diagnostics'),
   ];
