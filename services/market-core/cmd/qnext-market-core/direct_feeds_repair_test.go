@@ -142,3 +142,28 @@ func TestDirectLiveStartupDoesNotWaitForHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectRepairOneSecondRecordingIsExplicit(t *testing.T) {
+	to := time.Now().UTC().Truncate(time.Minute)
+	store := history.New(t.TempDir())
+	broker := stream.NewBroker(32, 8)
+	var calls []string
+	binding := directfeed.Binding{
+		Instrument: symbol.Instrument{ID: "OKX:XAU-USDT-SWAP"},
+		Provider: "okx", HistoryTimeframes: []string{"1m", "5s", "1s"},
+		History: func(_ context.Context, tf string, from, end time.Time) ([]domain.Bar, error) {
+			calls = append(calls, tf)
+			if tf == "1s" && end.Sub(from) > 5*time.Minute {
+				t.Fatal("unbounded 1s repair")
+			}
+			return nil, nil
+		},
+	}
+	if err := repairDirectFeed(context.Background(), binding, store, broker, to.Add(-24*time.Hour), to); err != nil || len(calls) != 2 {
+		t.Fatalf("default repair unexpectedly enabled 1s: %v %v", calls, err)
+	}
+	calls = nil
+	if err := repairDirectFeed(context.Background(), binding, store, broker, to.Add(-24*time.Hour), to, true); err != nil || len(calls) != 3 || calls[2] != "1s" {
+		t.Fatalf("explicit 1s repair missing: %v %v", calls, err)
+	}
+}

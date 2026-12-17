@@ -59,6 +59,7 @@ func registerOKXSwap(registry *symbol.Registry, contract okx.Contract) error {
 func okxBinding(client okx.Client, contract okx.Contract, instrument symbol.Instrument) directfeed.Binding {
 	return directfeed.Binding{
 		Instrument: instrument, Provider: okx.ProviderName, Key: contract.InstID,
+		HistoryTimeframes: []string{"1s", "5s", "1m"},
 		History: func(ctx context.Context, tf string, from, to time.Time) ([]domain.Bar, error) {
 			return client.History(ctx, contract, tf, from, to)
 		},

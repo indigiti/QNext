@@ -77,6 +77,7 @@ func (s *Server) fiveSecondHealth(w http.ResponseWriter, r *http.Request) {
 		Symbols:       make([]fiveSecondSymbolHealth, 0, minInt(len(instruments), fiveSecondHealthMaxSymbols)),
 	}
 
+	selected := make([]symbol.Instrument, 0, fiveSecondHealthMaxSymbols)
 	for _, instrument := range instruments {
 		// Preserve the legacy unfiltered index view. Explicit requests may inspect
 		// any registered streaming instrument without scanning every new market.
@@ -84,14 +85,26 @@ func (s *Server) fiveSecondHealth(w http.ResponseWriter, r *http.Request) {
 			(len(requested) == 0 && !legacyFiveSecondHealthInstrument(instrument)) {
 			continue
 		}
+		selected = append(selected, instrument)
+	}
+	if len(requested) > 0 && len(selected) > fiveSecondHealthMaxSymbols {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "five_second_health_ambiguous_symbols", "message": "Use canonical instrument IDs to limit the request"})
+		return
+	}
+	for _, instrument := range selected {
 		health, err := s.currentDayFiveSecondHealth(instrument, now)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":         "five_second_health_failed",
-				"instrument_id": instrument.ID,
-				"message":       err.Error(),
-			})
-			return
+			// One unavailable calendar or history partition must not erase
+			// the health of every other market in a batch. Do not expose disk paths.
+			health = fiveSecondSymbolHealth{
+				InstrumentID: instrument.ID,
+				Symbol:       instrument.Symbol,
+				CalendarID:   instrument.CalendarID,
+				Timezone:     instrument.Timezone,
+				Status:       "UNAVAILABLE",
+				SessionState: "UNKNOWN",
+				Timeline:     []fiveSecondHealthSegment{},
+			}
 		}
 		response.Symbols = append(response.Symbols, health)
 	}

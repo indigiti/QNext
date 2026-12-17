@@ -146,7 +146,7 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 					return repairCtx.Err()
 				}
 				defer func() { <-initial }()
-				return repairDirectFeed(repairCtx, binding, store, broker, from, to)
+				return repairDirectFeed(repairCtx, binding, store, broker, from, to, state.Spec.Record1s)
 			}
 			go func() {
 				if err := repair(ctx, cutoff.Add(-24*time.Hour), cutoff); err != nil && ctx.Err() == nil {
@@ -171,7 +171,7 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 	return nil
 }
 
-func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *history.Store, broker *stream.Broker, from, to time.Time) error {
+func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *history.Store, broker *stream.Broker, from, to time.Time, record1s ...bool) error {
 	if binding.Instrument.ID == "" {
 		return errors.New("direct feed canonical instrument ID missing")
 	}
@@ -182,7 +182,11 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 	// A failed history endpoint must not prevent the other canonical lane
 	// from recovering. Cancellation still stops both lanes.
 	var failures []error
-	for _, tf := range []string{"1m", "5s"} {
+	frames := []string{"1m", "5s"}
+	if len(record1s) > 0 && record1s[0] {
+		frames = append(frames, "1s")
+	}
+	for _, tf := range frames {
 		if !binding.SupportsHistory(tf) {
 			continue
 		}
@@ -190,7 +194,7 @@ func repairDirectFeed(ctx context.Context, binding directfeed.Binding, history *
 			return errors.Join(append(failures, err)...)
 		}
 		start := from
-		if tf == "5s" && to.Sub(start) > 5*time.Minute {
+		if (tf == "5s" || tf == "1s") && to.Sub(start) > 5*time.Minute {
 			start = to.Add(-5 * time.Minute)
 		}
 		if !start.Before(to) {

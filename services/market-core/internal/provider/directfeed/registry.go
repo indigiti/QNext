@@ -170,7 +170,7 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	}
 	seenFrames := make(map[string]bool, len(binding.HistoryTimeframes))
 	for _, tf := range binding.HistoryTimeframes {
-		if seenFrames[tf] || (tf != "1m" && tf != "5s") {
+		if seenFrames[tf] || (tf != "1m" && tf != "5s" && tf != "1s") {
 			return Binding{}, errors.New("unsupported or duplicate direct history capability")
 		}
 		seenFrames[tf] = true

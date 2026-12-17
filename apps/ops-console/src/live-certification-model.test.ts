@@ -124,3 +124,15 @@ it('detects oldest stalled write and cache pressure, not just recent flush lag',
   expect(row('cache', { feed: evidence }).state).toBe('degraded');
   expect(row('cache', { feed: undefined }).state).toBe('unknown');
 });
+
+it('uses the direct instrument calendar rather than Indian calendar expiry', () => {
+  const id = 'OKX:XAU-USDT-SWAP';
+  const rows = buildCertification({ now, symbol: id, healthGeneratedAt: now,
+    health: {...health, instrument_id: id, calendar_id: 'OKX_CRYPTO_24_7'},
+    feed: {telemetry: {system_flow: {market_session: {calendar_expiry: [
+      {calendar_id: 'NSE_EQ', certified_until: '2027-01-01', days_remaining: 0, status: 'EXPIRED'},
+      {calendar_id: 'OKX_CRYPTO_24_7', certified_until: '2030-01-01', days_remaining: 1000, status: 'CERTIFIED'},
+    ]}}}},
+  });
+  expect(rows.find(r => r.id === 'calendar')?.state).toBe('live');
+});

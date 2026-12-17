@@ -91,3 +91,13 @@ it('never attributes Upstox transport to an unobserved direct instrument', () =>
   expect(nodes.find(n => n.id === 'receive')?.state).toBe('unknown');
   expect(nodes.find(n => n.id === 'subscriptions')?.detail).not.toContain('initial / reconciled keys');
 });
+
+it('separates closed-session price freshness from historical candle gaps', () => {
+  const nodes = buildFlow(feed, {...healthy, session_state: 'CLOSED', missing: 1, present: 4}, symbol, now);
+  expect(nodes.find(n => n.id === 'price')?.state).toBe('closed');
+  expect(nodes.find(n => n.id === 'storage')?.state).toBe('degraded');
+});
+it('reports queue saturation even before lag exceeds threshold', () => {
+  const current: FlowFeed = { telemetry: { ...feed.telemetry, runtime: { history: { persistence: { queued: 4096, capacity: 4096, pending: 4098, flush_lag_ms: 10 } } } } };
+  expect(state('storage', current)).toBe('degraded');
+});
