@@ -109,6 +109,16 @@ func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
 			return err
 		}
 	}
+	day := time.UnixMilli(snapshot.SnapshotAtMS).UTC().Truncate(24 * time.Hour)
+	if day != c.tickDay {
+		c.tickDay = day
+		c.tickCount = 0
+	}
+	if c.tickCount >= MaxSynPlusReplayObservations {
+		c.tickFailure = errors.New("SYN+ daily recovery observation budget exhausted")
+		return c.tickFailure
+	}
+	c.tickCount++
 	c.tickLast = snapshot
 	c.tickPending = append(c.tickPending, snapshot)
 	if len(c.tickPending) >= tickFlowBatchSize {
@@ -154,5 +164,5 @@ func (c *SynPlusCollector) TickFlowStatus() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return map[string]any{"enabled": c.cfg.TickFlow, "pending": len(c.tickPending),
-		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "failed": c.tickFailure != nil}
+		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount, "failed": c.tickFailure != nil}
 }

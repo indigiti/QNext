@@ -36,6 +36,7 @@ type SynPlusConfig struct {
 	OnChartError            func(error)
 	TickFlow                bool
 	TickFlowStartAfter      time.Time
+	TickFlowInitialCount    int
 }
 
 type SynPlusCandidate struct {
@@ -113,6 +114,8 @@ type SynPlusCollector struct {
 	tickLast      SynPlusSnapshot
 	tickFailure   error
 	tickLate      uint64
+	tickDay       time.Time
+	tickCount     int
 
 	// Private scratch is reused only under the collector lock. Published
 	// candidate diagnostics are never backed by these buffers.
@@ -193,6 +196,8 @@ func newSynPlusCollector(store *JSONLStore, ownsStore bool, cfg SynPlusConfig) (
 		cfg:       cfg,
 		chart:     chart,
 		legs:      make(map[string]synPlusLeg),
+		tickDay:   cfg.TickFlowStartAfter.UTC().Truncate(24 * time.Hour),
+		tickCount: cfg.TickFlowInitialCount,
 	}, nil
 }
 

@@ -28,6 +28,7 @@ type SharedLiveResearch struct {
 	ValidateDemand func(map[string]upstox.SubscriptionMode) error
 	WatchdogActive func(time.Time) bool
 	OptionTimeout  time.Duration
+	TickFlow       bool
 	UnderlyingKey  string
 
 	lastFull   atomic.Int64
@@ -159,7 +160,11 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	var failures int
 	var day string
 	var spot float64
-	clock := time.NewTicker(25 * time.Millisecond)
+	interval := time.Second
+	if r.TickFlow {
+		interval = 25 * time.Millisecond
+	}
+	clock := time.NewTicker(interval)
 	defer clock.Stop()
 	for {
 		if r.failed.Load() {
@@ -170,7 +175,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			return ctx.Err()
 		case now := <-clock.C:
 			active := r.WatchdogActive != nil && r.WatchdogActive(now)
-			if active && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
+			if active && len(r.frames) == 0 && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
 				r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
 				r.mark("OPTION_FEED_STALE")
 				return errors.New("current expiry full option feed is stale")
