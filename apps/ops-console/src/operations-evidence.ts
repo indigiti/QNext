@@ -23,9 +23,9 @@ export async function refreshEvidencePage(view: string) {
       rows = [['UTC','Method','Operation','HTTP status'],...result.events.map(x=>[x.at,x.method,x.operation,String(x.http_status)])];
       status.textContent = 'Recent API mutation responses only. Not a historical or tamper-proof audit.';
     } else {
-      const [runtime, cleanup, feed, storage, repair, quant, lab] = await Promise.allSettled([
+      const [runtime, cleanup, feed, storage, repair] = await Promise.allSettled([
         api.status(), api.storageOperation(), api.feedStatus(), api.storagePolicy(),
-        api.historicalRepairStatus(), api.intelligenceCleanupStatus('quant'), api.intelligenceCleanupStatus('lab'),
+        api.historicalRepairStatus(),
       ]);
       const raw = feed.status === 'fulfilled' && feed.value.ok ? feed.value.body : undefined;
       const maintenance = storage.status === 'fulfilled' ? storage.value.maintenance : undefined;
@@ -33,8 +33,6 @@ export async function refreshEvidencePage(view: string) {
       const command = runtime.status === 'fulfilled' ? runtime.value.service.operation : undefined;
       const recycle = cleanup.status === 'fulfilled' ? cleanup.value.manual_remove : undefined;
       const dispatch = cleanup.status === 'fulfilled' ? cleanup.value.recycle_dispatch : undefined;
-      const model = quant.status === 'fulfilled' ? quant.value.operation : undefined;
-      const experiment = lab.status === 'fulfilled' ? lab.value.operation : undefined;
       rows = [
         ['Operation','Observed state / last evidence','Workspace'],
         ['Runtime command', command ? [command.action, command.state, command.request_id, command.checked_at].join(' · ') : 'No command receipt observed', 'runtime'],
@@ -45,8 +43,6 @@ export async function refreshEvidencePage(view: string) {
         ['Raw retention', raw?.raw_retention ? [raw.raw_retention.mode, raw.raw_retention.last_run_at].filter(Boolean).join(' · ') : 'Not observed', 'storage'],
         ['Historical repair', repairBody ? (repairBody.running ? 'RUNNING' : repairBody.last_error ? 'FAILED · ' + repairBody.last_error : repairBody.completed_at_ms ? 'Reported complete · ' + new Date(repairBody.completed_at_ms).toISOString() : 'No completion reported') : 'Unavailable', 'candles'],
         ['NSE minute sync', raw?.nse_1m ? (raw.nse_1m.enabled ? 'Enabled · ' + String(raw.nse_1m.refresh_interval_seconds ?? 'unknown') + 's' : 'Disabled') : 'Not observed', 'market'],
-        ['Quant Intelligence', model ? [model.action, model.state, model.request_id, model.error].filter(Boolean).join(' · ') : 'No operation observed', 'intelligence'],
-        ['Intelligence Lab', experiment ? [experiment.action, experiment.state, experiment.request_id, experiment.error].filter(Boolean).join(' · ') : 'No operation observed', 'lab'],
       ];
       status.textContent = 'Latest observed operation results. Open the owning workspace to run or recover an action; API acceptance is not completion.';
     }

@@ -9,7 +9,6 @@ import {
   type LightweightVisibleTimeRange,
 } from './lightweight-chart';
 import {
-  QNextPaperMarkerClient,
   type QNextPaperMarkerSnapshot,
 } from './paper-markers';
 
@@ -94,8 +93,6 @@ export class QNextLightweightWorkspace {
   private readonly provider: QNextProvider;
   private readonly screenAwake?: ScreenAwakeController;
   private disposeAwakeControl?: () => void;
-  private readonly markerClient: QNextPaperMarkerClient;
-  private readonly markerPollIntervalMs: number;
   private readonly onActiveMarketChange?: () => void;
   private readonly symbols: LightweightSymbol[];
   private readonly timeframes: string[];
@@ -107,9 +104,6 @@ export class QNextLightweightWorkspace {
   private charts: QNextLightweightChart[] = [];
   private paneElements: HTMLElement[] = [];
   private syncDisposers: Array<() => void> = [];
-  private markerTimer?: ReturnType<typeof setTimeout>;
-  private markerPolling = false;
-  private markerSignature = '';
   private transportBadge?: HTMLSpanElement;
   private transportTimer?: ReturnType<typeof setTimeout>;
   private shell?: HTMLElement;
@@ -125,8 +119,6 @@ export class QNextLightweightWorkspace {
     this.container = options.container;
     this.provider = options.provider;
     this.screenAwake = options.screenAwake;
-    this.markerClient = new QNextPaperMarkerClient({ apiBase: options.apiBase });
-    this.markerPollIntervalMs = options.markerPollIntervalMs ?? 2_000;
     this.onActiveMarketChange = options.onActiveMarketChange;
     // Consume the same real catalog as the search modal, with no parallel selector.
     this.symbols = options.symbols.filter(item => item.type !== 'root');
@@ -151,7 +143,6 @@ export class QNextLightweightWorkspace {
   async mount(): Promise<void> {
     this.renderShell();
     await this.rebuildAllCharts();
-    this.startMarkerPolling();
     this.refreshTransportBadge();
     this.transportTimer = setInterval(() => this.refreshTransportBadge(), 1000);
   }
@@ -160,7 +151,6 @@ export class QNextLightweightWorkspace {
     this.disposeSymbolShortcut?.();
     this.disposeAwakeControl?.();
     this.disposeAwakeControl = undefined;
-    this.stopMarkerPolling();
     if (this.transportTimer) clearInterval(this.transportTimer);
     this.transportTimer = undefined;
     this.unbindSync();
@@ -335,7 +325,6 @@ export class QNextLightweightWorkspace {
     await Promise.all(this.charts.map((chart) => chart.mount()));
     this.activatePane(this.activePane);
     this.bindSync();
-    await this.refreshPaperMarkers(true);
   }
 
   private async rebuildPane(index: number): Promise<void> {
@@ -363,7 +352,6 @@ export class QNextLightweightWorkspace {
     await chart.mount();
     this.activatePane(index);
     this.bindSync();
-    await this.refreshPaperMarkers(true);
   }
 
   private createPaneElement(index: number): { wrapper: HTMLElement; host: HTMLElement } {
@@ -461,54 +449,4 @@ export class QNextLightweightWorkspace {
     for (const chart of this.charts) chart.setCrosshair(null);
   }
 
-  private startMarkerPolling(): void {
-    if (this.markerPolling) return;
-    this.markerPolling = true;
-
-    const poll = async () => {
-      if (!this.markerPolling) return;
-      try {
-        await this.refreshPaperMarkers();
-      } catch (error) {
-        console.warn('QNext paper marker refresh failed', error);
-      } finally {
-        if (this.markerPolling) {
-          this.markerTimer = setTimeout(poll, this.markerPollIntervalMs);
-        }
-      }
-    };
-
-    void poll();
-  }
-
-  private stopMarkerPolling(): void {
-    this.markerPolling = false;
-    if (this.markerTimer !== undefined) {
-      clearTimeout(this.markerTimer);
-      this.markerTimer = undefined;
-    }
-  }
-
-  private async refreshPaperMarkers(force = false): Promise<void> {
-    const snapshot = await this.markerClient.snapshot();
-    const signature = [
-      snapshot.available ? '1' : '0',
-      snapshot.enabled ? '1' : '0',
-      snapshot.instrumentId,
-      snapshot.timeframe,
-      snapshot.sessionId,
-      snapshot.markers.map((marker) => marker.id).join(','),
-    ].join('|');
-
-    if (!force && signature === this.markerSignature) return;
-    this.markerSignature = signature;
-
-    this.charts.forEach((chart) => {
-      chart.setPaperMarkers(
-        paperSnapshotMatchesChart(snapshot, chart.ticker, chart.timeframe)
-          ? snapshot.markers
-          : [],
-      );
-    });
-  }
 }

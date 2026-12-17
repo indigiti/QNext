@@ -288,53 +288,16 @@ jobs:
           control_output="$(/bin/bash "$runtime_root/deploy/qnext-ops-user" stop)"
           grep -qx stopped <<< "$control_output"
           grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
-          # A long-running ordinary model command must not block runtime
-          # controls or be claimed by another cron reconciliation.
+          # Legacy queues and Python packages must not wake a retired research worker.
           mkdir -p "$runtime_root/intelligence/qnext_intelligence"
-          cat > "$runtime_root/intelligence/qnext_intelligence/admin_worker.py" <<'PY'
-          import os, pathlib, time
-          root = pathlib.Path(os.environ["QNEXT_PRIVATE_ROOT"])
-          with (root / "run/worker-started").open("a") as handle:
-              handle.write("started\n")
-          deadline = time.monotonic() + 20
-          while not (root / "run/worker-release").exists() and time.monotonic() < deadline:
-              time.sleep(0.05)
-          PY
-          printf '%s\n' '{"action":"train","request_id":"fixture"}' > "$runtime_root/run/intelligence-request.json"
-          QNEXT_PRIVATE_ROOT="$runtime_root" /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >"$runtime_root/reconcile.log" 2>&1 &
-          worker_pid=$!
-          for attempt in {1..100}; do
-            [[ -s "$runtime_root/run/worker-started" ]] && break
-            sleep 0.05
-          done
-          test -s "$runtime_root/run/worker-started"
-          test ! -e "$runtime_root/run/supervisor.lock"
-          control_output="$(timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" stop)"
-          grep -qx QNEXT_CONTROL_VERIFIED <<< "$control_output"
+          printf '%s\n' 'raise RuntimeError("retired worker launched")' > "$runtime_root/intelligence/qnext_intelligence/admin_worker.py"
+          printf '%s\n' '{"action":"train","request_id":"retired-fixture"}' > "$runtime_root/run/intelligence-request.json"
+          cp "$runtime_root/run/intelligence-request.json" "$runtime_root/request-original.json"
           timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" reconcile >/dev/null
-          test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
-          test -s "$runtime_root/run/intelligence-request.json"
-          touch "$runtime_root/run/worker-release"
-          wait "$worker_pid"
-          for attempt in {1..100}; do
-            [[ ! -e "$runtime_root/run/intelligence-request.json" ]] && break
-            sleep 0.05
-          done
-          test ! -e "$runtime_root/run/intelligence-request.json"
-          # Wait for the independent worker lock, not the lifecycle lock.
-          flock -w 5 "$runtime_root/run/intelligence-worker.lock" true
-          # Interrupted worker with an uncertain side effect is not replayed.
-          printf '%s\n' '{"action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-request.json"
-          printf '%s\n' '{"state":"RUNNING","action":"train","request_id":"interrupted"}' > "$runtime_root/run/intelligence-result.json"
           timeout 8s /bin/bash "$runtime_root/deploy/qnext-ops-user" intelligence-reconcile >/dev/null
-          test "$(wc -l < "$runtime_root/run/worker-started")" -eq 1
-          test ! -e "$runtime_root/run/intelligence-request.json"
-          python3 - "$runtime_root/run/intelligence-result.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1]) as handle:
-              result = json.load(handle)
-          assert result["state"] == "UNVERIFIED" and result["request_id"] == "interrupted"
-          PY
+          cmp "$runtime_root/run/intelligence-request.json" "$runtime_root/request-original.json"
+          test ! -e "$runtime_root/run/intelligence-result.json"
+          test ! -e "$runtime_root/run/intelligence-worker.lock"
           rm -rf "$runtime_root"
 
       - name: Assemble public/private release bundle
@@ -343,7 +306,7 @@ jobs:
           set -euo pipefail
           rm -rf release
           mkdir -p release/public/admin
-          mkdir -p release/private/bin release/private/config release/private/deploy release/private/strategy-lab release/private/intelligence
+          mkdir -p release/private/bin release/private/config release/private/deploy
 
           cp -a apps/workspace/dist/. release/public/
           cp apps/workspace/public/.htaccess release/public/.htaccess
@@ -358,9 +321,6 @@ jobs:
           printf '%s\n' "${binary_name}" > release/private/bin/qnext-market-core.current
           install -m 0750 build/qnext-data-collector "release/private/bin/${collector_binary_name}"
           printf '%s\n' "${collector_binary_name}" > release/private/bin/qnext-data-collector.current
-          cp -a services/strategy-lab/qnext_strategy_lab release/private/strategy-lab/
-          cp -a services/intelligence/qnext_intelligence release/private/intelligence/
-          cp services/intelligence/README.md release/private/intelligence/README.md
           mkdir -p release/private/ops-api
           cp -a services/ops-api/bootstrap.php services/ops-api/public services/ops-api/src release/private/ops-api/
 
@@ -381,17 +341,12 @@ jobs:
           cp config/q1-market.example.json release/private/config/q1-market.example.json
           cp config/qnext-direct-feeds.example.json release/private/config/qnext-direct-feeds.example.json
           cp config/q3-resilience.example.json release/private/config/q3-resilience.example.json
-          cp config/q3-intelligence.example.json release/private/config/q3-intelligence.example.json
           cp config/qnext-indicators.example.json release/private/config/qnext-indicators.example.json
-          cp config/qnext-calicells.example.json release/private/config/qnext-calicells.example.json
-          cp config/intelligence-lab-ml.requirements.lock release/private/config/intelligence-lab-ml.requirements.lock
 
           install -m 0750 deploy/qnext-ops-helper release/private/deploy/qnext-ops-helper
           install -m 0750 deploy/qnext-ops-web release/private/deploy/qnext-ops-web
           install -m 0750 deploy/qnext-ops-user release/private/deploy/qnext-ops-user
           install -m 0750 deploy/qnext-stage-release release/private/deploy/qnext-stage-release
-          install -m 0750 deploy/qnext-intelligence-lab-python release/private/deploy/qnext-intelligence-lab-python
-          install -m 0750 deploy/qnext-ml-dependencies release/private/deploy/qnext-ml-dependencies
           install -m 0750 scripts/diagnostics/qnext_storage_inventory.py release/private/deploy/qnext-storage-inventory
           install -m 0750 scripts/diagnostics/qnext_research_archive.py release/private/deploy/qnext-research-archive
           install -m 0750 scripts/diagnostics/qnext_storage_maintenance.py release/private/deploy/qnext-storage-maintenance
@@ -410,10 +365,6 @@ jobs:
                    ("qnext-storage-inventory", "qnext-research-archive",
                     "qnext-storage-maintenance", "qnext-candle-compression",
                     "qnext-candle-retirement")]
-          # Apply the same AST-equivalence packing to the two shipped
-          # Python packages, not just maintenance tools.
-          paths += sorted((root / "intelligence/qnext_intelligence").rglob("*.py"))
-          paths += sorted((root / "strategy-lab/qnext_strategy_lab").rglob("*.py"))
           for path in paths:
               name = str(path)
               original = path.read_text(encoding="utf-8")
@@ -479,7 +430,6 @@ jobs:
           cp deploy/qnext-runtime.env.example release/private/deploy/
           cp deploy/qnext-sudoers.example release/private/deploy/
 
-          ml_lock_sha="$(sha256sum config/intelligence-lab-ml.requirements.lock | awk '{print $1}')"
           cat > release/release-manifest.json <<EOF
           {
             "schema": "QNEXT.RELEASE/1",
@@ -497,16 +447,9 @@ jobs:
             },
             "services": {
               "market_core": "${binary_name}",
-              "data_collector": "${collector_binary_name}",
-              "syn_plus_paper": "strategy-lab/qnext_strategy_lab/syn_plus_runtime.py",
-              "quant_intelligence": "intelligence/qnext_intelligence/learning_cli.py",
-              "intelligence_lab_ml": "external:ml-dependencies/current/requirements.lock"
+              "data_collector": "${collector_binary_name}"
             },
-            "ml_dependencies": {
-              "mode": "separate-versioned-artifact",
-              "artifact_prefix": "qnext-ml-dependencies-",
-              "lock_sha256": "${ml_lock_sha}"
-            },
+            "profile": "chart-core",
             "routes": {
               "workspace": "/qnext/",
               "public_symbols": "/qnext/api/v1/symbols/",
@@ -553,34 +496,19 @@ jobs:
           test "$(cat release/private/bin/qnext-data-collector.current)" = "${collector_binary_name}"
           test "$(sha256sum "release/private/bin/${binary_name}" | cut -d ' ' -f1)" = "$core_sha"
           test "$(sha256sum "release/private/bin/${collector_binary_name}" | cut -d ' ' -f1)" = "$collector_sha"
-          test -f release/private/strategy-lab/qnext_strategy_lab/syn_plus_runtime.py
-          PYTHONPATH=release/private/strategy-lab python3 -m compileall -q release/private/strategy-lab/qnext_strategy_lab
-          test -f release/private/intelligence/qnext_intelligence/learning_cli.py
-          PYTHONPATH=release/private/intelligence python3 -m compileall -q release/private/intelligence/qnext_intelligence
-          PYTHONPATH=release/private/intelligence python3 -m qnext_intelligence.learning_cli --help >/dev/null
-          PYTHONPATH=release/private/intelligence python3 -m qnext_intelligence.lab_worker --help >/dev/null
-          # Exercise the exact packed packages against the existing suites.
-          PYTHONPATH="$(pwd)/release/private/strategy-lab" python3 -m unittest discover -s services/strategy-lab/tests -v
-          PYTHONPATH="$(pwd)/release/private/intelligence" python3 -m unittest discover -s services/intelligence/tests -v
-          test -s release/private/config/intelligence-lab-ml.requirements.lock
+          # These absences are part of the new production release contract.
+          test ! -e release/private/strategy-lab
+          test ! -e release/private/intelligence
           test ! -e release/private/intelligence-lab-wheels
-          # Core-only deployment remains fully usable via Ridge before the optional
-          # versioned ML wheelhouse is installed under the persistent private root.
-          if QNEXT_PRIVATE_ROOT="$(pwd)/release/private" \
-              QNEXT_LAB_BOOTSTRAP_PYTHON=python3.11 \
-              release/private/deploy/qnext-intelligence-lab-python status >/dev/null; then
-            echo "unexpectedly provisioned ML in the lightweight core bundle" >&2
-            exit 1
-          fi
-          grep -q '"state":"UNAVAILABLE"' release/private/run/intelligence-lab-python.json
-          rm -rf release/private/runtime release/private/run
+          test ! -e release/private/deploy/qnext-intelligence-lab-python
+          test ! -e release/private/deploy/qnext-ml-dependencies
+          test ! -e release/private/config/intelligence-lab-ml.requirements.lock
+          test ! -e release/private/config/q3-intelligence.example.json
           test -f release/private/ops-api/public/index.php
           test -f release/private/ops-api/src/PaperProxy.php
           test -x release/private/deploy/qnext-ops-helper
           test -x release/private/deploy/qnext-ops-user
           test -x release/private/deploy/qnext-stage-release
-          test -x release/private/deploy/qnext-intelligence-lab-python
-          test -x release/private/deploy/qnext-ml-dependencies
           test -s release/release-manifest.json
 
           # Validation above may create bytecode; ship source only.
@@ -673,6 +601,9 @@ jobs:
           assert packaged==published, "release manifest and public release ID mismatch"
           assert packaged['commit']==os.environ['GITHUB_SHA'], "artifact identity mismatch"
           assert packaged['artifact']=='digiops-release', "unexpected artifact name"
+          assert packaged['profile']=='chart-core'
+          for retired in ('private/strategy-lab', 'private/intelligence', 'private/intelligence-lab-wheels', 'private/deploy/qnext-intelligence-lab-python', 'private/deploy/qnext-ml-dependencies'):
+              assert not (root/retired).exists(), retired
           PY
           python3 scripts/release/release_inventory.py verify downloaded-release
           python3 scripts/release/performance_gate.py downloaded-release

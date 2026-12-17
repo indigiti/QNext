@@ -17,9 +17,9 @@ import (
 	"github.com/indigiti/QNext/services/market-core/internal/stream"
 )
 
-// attachSharedResearch is an opt-in staging migration. The existing collector
-// retains only its paper runtime in this mode. The existing research price,
-// canonical history and live volume reconciliation implementations are reused.
+// attachSharedResearch owns SYN+ in shared transport mode. The standalone
+// collector is retained for legacy transport and maintenance commands. The
+// existing price, history and live volume reconciliation contracts are reused.
 func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store, poolPolicy upstox.PoolPolicy) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig

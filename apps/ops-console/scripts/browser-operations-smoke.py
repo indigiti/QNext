@@ -213,14 +213,14 @@ def main():
                 assert ("/service/stop", "POST") not in calls
 
                 views = ["market", "directory", "providers", "symbols", "routing", "sessions",
-                         "pipeline", "candles", "synthetic", "indicators", "intelligence", "lab",
+                         "pipeline", "candles", "synthetic", "indicators",
                          "jobs", "audit", "diagnostics", "settings", "security", "dashboard",
                          "runtime", "releases", "storage"]
                 for width in (1440, 1024, 390):
                     page.set_viewport_size({"width": width, "height": 1000})
                     for view in views:
                         navigate(view)
-                        # All 21 routes must retain ownership at desktop/tablet/mobile.
+                        # All 19 routes must retain ownership at desktop/tablet/mobile.
                         assert page.locator(f'main.grid > [data-ops-view="{view}"]:visible').count() > 0, (width, view)
                         assert page.locator(f'main.grid > [data-ops-view]:not([data-ops-view="{view}"]):visible').count() == 0, (width, view)
                         assert page.locator('.ops-screen-frame:not(:has(.ops-market-scope)):has(.ops-screen-sections[hidden]):visible').count() == 0, (width, view)

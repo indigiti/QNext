@@ -16,8 +16,6 @@ type View =
   | 'candles'
   | 'synthetic'
   | 'indicators'
-  | 'intelligence'
-  | 'lab'
   | 'runtime'
   | 'releases'
   | 'diagnostics'
@@ -56,19 +54,11 @@ const views: Record<View, ViewMeta> = {
   },
   synthetic: {
     title: 'Synthetic',
-    description: 'NIFTY-SYN+ research synthetic and isolated forward paper evaluation.',
+    description: 'NIFTY-SYN+ live synthetic formation and diagnostics.',
   },
   indicators: {
     title: 'Indicators',
     description: 'Native indicators, Pine v6 execution and Indie v5 source library.',
-  },
-  intelligence: {
-    title: 'Quant Intelligence',
-    description: 'Production candidates, controlled training, promotion gates and rollback.',
-  },
-  lab: {
-    title: 'Intelligence Lab',
-    description: 'Isolated chart experiments, ML challengers, backtests and certification.',
   },
   runtime: {
     title: 'System health',
@@ -119,10 +109,6 @@ const navGroups: Array<{ label: string; items: Array<{ view: View; label: string
   ] },
   { label: 'Indicators', items: [
     { view: 'indicators', label: 'Indicators & Pine', icon: '⌁' },
-  ] },
-  { label: 'Intelligence', items: [
-    { view: 'intelligence', label: 'Quant Intelligence', icon: '◫' },
-    { view: 'lab', label: 'Intelligence Lab', icon: '◈' },
   ] },
   { label: 'System Operations', items: [
     { view: 'runtime', label: 'System health', icon: '⚡' },
@@ -175,8 +161,6 @@ function classifyCards(): void {
 
   setCardView(document.querySelector<HTMLElement>('#syn-plus-status-card'), 'synthetic');
   setCardView(document.querySelector<HTMLElement>('#custom-indicators-card'), 'indicators');
-  setCardView(document.querySelector<HTMLElement>('#quant-intelligence-card'), 'intelligence');
-  setCardView(document.querySelector<HTMLElement>('#intelligence-lab-card'), 'lab');
 
   setCardView(document.querySelector<HTMLElement>('#workspace-settings-card'), 'settings');
   setCardView(findCard('#secret-form'), 'routing', 'broker-secrets-card');
@@ -187,11 +171,7 @@ function classifyCards(): void {
   document.querySelectorAll<HTMLElement>('main.grid > .card:not([data-ops-view])').forEach((card) => {
     const id = card.id.toLowerCase();
     const text = `${id} ${card.querySelector('.eyebrow')?.textContent ?? ''} ${card.querySelector('h2')?.textContent ?? ''}`.toLowerCase();
-    if (text.includes('intelligence lab')) {
-      card.dataset.opsView = 'lab';
-    } else if (text.includes('quant intelligence') || text.includes('model') || text.includes('strategy')) {
-      card.dataset.opsView = 'intelligence';
-    } else if (text.includes('indicator')) {
+    if (text.includes('indicator')) {
       card.dataset.opsView = 'indicators';
     } else if (text.includes('synthetic') || text.includes('syn+')) {
       card.dataset.opsView = 'synthetic';
@@ -215,8 +195,6 @@ const navIconPaths: Record<View, string> = {
   candles: '<path d="M6 3v18M18 3v18"/><rect x="3" y="7" width="6" height="9" rx="1"/><rect x="15" y="5" width="6" height="13" rx="1"/>',
   synthetic: '<path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>',
   indicators: '<path d="M4 17 10 7l4 6 6-9"/><path d="M4 21h16"/>',
-  intelligence: '<path d="M12 18v4M8 12v8M16 8v12M4 16v4M20 4v16"/>',
-  lab: '<path d="M9 3h6M10 3v7l-6 9a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3l-6-9V3"/><path d="M7 16h10"/>',
   runtime: '<path d="m13 2-3 8h8L9 22l2-9H4z"/>',
   releases: '<path d="M12 16V3m-5 5 5-5 5 5"/><path d="M4 16v4h16v-4"/>',
   diagnostics: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',

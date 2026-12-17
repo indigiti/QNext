@@ -58,12 +58,12 @@ describe('QNeXT admin UX contract', () => {
   });
 
   it('maintains every administrative view and clear grouped navigation', () => {
-    for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'lab', 'intelligence', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
+    for (const view of ['dashboard', 'market', 'candles', 'synthetic', 'indicators', 'runtime', 'storage', 'diagnostics', 'releases', 'settings', 'security']) {
       expect(shell).toContain(`view: '${view}'`);
     }
     const nav = shell.split('const navGroups:')[1]?.split('function html')[0] ?? '';
     expect([...nav.matchAll(/\{ label: '([^']+)', items:/g)].map(match => match[1])).toEqual([
-      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'Intelligence', 'System Operations', 'Settings',
+      'Command Centre', 'Markets', 'Data & Storage', 'Synthetic Engine', 'Indicators', 'System Operations', 'Settings',
     ]);
     expect(shell).not.toContain('data-ops-area=');
     expect(shell).toContain('group.hidden = matching === 0;');

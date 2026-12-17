@@ -176,7 +176,7 @@ async function bootstrapVela(timeframes: string[]) {
     registerIcon, registerWidgetAction, VelaWorkspace, clockCorrection,
     createQNextPineEngine, resolveQNextPineMode, withConfirmedMtfRecompute,
     VELA_INITIAL_HISTORY, installVelaPanHistory, VelaSignalTrace, installVelaSignalTrace,
-    QNextIndicatorEngine, mountIntelligenceLabShadowBridge, registerVelaAppearanceAction,
+    QNextIndicatorEngine, registerVelaAppearanceAction,
     registerVelaScreenAwakeAction, installVelaWheelZoomControl, registerVelaZoomSettings,
     registerIndicatorTemplates, registerVelaChartAlertAction, syncVelaChartAlertAction,
     velaChartAlerts, withChartAlertSwitch,
@@ -288,7 +288,7 @@ async function bootstrapVela(timeframes: string[]) {
       disposeHistory();
       workspace.destroy();
     });
-    return; // No tab quote subscriptions or Shadow-Live observations in the lab.
+    return; // No tab quote subscriptions in the historical indicator editor.
   }
   const tab = installBrowserTab(quotes, () => workspace.chart.market);
   // Selection changes are immediate; regular updates are limited to 1 Hz.
@@ -311,17 +311,7 @@ async function bootstrapVela(timeframes: string[]) {
   syncVelaChartAlertAction();
   installVelaPanHistory(workspace);
   if (pineTrace) installVelaSignalTrace(workspace, pineTrace);
-  const labResolverProvider = catalogProvider;
-  // Keep Shadow-Live collection for Admin/Intelligence Lab, but do not mount
-  // the floating public chart status or the manual Send to Lab widget.
-  mountIntelligenceLabShadowBridge(
-    workspace as unknown as Parameters<typeof mountIntelligenceLabShadowBridge>[0],
-    (symbol) => labResolverProvider.resolveInstrumentID(symbol),
-    (instrumentID, timeframe, range) =>
-      labResolverProvider.getCanonicalBars(instrumentID, timeframe, range),
-    (instrumentID, timeframe, range) =>
-      labResolverProvider.getBars(instrumentID, timeframe, range),
-  );
+
 }
 
 async function bootstrapLightweight(

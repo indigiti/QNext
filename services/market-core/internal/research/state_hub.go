@@ -81,7 +81,6 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 		SourceTime: sourceTime,
 		Plan:       plan,
 		Spot:       h.spot,
-		Updates:    make(map[string]ResearchStateEntry),
 	}
 	if feed, ok := envelope.Feeds[plan.UnderlyingKey]; ok && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 		h.spot = feed.LTPC.LTP
@@ -100,6 +99,9 @@ func (h *ResearchStateHub) Observe(envelope upstox.DecodedEnvelope, plan upstox.
 		}
 		entry := ResearchStateEntry{State: market, UpdatedAt: sourceTime}
 		h.state[providerKey] = entry
+		if update.Updates == nil {
+			update.Updates = make(map[string]ResearchStateEntry)
+		}
 		update.Updates[providerKey] = entry
 	}
 

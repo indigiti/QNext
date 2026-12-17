@@ -57,5 +57,6 @@ it('isolates the on-demand historical Indicator Lab from production charts and S
   expect(workspaceSource).toContain("const engine = indicatorLabMode ? 'vela'");
   expect(workspaceSource).toContain('if (!indicatorLabMode) screenAwake.start()');
   expect(workspaceSource).toContain("persist: indicatorLabMode ? 'qnext-indicator-lab-v1'");
-  expect(workspaceSource.indexOf('return; // No tab quote subscriptions')).toBeLessThan(workspaceSource.indexOf('mountIntelligenceLabShadowBridge('));
+  expect(workspaceSource).toContain('return; // No tab quote subscriptions');
+  expect(workspaceSource).not.toContain('mountIntelligenceLabShadowBridge(');
 });

@@ -24,15 +24,6 @@
       "max_bytes": 6945500,
       "budget_reason": "Reallocate unused component headroom to market-core and Admin for PR #273; aggregate component allowances and overall runtime cap unchanged. PR #275 reallocates 6000 bytes to Admin; measured collector 6643982 bytes. PR #307 measured 6,795,534 bytes; transfer 40,000 bytes of unused allowance to Market Core. PR #308 measured 6,811,918 bytes; transfer 55,000 bytes of unused allowance to Market Core. PR #310 measured 6,893,838 bytes; transfer 47,500 bytes to Market Core and Admin. Aggregate allowances and benchmark thresholds unchanged. PR #312 exact-head measured 6,902,030 bytes; transfer 15,000 bytes to Market Core, retaining 157,970 bytes of measured collector headroom. Total runtime cap and performance thresholds unchanged. PR #314 measured 6,902,030 bytes; transfer 20,000 bytes to Market Core, retaining 137,970 bytes of measured headroom. Overall and aggregate caps unchanged. Transfer a further 2,500 bytes to Admin for operational fault evidence; overall cap and aggregate allowances remain unchanged. PR318 measured 6,906,126 bytes; transfer 14,000 bytes to the three components without changing aggregate or total release limits. PR #327 exact-head build measured Market Core 9,412,875 bytes and collector 6,910,222 bytes. Transfer 5,000 bytes of unused collector allowance to Market Core for bounded process resource telemetry; aggregate component allowances, total release cap and runtime benchmark thresholds unchanged. PR #329 exact-head release measured Market Core 9,421,067 bytes, deployment tools 180,999 bytes and collector 6,918,414 bytes. Transfer 8,000 and 2,000 bytes from unused collector allowance for managed startup fencing and server clock; aggregate component allowances, 21,500,000-byte total cap and performance thresholds unchanged. PR #332 exact-head af589d600faa measured 6,918,414 bytes; transfer 54,000 bytes to Market Core, Ops API and Admin. Aggregate component allowance unchanged. PR #335 exact-head d3202ddeaf49 measured Market Core 9,478,411 bytes, Admin 429,435 bytes, collector 6,918,414 bytes and total 21,598,821 bytes. Transfer 17,000 and 2,000 bytes from unused collector allowance; aggregate component allowances, total cap and runtime benchmark thresholds unchanged. PR #335 ffbe17f50217 passed 11 functional workflows; exact bundle measured 21,645,545 bytes, Market Core 9,515,275, collector 6,934,798, workspace 4,105,097. Reallocate 88,000 bytes of workspace component allowance (78,000 core, 10,000 collector). Explicitly increase aggregate runtime payload ceiling by 100,000 bytes (0.46%) for the coordinated functional scope; runtime CPU, latency, RAM, gzip and regression gates remain unchanged. Exact new-head measurement required."
     },
-    "intelligence": {
-      "baseline_bytes": 208227,
-      "max_bytes": 242000,
-      "budget_reason": "Bounded offline dormant intelligence retention worker; total runtime cap unchanged."
-    },
-    "strategy-lab": {
-      "baseline_bytes": 47554,
-      "max_bytes": 55000
-    },
     "ops-api": {
       "baseline_bytes": 155649,
       "max_bytes": 216000,

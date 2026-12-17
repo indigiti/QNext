@@ -158,3 +158,19 @@ func TestOptionRecordingOffPreservesSynPlusJournal(t *testing.T) {
 		}
 	}
 }
+
+func TestResearchStateHubSpotOnlyDoesNotAllocateOptionUpdates(t *testing.T) {
+	consumer := &recordingStateConsumer{}
+	hub := NewResearchStateHub(consumer)
+	plan := upstox.ResearchPlan{UnderlyingKey: "spot"}
+	if err := hub.Observe(upstox.DecodedEnvelope{
+		Type: "live_feed", CurrentTS: "1790568000000",
+		Feeds: map[string]upstox.Feed{"spot": {LTPC: &upstox.LTPC{LTP: 25010}}},
+	}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(consumer.updates) != 1 || !consumer.updates[0].SpotUpdated ||
+		consumer.updates[0].Spot != 25010 || consumer.updates[0].Updates != nil {
+		t.Fatalf("unexpected spot-only update: %+v", consumer.updates)
+	}
+}

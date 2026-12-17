@@ -54,7 +54,6 @@ func main() {
 		log.Fatal(err)
 	}
 	storageRoot := env("QNEXT_STORAGE_ROOT", "./storage")
-	go superviseSynPlusPaperRuntime(ctx, storageRoot, market.Symbol)
 	if strings.TrimSpace(os.Getenv("QNEXT_SHARED_UPSTOX")) == "1" {
 		log.Print("SYN+ diagnostic stage=SHARED_TRANSPORT")
 		<-ctx.Done()
@@ -71,15 +70,18 @@ func main() {
 		}
 	}()
 
-	collector, err := research.NewOptionsCollectorWithStore(store)
-	if err != nil {
-		log.Fatalf("create research collector: %v", err)
-	}
-	defer func() {
-		if err := collector.Close(); err != nil {
-			log.Printf("close research collector: %v", err)
+	var collector *research.OptionsCollector
+	if len(research.OptionSnapshotIntervals()) != 0 {
+		collector, err = research.NewOptionsCollectorWithStore(store)
+		if err != nil {
+			log.Fatalf("create research collector: %v", err)
 		}
-	}()
+		defer func() {
+			if err := collector.Close(); err != nil {
+				log.Printf("close research collector: %v", err)
+			}
+		}()
+	}
 
 	shadowPublisher := newSynPlusShadowPublisher(
 		env("QNEXT_MARKET_CORE_URL", "http://127.0.0.1:18080"),
@@ -92,7 +94,6 @@ func main() {
 		log.Printf("SYN+ permanent dependency omission held: %v", dependencyErr)
 	}
 	var lastSnapshotLog time.Time
-	lastQuality := ""
 	synPlus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
 		InstrumentID:            env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
 		Version:                 env("QNEXT_SYN_PLUS_VERSION", strings.ToLower(market.Symbol)+"-syn-plus-v1"),
@@ -105,8 +106,7 @@ func main() {
 			now := time.Now()
 			if now.Sub(lastSnapshotLog) >= 15*time.Second {
 				lastSnapshotLog = now
-				lastQuality = snapshot.Quality
-				log.Printf("SYN+ diagnostic snapshot quality=%s valid=%d rejected=%d", lastQuality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
+				log.Printf("SYN+ diagnostic snapshot quality=%s valid=%d rejected=%d", snapshot.Quality, snapshot.ValidCandidates, snapshot.RejectedCandidates)
 			}
 			shadowPublisher.Publish(snapshot)
 		},
@@ -151,7 +151,10 @@ func main() {
 		env("QNEXT_SYN_PLUS_INSTRUMENT_ID", "QNEXT:"+market.Symbol+"-SYN+"),
 		strings.Join(candleTimeframes, ","),
 	)
-	hub := research.NewResearchStateHub(collector, synPlus)
+	hub := research.NewResearchStateHub(synPlus)
+	if collector != nil {
+		hub = research.NewResearchStateHub(collector, synPlus)
+	}
 	if err := runner.Run(ctx, accessToken, market.Underlying.ProviderKey, hub); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("qnext-data-collector stopped: %v", err)
 	}

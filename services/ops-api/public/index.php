@@ -3,11 +3,8 @@
 declare(strict_types=1);
 
 use QNext\Ops\Auth;
-use QNext\Ops\IntelligenceControl;
-use QNext\Ops\IntelligenceLabControl;
 use QNext\Ops\OpsConfig;
 use QNext\Ops\OpsController;
-use QNext\Ops\PaperProxy;
 use QNext\Ops\LoginThrottle;
 use QNext\Ops\StorageHealth;
 use QNext\Ops\StorageDays;
@@ -15,8 +12,6 @@ use QNext\Ops\StoragePolicy;
 use QNext\Ops\SessionPolicy;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
-require_once dirname(__DIR__) . '/src/IntelligenceControl.php';
-require_once dirname(__DIR__) . '/src/IntelligenceLabControl.php';
 require_once dirname(__DIR__) . '/src/LoginThrottle.php';
 require_once dirname(__DIR__) . '/src/SessionPolicy.php';
 require_once dirname(__DIR__) . '/src/StoragePolicy.php';
@@ -49,7 +44,7 @@ function request_body(): array
 {
     // Bound request memory before parsing, including chunked requests.
     // Large indicator imports still have a generous 2 MiB envelope.
-    $limit = (request_path() === '/intelligence-lab/import' ? 9 : 2) * 1024 * 1024;
+    $limit = 2 * 1024 * 1024;
     $length = $_SERVER['CONTENT_LENGTH'] ?? '';
     if (is_string($length) && ctype_digit($length) && (float) $length > $limit) {
         respond(413, ['error' => 'request body too large']);
@@ -329,9 +324,9 @@ try {
     }
 
     $controller = new OpsController($config);
-    $paper = new PaperProxy($config->paperRuntimeUrl);
-    $intelligence = new IntelligenceControl($config);
-    $intelligenceLab = new IntelligenceLabControl($config);
+    if (preg_match('#^/(?:intelligence|intelligence-lab|syn-plus-paper)(?:/|$)#D', $path)) {
+        respond(410, ['error' => 'Research module retired from QNext Core']);
+    }
 
     // Destructive history movements are disabled unless the PHP host is explicitly opted in.
     $storageActionsEnabled = in_array(
@@ -486,66 +481,8 @@ try {
     if ($method === 'POST' && $path === '/performance-report') {
         respond(200, $controller->capturePerformanceReport());
     }
-    if ($method === 'POST' && in_array($path, ['/intelligence/cleanup', '/intelligence-lab/cleanup'], true)) {
-        $body = request_body();
-        $operation = $body['operation'] ?? null;
-        if (!in_array($operation, ['preview', 'quarantine', 'restore', 'purge'], true)) {
-            respond(400, ['error' => 'invalid cleanup operation']);
-        }
-        if ($operation !== 'preview' && !$storageActionsEnabled) {
-            respond(403, ['error' => 'storage actions are locked until staging verification']);
-        }
-        respond(200, $path === '/intelligence/cleanup' ? $intelligence->cleanup($body) : $intelligenceLab->cleanup($body));
-    }
-    if ($method === 'GET' && $path === '/intelligence') {
-        respond(200, $intelligence->status());
-    }
-    if ($method === 'POST' && $path === '/intelligence/train') {
-        respond(200, $intelligence->train(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence/promote') {
-        respond(200, $intelligence->promote(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence/rollback') {
-        respond(200, $intelligence->rollback(request_body()));
-    }
-    if ($method === 'GET' && preg_match('#^/intelligence-lab/advisory/([A-Za-z0-9_-]{1,96})$#D', $path, $matches)) {
-        respond(200, $intelligenceLab->certifiedAdvisory($matches[1]));
-    }
-    if ($method === 'GET' && $path === '/intelligence-lab') {
-        respond(200, $intelligenceLab->status() + ['storage_actions_enabled' => $storageActionsEnabled]);
-    }
-    // Reversible removal of one unused Lab experiment is independent of the
-    // global destructive storage gate. The serialized worker revalidates it.
-    if ($method === 'POST' && $path === '/intelligence-lab/remove') {
-        respond(200, $intelligenceLab->removeExperiment(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence-lab/import') {
-        respond(200, $intelligenceLab->importSnapshot(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence-lab/backtest') {
-        respond(200, $intelligenceLab->backtest(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence-lab/shadow/start') {
-        respond(200, $intelligenceLab->startShadow(request_body()));
-    }
-    if ($method === 'POST' && $path === '/intelligence-lab/shadow/certify') {
-        respond(200, $intelligenceLab->certifyShadow(request_body()));
-    }
-    if ($method === 'GET' && $path === '/intelligence-lab/shadow-targets') {
-        respond(200, $intelligenceLab->shadowTargets());
-    }
-    if ($method === 'POST' && $path === '/intelligence-lab/shadow-observation') {
-        respond(200, $intelligenceLab->submitShadowObservation(request_body()));
-    }
     if ($method === 'GET' && $path === '/syn-plus-diagnostics') {
         respond(200, $controller->synPlusDiagnostics());
-    }
-    if ($method === 'GET' && $path === '/syn-plus-paper') {
-        respond(200, $paper->status());
-    }
-    if ($method === 'POST' && $path === '/syn-plus-paper') {
-        respond(200, $paper->control(request_body()));
     }
     if ($method === 'GET' && preg_match('#^/instrument-search/(NSE|BSE)/([0-9]{1,5})/(.+)$#D', $path, $matches)) {
         respond(200, $controller->instrumentSearch($matches[1], rawurldecode($matches[3]), (int) $matches[2]));
