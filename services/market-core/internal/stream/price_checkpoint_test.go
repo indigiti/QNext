@@ -84,3 +84,16 @@ func TestSynPlusCheckpointSuffixAndCorruptionFallback(t *testing.T) {
 		t.Fatalf("corrupt checkpoint did not use authoritative replay: %v", err)
 	}
 }
+
+func TestCheckpointReleaseRevision(t *testing.T) {
+	original := checkpointBuildRevision
+	t.Cleanup(func() { checkpointBuildRevision = original })
+	checkpointBuildRevision = "0123456789abcdef0123456789abcdef01234567"
+	if got := checkpointVersion(); got != "QNEXT.SYNPLUS.PRICE.CHECKPOINT/1:"+checkpointBuildRevision {
+		t.Fatalf("release provenance ignored: %q", got)
+	}
+	checkpointBuildRevision = "invalid"
+	if got := checkpointVersion(); got != "" {
+		t.Fatalf("invalid provenance accepted: %q", got)
+	}
+}

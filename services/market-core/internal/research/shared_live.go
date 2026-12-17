@@ -127,11 +127,14 @@ func (r *SharedLiveResearch) signal() {
 
 func (r *SharedLiveResearch) setPlan(plan upstox.ResearchPlan) {
 	demand := upstox.ResearchDemand(plan)
+	previous := r.planInfo.Load()
+	if previous == nil || previous.current != plan.CurrentExpiry {
+		r.lastFull.Store(0)
+	}
 	r.planInfo.Store(&sharedPlanInfo{
 		current: plan.CurrentExpiry, next: plan.NextExpiry,
 		full: len(plan.FullKeys), greeks: len(plan.GreekKeys),
 	})
-	r.lastFull.Store(0)
 	r.demand.Store(&demand)
 	r.signal()
 }
@@ -296,9 +299,14 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			}
 			r.retryAt.Store(0)
 			wasEmpty := plan.CurrentExpiry == ""
+			expiryChanged := plan.CurrentExpiry != next.CurrentExpiry
 			plan = next
 			r.setPlan(plan)
-			lastFullAt = now
+			// ATM changes cannot extend the watchdog indefinitely when
+			// no current-expiry option frames are actually arriving.
+			if expiryChanged || lastFullAt.IsZero() {
+				lastFullAt = now
+			}
 			r.mark("WAITING_OPTION_FRAMES")
 			if wasEmpty {
 				if err := sink.Observe(frame, plan); err != nil {

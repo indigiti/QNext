@@ -23,6 +23,10 @@ import (
 
 const checkpointMaxBytes = 64 * 1024 * 1024
 
+// Set only by the clean, revision-bound release build. The release disables
+// Go VCS stamping to keep backend identity independent of frontend changes.
+var checkpointBuildRevision string
+
 type priceCheckpoint struct {
 	Version    string
 	Calendar   string
@@ -56,6 +60,9 @@ type priceReplay struct {
 // Bind persisted recurrence state to an exact clean source revision. A
 // binary without build provenance uses the full authoritative replay.
 func checkpointVersion() string {
+	if checkpointBuildRevision != "" {
+		return checkpointRevisionVersion(checkpointBuildRevision)
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
@@ -69,7 +76,17 @@ func checkpointVersion() string {
 			modified = setting.Value
 		}
 	}
-	if revision == "" || modified != "false" {
+	if modified != "false" {
+		return ""
+	}
+	return checkpointRevisionVersion(revision)
+}
+
+func checkpointRevisionVersion(revision string) string {
+	if len(revision) != 40 {
+		return ""
+	}
+	if _, err := hex.DecodeString(revision); err != nil {
 		return ""
 	}
 	return "QNEXT.SYNPLUS.PRICE.CHECKPOINT/1:" + revision

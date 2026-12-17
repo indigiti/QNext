@@ -65,6 +65,15 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	if !cutoff.Equal(at.Truncate(time.Second).Add(4 * time.Second)) {
 		t.Fatalf("stale clock did not seal elapsed prefix: %v", cutoff)
 	}
+	status := collector.TickFlowStatus()
+	if status["rejected_observations"] != uint64(1) || status["sealed_through_ms"] != cutoff.UnixMilli() || status["last_evaluated_ms"] != cutoff.UnixMilli() {
+		t.Fatalf("missing gap evidence: %+v", status)
+	}
+	for _, snapshot := range published {
+		if len(snapshot.Candidates) != 0 || snapshot.ValidCandidates != 1 {
+			t.Fatalf("compact tick lost quality counts or retained diagnostics: %+v", snapshot)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := history.FlushAsyncWriters(ctx); err != nil {

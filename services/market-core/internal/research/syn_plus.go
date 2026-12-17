@@ -117,6 +117,9 @@ type SynPlusCollector struct {
 	tickLastFrame int64
 	tickFailure   error
 	tickLate      uint64
+	tickRejected  uint64
+	tickEvaluated int64
+	tickClockMS   int64
 	tickDay       time.Time
 	tickCount     int
 	tickBytes     int64
@@ -319,7 +322,7 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		values = make([]float64, 0, len(strikes))
 	}
 	c.valueScratch = values
-	if len(strikes) > 0 {
+	if len(strikes) > 0 && !c.cfg.TickFlow {
 		snapshot.Candidates = make([]SynPlusCandidate, 0, len(strikes))
 	}
 
@@ -357,7 +360,9 @@ func (c *SynPlusCollector) evaluate(plan upstox.ResearchPlan, at time.Time, sour
 		} else {
 			snapshot.RejectedCandidates++
 		}
-		snapshot.Candidates = append(snapshot.Candidates, candidate)
+		if !c.cfg.TickFlow {
+			snapshot.Candidates = append(snapshot.Candidates, candidate)
+		}
 	}
 
 	if len(values) < c.cfg.MinimumValidCandidates {

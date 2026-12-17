@@ -93,12 +93,15 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 			return err
 		}
 		c.tickLastFrame = at.UnixMilli()
+		c.tickClockMS = c.tickLastFrame
 	}
 	return nil
 }
 
 func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
+	c.tickEvaluated = snapshot.SnapshotAtMS
 	if snapshot.Quality != "GOOD" || snapshot.Value <= 0 || math.IsNaN(snapshot.Value) || math.IsInf(snapshot.Value, 0) {
+		c.tickRejected++
 		return nil
 	}
 	if snapshot.SnapshotAtMS < c.tickLast.SnapshotAtMS {
@@ -186,5 +189,7 @@ func (c *SynPlusCollector) TickFlowStatus() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return map[string]any{"enabled": c.cfg.TickFlow, "pending": len(c.tickPending),
-		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount, "journal_bytes": c.tickBytes, "failed": c.tickFailure != nil}
+		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount,
+		"rejected_observations": c.tickRejected, "last_evaluated_ms": c.tickEvaluated, "sealed_through_ms": c.tickClockMS,
+		"journal_bytes": c.tickBytes, "failed": c.tickFailure != nil}
 }

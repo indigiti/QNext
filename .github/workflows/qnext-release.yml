@@ -183,11 +183,12 @@ jobs:
           # Runtime source revision is independent of unrelated frontend releases.
           core_commit="$(git log -1 --format=%H -- .)"
           test "${#core_commit}" -eq 40
+          git diff --quiet HEAD -- .
           printf '%s\n' "$core_commit" > ../../build/market-core-source-commit
           version="${core_commit:0:12}"
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
             go build -trimpath -buildvcs=false \
-            -ldflags "-s -w -X main.version=${version} -X main.commit=${core_commit}" \
+            -ldflags "-s -w -X main.version=${version} -X main.commit=${core_commit} -X github.com/indigiti/QNext/services/market-core/internal/stream.checkpointBuildRevision=${core_commit}" \
             -o ../../build/qnext-market-core \
             ./cmd/qnext-market-core
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
