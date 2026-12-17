@@ -274,8 +274,8 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 	}
 	var extra []domain.Bar
 	for ; day.Before(to) && !day.After(today); day = day.AddDate(0, 0, 1) {
-		// An existing (even empty) target file is authoritative. Never mask
-		// corruption, partial days or revisions with reconstructed records.
+		// Stored target records remain authoritative. Certified partial reads
+		// and exact subminute read repair may fill only absent timestamps.
 		if !r.canDerive(id, target, day) {
 			continue
 		}
@@ -323,7 +323,9 @@ func (r *DerivedReader) LoadRange(id, target string, from, to time.Time) ([]doma
 }
 
 func (r *DerivedReader) canDerive(id, target string, day time.Time) bool {
-	if !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
+	source, supported := r.resolve(target)
+	secondReadRepair := supported && source == "5s" && !r.utcInstrument(id) && !r.minuteOnlyIDs[id]
+	if !secondReadRepair && !r.indianPartial(id, day) && (!r.utcIDs[id] || r.utcPartialFrom.IsZero() || day.Before(r.utcPartialFrom)) {
 		return r.targetAbsent(id, target, day)
 	}
 	path := r.store.dayPath(id, target, day)
@@ -523,10 +525,11 @@ func (r *DerivedReader) loadDerivedDay(id, sourceTF, target string, day time.Tim
 	step, err := candle.ParseTimeframe(sourceTF)
 	// Direct markets may have started mid-day or have bounded REST repairs.
 	// Permit independently complete UTC buckets, never fill a missing child.
-	// Indian sessions retain their existing complete-session/prefix gate.
+	// Indian minute rollups retain the complete-session/prefix gate unless
+	// certified. Exact second buckets may be read-repaired without cutover.
 	utc := r.utcInstrument(id)
 	minuteOnly := r.minuteOnlyIDs[id] && sourceTF == "1m"
-	indianPartial := r.indianPartial(id, day)
+	indianPartial := r.indianPartial(id, day) || (sourceTF == "5s" && !utc && !minuteOnly)
 	sparse := utc || minuteOnly || indianPartial
 	if err != nil || step <= 0 || end.Sub(start)%step != 0 ||
 		len(source) > int(end.Sub(start)/step) || (!sparse && !current && len(source) != int(end.Sub(start)/step)) ||
@@ -645,7 +648,7 @@ func (r *DerivedReader) sharedBoundedSource(id, tf string, day time.Time, curren
 	// Only durable current-day sources may be shared by file identity.
 	// Legacy optimistic cache data can contain uncommitted corrections.
 	current = current || r.store.isCurrentDay(day)
-	if current && !r.requiresDurableSource(id, day) {
+	if current && tf != "5s" && !r.requiresDurableSource(id, day) {
 		return r.loadBoundedSource(id, tf, day)
 	}
 	key := derivedDayKey{id: id, timeframe: tf, day: day.Format("2006-01-02"), current: current}
@@ -692,7 +695,7 @@ func (r *DerivedReader) loadBoundedSource(id, tf string, day time.Time) ([]domai
 	// Certified partial targets and permanent history require durable source
 	// authority. The optimistic current-day cache may contain a queued
 	// correction not represented by the physical source fingerprint.
-	if r.requiresDurableSource(id, day) {
+	if tf == "5s" || r.requiresDurableSource(id, day) {
 		return r.store.loadDayDisk(id, tf, day, &budget)
 	}
 	return r.store.loadDay(id, tf, day, true, &budget)

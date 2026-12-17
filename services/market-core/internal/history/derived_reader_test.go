@@ -820,3 +820,39 @@ func TestAdditionalUTCReadOnlyFeedCannotInheritMixedDayCutover(t *testing.T) {
 		t.Fatal("read-only feed inherited partial cutover authority")
 	}
 }
+
+func TestSubminuteReadRepairPreservesStoredTargetsAndSourceGaps(t *testing.T) {
+	store := New(t.TempDir())
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	open, _ := candle.InstrumentSessionBounds(derivedFixtureID, day.Add(10*time.Hour))
+	var source []domain.Bar
+	for i := 0; i < 9; i++ {
+		if i == 4 {
+			continue
+		}
+		at := open.Add(time.Duration(i) * 5 * time.Second)
+		source = append(source, domain.Bar{InstrumentID: derivedFixtureID, Timeframe: "5s", OpenTime: at,
+			CloseTime: at.Add(5 * time.Second), Open: 100, High: 102, Low: 99, Close: 101,
+			Volume: 2, Final: true, Quality: domain.QualityGood, AuthorityProvider: "fixture"})
+	}
+	if err := store.appendSameFileBatch(source); err != nil {
+		t.Fatal(err)
+	}
+	stored := source[0]
+	stored.Timeframe = "15s"
+	stored.CloseTime = open.Add(15 * time.Second)
+	stored.Volume = 9
+	if err := store.AppendBar(stored); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewDerivedReader(store, pipeline.HistoricalSourceTimeframe, pipeline.ReconstructClosedIntraday)
+	bars, err := reader.LoadRange(derivedFixtureID, "15s", day, day.Add(24*time.Hour))
+	if err != nil || len(bars) != 2 || bars[0].Volume != 9 || bars[1].Volume != 6 ||
+		!bars[1].OpenTime.Equal(open.Add(30*time.Second)) {
+		t.Fatalf("expected stored target plus exact third bucket, not missing middle: %+v %v", bars, err)
+	}
+	physical, err := store.LoadDay(derivedFixtureID, "15s", day)
+	if err != nil || len(physical) != 1 || physical[0].Volume != 9 {
+		t.Fatalf("read repair modified physical history: %+v %v", physical, err)
+	}
+}
