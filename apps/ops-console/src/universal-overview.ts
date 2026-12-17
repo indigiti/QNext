@@ -60,6 +60,9 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     for (const market of feed?.markets ?? []) {
       ids.add(market.underlying_instrument_id);
       ids.add(market.synthetic_instrument_id);
+      // Preserve configured SYN+ visibility before its first observation.
+      if (market.syn_plus_instrument_id) ids.add(market.syn_plus_instrument_id);
+      else if (market.syn_plus_instrument_id === undefined && market.symbol === 'NIFTY') ids.add('QNEXT:NIFTY-SYN+');
 
     }
     for (const id of Object.keys(feed?.telemetry?.synthetics ?? {})) ids.add(id);

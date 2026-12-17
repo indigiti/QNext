@@ -149,8 +149,9 @@ func TestDirectRepairOneSecondRecordingIsExplicit(t *testing.T) {
 	broker := stream.NewBroker(32, 8)
 	var calls []string
 	binding := directfeed.Binding{
-		Instrument: symbol.Instrument{ID: "OKX:XAU-USDT-SWAP"},
-		Provider: "okx", HistoryTimeframes: []string{"1m", "5s", "1s"},
+		Instrument:        symbol.Instrument{ID: "OKX:XAU-USDT-SWAP"},
+		Provider:          "okx",
+		HistoryTimeframes: []string{"1m", "5s", "1s"},
 		History: func(_ context.Context, tf string, from, end time.Time) ([]domain.Bar, error) {
 			calls = append(calls, tf)
 			if tf == "1s" && end.Sub(from) > 5*time.Minute {

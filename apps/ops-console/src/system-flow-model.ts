@@ -17,7 +17,7 @@ export type FlowFeed = {
   direct_feeds?: { feeds?: { spec: { instrument_id: string; enabled: boolean }; active?: boolean; provider?: string; exchange?: string; error?: string }[] };
   storage_runtime?: StorageRuntime;
   live_configured?: boolean;
-  markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
+  markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string; syn_plus_instrument_id?: string }[];
   live_integrity?: { enabled?: boolean; state?: string; audit_dropped?: number; persist_errors?: number; recent?: { instrument_id?: string; kind?: string; at_ms?: number }[]; series_evidence?: Record<string, { final_events?: number; last_final_open_ms?: number }> };
   telemetry?: {
     providers?: Record<string, Timed>;

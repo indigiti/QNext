@@ -546,6 +546,13 @@ func main() {
 					"synthetic_instrument_id":  market.Synthetic.InstrumentID,
 					"exchange":                 market.Exchange,
 				})
+				// Publish explicit configured identity, even before first tick.
+				plusID := market.Synthetic.InstrumentID + "+"
+				if instrument, ok := registry.Instrument(plusID); ok && instrument.Visible {
+					marketStatus[len(marketStatus)-1]["syn_plus_instrument_id"] = plusID
+				} else {
+					marketStatus[len(marketStatus)-1]["syn_plus_instrument_id"] = ""
+				}
 				if strings.EqualFold(market.Symbol, "NIFTY") {
 					niftyID = market.Underlying.InstrumentID
 					syntheticID = market.Synthetic.InstrumentID
