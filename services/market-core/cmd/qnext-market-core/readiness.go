@@ -93,9 +93,9 @@ func calendarExpiryWarnings(now time.Time, calendars *marketcalendar.Registry, a
 					local := now.In(loc)
 					today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 					// Civil dates, not elapsed hours: DST must not subtract a day.
-				endDate := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
-				todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-				row.DaysRemaining = int(endDate.Sub(todayDate).Hours() / 24)
+					endDate := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+					todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+					row.DaysRemaining = int(endDate.Sub(todayDate).Hours() / 24)
 					switch {
 					case row.DaysRemaining <= 0:
 						row.Status = "EXPIRED"

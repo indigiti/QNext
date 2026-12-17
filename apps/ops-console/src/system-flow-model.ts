@@ -98,7 +98,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     publishedFinal ? (freshness(publishedFinal,now,false)==='live' ? 'unknown' : 'degraded') : 'unknown';
   const persistence = t?.runtime?.history?.persistence;
   const persistState: FlowState = persistence?.last_error ? 'fault' : ((persistence?.pending ?? 0) > 0 && Math.max(persistence?.flush_lag_ms ?? 0, persistence?.oldest_pending_age_ms ?? 0) >= 30000) ||
-    ((persistence?.capacity ?? 0) > 0 && (persistence?.queued ?? 0) >= Math.ceil(persistence!.capacity! * 0.9)) ? 'degraded' : !health ? 'unknown' :
+    ((persistence?.capacity ?? 0) > 0 && (persistence?.queued ?? 0) >= Math.ceil(persistence!.capacity! * 0.9)) ? 'degraded' : !health || health.status === 'UNAVAILABLE' || health.status === 'NO_CALENDAR' ? 'unknown' :
     health.missing > 0 || health.degraded > 0 ? 'degraded' : closed ? 'closed' : preSession ? 'waiting' :
     health.expected > 0 && health.present === health.expected ? freshness(health.last_5s_ms, now, false, 30_000) : 'unknown';
   const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');

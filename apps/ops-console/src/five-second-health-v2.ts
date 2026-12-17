@@ -340,7 +340,7 @@ function renderDetail(symbol: SymbolHealth): void {
   const state = panel?.querySelector<HTMLSpanElement>('#five-second-day-health-state');
   if (detail) detail.innerHTML = detailMarkup(symbol);
   if (state) {
-    const check = symbol.status === 'CHECK';
+    const check = !['HEALTHY', 'WAITING', 'CLOSED'].includes(symbol.status);
     state.className = `badge ${check ? 'bad' : 'good'}`;
     state.textContent = symbol.status;
   }
@@ -395,7 +395,7 @@ function renderDashboardTop(): void {
     return;
   }
   list.innerHTML = dashboardHealth.slice(0, DASHBOARD_MAX).map((symbol) => {
-    const bad = symbol.status === 'CHECK' || symbol.missing > 0 || symbol.degraded > 0;
+    const bad = !['HEALTHY', 'WAITING', 'CLOSED'].includes(symbol.status) || symbol.missing > 0 || symbol.degraded > 0;
     return `<button type="button" class="ops-health-row" data-dashboard-view="market" data-health-symbol="${escapeHTML(symbol.instrument_id)}" aria-label="Open ${escapeHTML(symbol.symbol)} 5 second health">
       <span class="ops-health-symbol"><strong>${escapeHTML(symbol.symbol)}</strong><small class="${bad ? 'is-bad' : ''}">${escapeHTML(symbol.status)}</small></span>
       ${dashboardTimeline(symbol)}

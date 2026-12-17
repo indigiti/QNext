@@ -81,7 +81,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
 
   // The health endpoint deduplicates revisions and counts unique finalized
   // slots. It cannot prove no duplicate physical records exist on disk.
-  if (!health || ![health.expected, health.present, health.missing, health.degraded].every(valid) ||
+  if (!health || ['UNAVAILABLE', 'NO_CALENDAR'].includes(health.status) || ![health.expected, health.present, health.missing, health.degraded].every(valid) ||
       health.present > health.expected || health.missing !== health.expected - health.present || health.degraded > health.present) {
     add('storage5s', '5s persisted coverage', 'unknown', 'Valid coverage sample unavailable');
   } else {
