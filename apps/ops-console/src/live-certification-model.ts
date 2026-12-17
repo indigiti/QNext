@@ -47,7 +47,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     add('identity', 'Release / Market Core identity', 'unknown', 'Release/component identity unavailable');
   } else {
     add('identity', 'Release / Market Core identity', expected === actual ? 'live' : 'fault',
-      'Release ' + manifest.version + ' · core ' + actual.slice(0, 12) + (expected === actual ? ' matches manifest' : ' differs from manifest ' + expected.slice(0, 12)));
+      'Release ' + manifest.version + ' · core ' + actual.slice(0, 12) + (expected === actual ? ' matches manifest' : ' differs from manifest ' + expected.slice(0, 12) + '. Verify deployed binary and restart via System health.'));
   }
   const ready = status?.marketCore?.ready;
   const healthy = status?.marketCore?.health;
@@ -162,4 +162,11 @@ export function certificationSummary(rows: CertificationRow[]): { state: FlowSta
     counts('unknown') || !rows.length ? 'unknown' : counts('waiting') ? 'waiting' : counts('closed') ? 'closed' : 'live';
   return { state, detail: counts('live') + ' observed · ' + counts('fault') + ' faults · ' + counts('degraded') +
     ' degraded · ' + counts('unknown') + ' unverified · ' + counts('closed') + ' closed · ' + counts('waiting') + ' waiting' };
+}
+
+/** Keep observed problems visible. Missing diagnostics are never converted to
+ * a successful certification merely because they are not on the main screen. */
+export function primaryCertificationRows(rows: readonly CertificationRow[]): CertificationRow[] {
+  const primary = new Set(['identity', 'core', 'price', 'calendar', 'queue']);
+  return rows.filter(row => primary.has(row.id) || row.state === 'fault' || row.state === 'degraded');
 }

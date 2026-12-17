@@ -108,3 +108,13 @@ it('does not report scheduled breaks as stale or accepted finals as disk proof',
   expect(nodes.find(n => n.id === 'formation')?.state).toBe('closed');
   expect(nodes.find(n => n.id === 'storage')?.detail).toContain('not disk proof');
 });
+
+it('recognizes the shared SYN+ upstream despite the synthetic output provider name', () => {
+  const symbol = 'QNEXT:NIFTY-SYN+';
+  const now = 1800000000000;
+  const feed: FlowFeed = {telemetry: {instruments: {[symbol]: {provider:'qnext-syn-plus-shadow'}},
+    system_flow: {upstox:{stage:'CONNECTED',last_frame_ms:now-1000}, shared_research:{stage:'OPTION_FRAMES_RECEIVED'}}}};
+  expect(buildFlow(feed,undefined,symbol,now).find(n=>n.id==='receive')?.state).toBe('live');
+  delete feed.telemetry!.system_flow!.shared_research;
+  expect(buildFlow(feed,undefined,symbol,now).find(n=>n.id==='receive')?.state).toBe('unknown');
+});

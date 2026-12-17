@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCertification, certificationSummary, type CertificationInput } from './live-certification-model';
+import { buildCertification, certificationSummary, primaryCertificationRows, type CertificationInput } from './live-certification-model';
 import { buildFlow, type FlowHealth, type FlowFeed } from './system-flow-model';
 import type { OpsStatus } from './api';
 
@@ -168,4 +168,14 @@ it('shows store-wide active lock and completed sync timings without claiming a p
   const queue = row('queue', { feed: evidence });
   expect(queue.detail).toContain('active stages: stripe_lock');
   expect(queue.detail).toContain('slowest mean: file_sync 10 ms (store-wide)');
+});
+
+it('keeps observed faults and degradation visible without turning unverified diagnostics green', () => {
+  const rows = buildCertification(input);
+  const compact = primaryCertificationRows(rows);
+  expect(compact.map(r => r.id)).toContain('identity');
+  expect(compact.map(r => r.id)).not.toContain('host');
+  const forced = rows.map(r => r.id === 'volume' ? {...r,state:'degraded' as const} : r);
+  expect(primaryCertificationRows(forced).map(r => r.id)).toContain('volume');
+  expect(certificationSummary(rows).state).toBe('unknown');
 });
