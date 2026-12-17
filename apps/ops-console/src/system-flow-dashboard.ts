@@ -2,9 +2,10 @@ import { readBrowserReceipt } from '../../shared/browser-receipt';
 import { pollPage } from './page-polling';
 import { supportsFiveSecondHealth, type CandleHealthInstrument } from './candle-health-catalog';
 import { readLiveFeed } from './live-feed-snapshot';
+import { readReleaseIdentity } from './release-identity';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
 import { OpsAPI, type OpsStatus } from './api';
-import { buildCertification, certificationSummary, type ReleaseManifest } from './live-certification-model';
+import { buildCertification, certificationSummary, primaryCertificationRows, type ReleaseManifest } from './live-certification-model';
 import './system-flow-dashboard.css';
 import { universalOverviewMarkup, renderUniversalOverview } from './universal-overview';
 
@@ -36,27 +37,35 @@ export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
     ${universalOverviewMarkup()}
     <header class="flow-heading">
-      <div><h2 tabindex="-1">Market · Candle integrity</h2><p>Inspect any registered instrument with 5s recording capability. Detailed diagnostics are available below.</p></div>
+      <div><h2 tabindex="-1">Market · Candle integrity</h2><p>Select an instrument to inspect 5s coverage and current incidents.</p></div>
       <button type="button" id="flow-refresh" class="secondary">Refresh</button>
     </header>
     <div class="flow-toolbar">
       <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="">Loading instruments…</option></select></label>
       <div><small>Instrument session</small><strong id="flow-session">Not observed</strong></div>
-      <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
+      <div><small>Accepted 5s finals</small><strong id="flow-persisted">—</strong></div>
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
     </div>
     <div class="flow-incident" id="flow-incident" role="status">Waiting for runtime telemetry.</div>
-    <details id="flow-advanced" class="storage-advanced"><summary>System flow &amp; acceptance evidence</summary>
+    <section id="flow-operational" class="flow-certification" aria-label="Operational evidence">
+      <p id="flow-cert-summary" class="flow-incident" role="status" data-state="unknown">Waiting for evidence.</p>
+      <div class="flow-sideband flow-cert-rows" id="flow-cert-primary"></div>
+      <div class="flow-links">
+        <button type="button" id="flow-open-runtime" data-flow-route="runtime" hidden>Inspect runtime / restart</button>
+        <button type="button" id="flow-open-calendar" data-flow-route="sessions" hidden>Review calendar renewal</button>
+        <button type="button" id="flow-open-repair" data-flow-route="candles" hidden>Inspect history / recovery</button>
+      </div>
+    </section>
+    <details id="flow-advanced" class="storage-advanced"><summary>Detailed diagnostics &amp; processing flow</summary>
     <div class="flow-toolbar">
       <div><small>Transport ownership</small><strong id="flow-mode">Checking</strong></div>
       <div><small>Telemetry sample</small><strong id="flow-sample">Not observed</strong></div>
       <div><small>Loaded market policy</small><strong id="flow-policy">Not observed</strong></div>
       <div><small>SYN+ candle authority</small><strong id="flow-canonical">Not observed</strong></div>
-      <div><small>Research persistence</small><strong id="flow-research-writes">Not observed</strong></div>
+      <div hidden><small>Optional recording</small><strong id="flow-research-writes">Not observed</strong></div>
     </div>
     <section class="flow-certification" aria-label="Live acceptance evidence">
       <h3>Live acceptance · selected instrument</h3>
-      <p id="flow-cert-summary" class="flow-incident" role="status" data-state="unknown">Waiting for evidence.</p>
       <div class="flow-sideband flow-cert-rows" id="flow-cert-rows"></div>
       <p class="flow-note">Evidence only. Identity/readiness: 60s; feed/5s health reused. Browser, volume parity and host evidence require separate checks.</p>
     </section>
@@ -74,7 +83,7 @@ export function systemFlowMarkup(): string {
         </button>`).join('')}
     </div>
     <div class="flow-sideband">
-      <div><small>Research queue</small><strong id="flow-queue">—</strong></div>
+      <div><small>SYN+ ingestion queue</small><strong id="flow-queue">—</strong></div>
       <div><small>Upstox sockets</small><strong id="flow-upstox-sockets">—</strong></div>
       <div><small>Browser connections</small><strong id="flow-connections">—</strong></div>
     </div>
@@ -83,7 +92,7 @@ export function systemFlowMarkup(): string {
       Browser chart receipt and uninstrumented layers remain unknown.</p>
     <div class="flow-links">
       <button type="button" data-flow-route="market">Market &amp; symbol health</button>
-      <button type="button" data-flow-route="synthetic">Synthetic research</button>
+      <button type="button" data-flow-route="synthetic">Synthetic health</button>
       <button type="button" data-flow-route="candles">Candles &amp; repair</button>
       <button type="button" data-flow-route="diagnostics">Logs &amp; diagnostics</button>
       <button type="button" data-flow-route="storage">Storage &amp; retention</button>
@@ -111,7 +120,12 @@ export function selectFlowPage(view: string): void {
   host.querySelector<HTMLElement>('.universal-overview')!.hidden = view === 'pipeline';
   const details = host.querySelector<HTMLDetailsElement>('#flow-advanced')!;
   details.hidden = view !== 'pipeline';
-  if (view === 'pipeline') details.open = true;
+  // Detailed evidence is opt-in; preserve the operator's disclosure choice.
+  host.querySelector<HTMLElement>('.flow-heading')!.hidden = view !== 'pipeline';
+  host.querySelector<HTMLElement>('.flow-toolbar')!.hidden = view !== 'pipeline';
+  document.getElementById('flow-incident')!.hidden = view !== 'pipeline';
+  const links = host.querySelector<HTMLElement>('.ops-task-links');
+  if (links) links.hidden = true;
 }
 
 function active(): boolean {
@@ -136,7 +150,9 @@ function render(): void {
   const persisted = !healthError && now - lastHealth <= 30_000 && lastHealthSymbol === selected
     ? health?.symbols.find(s => s.instrument_id === selected) : undefined;
   const nodes = buildFlow(liveFeed, persisted, selected, now, readBrowserReceipt(selected, '5s', now));
-  nodes.forEach(applyNode);
+  const pipeline = document.body.dataset.opsView === 'pipeline';
+  const advanced = pipeline && Boolean(document.querySelector<HTMLDetailsElement>('#flow-advanced')?.open);
+  if (advanced) nodes.forEach(applyNode);
   const certification = buildCertification({ now, symbol: selected, feed: liveFeed,
     health: persisted, healthGeneratedAt: health?.generated_at_ms, status: opsStatus,
     manifest: releaseManifest, identityAt, flowNodes: nodes });
@@ -144,9 +160,15 @@ function render(): void {
   set('flow-cert-summary', summary.detail);
   const certSummary = document.getElementById('flow-cert-summary');
   if (certSummary) certSummary.dataset.state = summary.state;
-  const certRows = document.getElementById('flow-cert-rows');
-  if (certRows) {
-    for (const row of certification) {
+  const primary = pipeline ? primaryCertificationRows(certification) : certification.filter(row => ['identity','core','calendar','queue','retention','omission','cache','optional'].includes(row.id) && (row.state === 'fault' || row.state === 'degraded'));
+  document.getElementById('flow-operational')!.hidden = !pipeline && primary.length === 0;
+  if (!pipeline) set('flow-cert-summary', primary.length + ' operational issue(s) · open Data pipeline for full evidence');
+  const renderRows = (id: string, rows: typeof certification) => {
+    const certRows = document.getElementById(id);
+    if (!certRows) return;
+    const ids = new Set(rows.map(row => row.id));
+    for (const item of Array.from(certRows.children)) if (!ids.has((item as HTMLElement).dataset.certId ?? '')) item.remove();
+    for (const row of rows) {
       let item = certRows.querySelector<HTMLElement>('[data-cert-id="' + row.id + '"]');
       if (!item) {
         item = document.createElement('div');
@@ -154,12 +176,18 @@ function render(): void {
         item.append(document.createElement('small'), document.createElement('strong'), document.createElement('small'));
         certRows.append(item);
       }
-      item.dataset.state = row.state;
+      if (item.dataset.state !== row.state) item.dataset.state = row.state;
       const values = [row.title, row.state.toUpperCase(), row.detail];
       Array.from(item.children).forEach((child, index) => {
         if (child.textContent !== values[index]) child.textContent = values[index];
       });
     }
+  };
+  renderRows('flow-cert-primary', primary);
+  if (advanced) renderRows('flow-cert-rows', certification.filter(row => !primary.some(item => item.id === row.id)));
+  for (const [id, keys] of [['flow-open-runtime', ['identity','core']], ['flow-open-calendar', ['calendar']], ['flow-open-repair', ['storage5s']]] as const) {
+    const button = document.getElementById(id);
+    if (button) button.hidden = !primary.some(row => (keys as readonly string[]).includes(row.id) && (row.state === 'fault' || row.state === 'degraded'));
   }
   const fault = nodes.find(n => n.state === 'fault');
   const degraded = nodes.find(n => n.state === 'degraded');
@@ -167,13 +195,15 @@ function render(): void {
   const unknown = nodes.find(n => n.state === 'unknown');
   const issue = fault ?? degraded ?? waiting ?? unknown;
   const missingWorker = selected.endsWith('-SYN+') && Boolean(liveFeed?.telemetry?.system_flow?.upstox) && !liveFeed?.telemetry?.system_flow?.shared_research;
+  const certIssue = certification.find(row => row.state === 'fault') ?? certification.find(row => row.state === 'degraded');
   set('flow-incident', error ? 'Feed telemetry unavailable: ' + error : healthError ? 'Persisted health unavailable: ' + healthError :
     catalogError ? 'Symbol catalog unavailable: ' + catalogError :
     missingWorker ? 'Shared SYN+ worker not observed — inspect deployment mode and Market Core startup before candle storage.' :
+    certIssue ? certIssue.title + ' · ' + certIssue.detail :
     issue ? 'Inspect ' + issue.title + ' · ' + issue.detail : 'All measured stages reporting');
   const incident = document.getElementById('flow-incident');
-  if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : issue?.state ?? 'live';
-  renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog);
+  if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : certIssue?.state ?? issue?.state ?? 'live';
+  if (!pipeline) renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog);
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
   const wire = t?.system_flow?.upstox;
@@ -215,7 +245,10 @@ async function loadSymbols(): Promise<void> {
   const control = document.querySelector<HTMLSelectElement>('#flow-symbol');
   if (!control) return;
   if (!symbols.some(s => s.instrument_id === selected)) selected = symbols[0]?.instrument_id ?? '';
-  control.replaceChildren(...(symbols.length ? symbols.map(s => new Option(s.ticker + ' · ' + s.instrument_id, s.instrument_id)) : [new Option('No eligible instruments', '')]));
+  const options = symbols.length ? symbols.map(s => ({label:s.ticker + ' · ' + s.instrument_id,value:s.instrument_id})) : [{label:'No eligible instruments',value:''}];
+  if (control.options.length !== options.length || options.some((option, i) => control.options[i]?.value !== option.value || control.options[i]?.text !== option.label)) {
+    control.replaceChildren(...options.map(option => new Option(option.label, option.value)));
+  }
   control.disabled = !symbols.length;
   control.value = selected;
 }
@@ -231,7 +264,7 @@ async function refresh(force = false): Promise<void> {
       feed = value; lastFeed = Date.now(); error = '';
     }).catch(e => { error = (e as Error).message; feed = undefined; });
     let healthJob: Promise<void> = Promise.resolve();
-    if (symbols.some(s => s.instrument_id === target) && (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000)) {
+    if (document.body.dataset.opsView === 'pipeline' && symbols.some(s => s.instrument_id === target) && (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000)) {
       const url = new URL(root + '5s-health/', location.origin);
       url.searchParams.set('instrument_id', target);
       healthJob = json<FlowHealthResponse>(url).then(value => {
@@ -240,10 +273,10 @@ async function refresh(force = false): Promise<void> {
       }).catch(e => { if (selected === target) { healthError = (e as Error).message; health = undefined; lastHealth = Date.now(); lastHealthSymbol = target; } });
     }
     let identityJob: Promise<void> = Promise.resolve();
-    if (Date.now() - identityAttempt >= 60_000 || identityAttempt === 0) {
+    if (force || Date.now() - identityAttempt >= 60_000 || identityAttempt === 0) {
       identityAttempt = Date.now();
       identityJob = Promise.allSettled([
-        json<ReleaseManifest>(new URL('/qnext/qnext-release.json', location.origin)),
+        readReleaseIdentity(force),
         certificationAPI.status(),
       ]).then(([manifest, status]) => {
         releaseManifest = manifest.status === 'fulfilled' ? manifest.value : undefined;
@@ -252,7 +285,7 @@ async function refresh(force = false): Promise<void> {
       });
     }
     await Promise.all([feedJob, healthJob, identityJob]);
-  } finally { inFlight = false; render(); }
+  } finally { inFlight = false; if (active()) render(); }
 }
 export function startSystemFlow(): void {
   if (initialized) return;
@@ -270,6 +303,7 @@ export function startSystemFlow(): void {
     selected = (event.target as HTMLSelectElement).value;
     healthError = ''; render(); void refresh(true);
   });
+  document.querySelector('#flow-advanced')?.addEventListener('toggle', () => { if (active()) render(); });
   pollPage('dashboard', 5000, refresh);
   pollPage('pipeline', 5000, refresh);
 }

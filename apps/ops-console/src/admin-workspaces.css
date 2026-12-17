@@ -2027,3 +2027,13 @@ body.ops-shell-ready #india-market-summary .storage-table th { text-transform: n
 body.ops-shell-ready .ops-screen-card .stack { grid-template-columns: minmax(0,1fr); }
 body.ops-shell-ready .ops-screen-card :is(.stack > *,pre) { min-width: 0; max-width: 100%; }
 body.ops-shell-ready .ops-screen-card pre { overflow: auto; }
+
+/* Compact details remain available without occupying the default screen. */
+body.ops-shell-ready #runtime-component-detail { display:block; margin-top:.25rem; overflow-wrap:anywhere; font-size:.72rem; }
+
+/* Page-specific disclosures do not reserve space or hide critical warnings. */
+body.ops-shell-ready #workspace-settings-card [hidden] { display:none !important; }
+body.ops-shell-ready #storage-health-alert:empty { display:none; }
+body.ops-shell-ready #storage-health-alert:not(:empty) { overflow-wrap:anywhere; padding:.5rem .75rem; border-inline-start:3px solid #bd8a43; }
+body.ops-shell-ready #secret-form label { display:grid; gap:.35rem; min-width:0; }
+body.ops-shell-ready #custom-indicator-form > .storage-advanced { margin:0; }

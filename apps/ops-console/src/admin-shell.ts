@@ -382,13 +382,14 @@ function applyView(view: View, updateHash: boolean): void {
   const grid = document.querySelector<HTMLElement>('#ops-content-grid');
   if (grid) syncScreenPageSections(grid);
   const changed = document.body.dataset.opsView !== view;
-  document.body.dataset.opsView = view;
+  if (changed) document.body.dataset.opsView = view;
   selectDirectoryPage(view);
   selectFlowPage(view);
   refreshEvidencePage(view);
 
   document.querySelectorAll<HTMLElement>('main.grid > [data-ops-view]').forEach((section) => {
-    section.hidden = section.dataset.opsView !== view;
+    const hidden = section.dataset.opsView !== view;
+    if (section.hidden !== hidden) section.hidden = hidden;
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-ops-nav]').forEach((button) => {

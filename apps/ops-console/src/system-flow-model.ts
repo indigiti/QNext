@@ -59,7 +59,10 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
   const selectedProvider = selected?.provider;
   const direct = feed?.direct_feeds?.feeds?.find(f => f.spec.instrument_id === symbol);
-  const isOtherProvider = Boolean(direct || (selectedProvider && selectedProvider !== 'upstox') || !/^(NSE|BSE|QNEXT):/.test(symbol));
+  // A synthetic output provider is not its upstream transport. Require
+  // positive shared-worker evidence before attributing it to Upstox.
+  const sharedPlus = isPlus && Boolean(r) && selectedProvider === 'qnext-syn-plus-shadow';
+  const isOtherProvider = Boolean(direct || (selectedProvider && selectedProvider !== 'upstox' && !sharedPlus) || !/^(NSE|BSE|QNEXT):/.test(symbol));
   const decodeFault = w?.stage === 'DECODE_FAILED' || w?.stage === 'NORMALIZE_FAILED';
   const captureFault = w?.stage === 'CAPTURE_FAILED';
   const deliveryFault = w?.stage === 'DELIVERY_FAILED';
@@ -108,12 +111,12 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + (selectedProvider ?? direct?.provider ?? 'not observed') + (direct?.error ? ' · ' + direct.error : '') : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + (w?.http_status ? ' · HTTP ' + w.http_status : '') + poolDetail, 'market'),
     n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
     n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
-    n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
+    n('subscriptions', isPlus ? 'SYN+ option state' : 'Subscription demand', isPlus ? researchState : 'unknown',
       isPlus ? researchDetail :
       isOtherProvider ? 'No source-specific subscription telemetry' : (w?.subscriptions ?? '—') + (w?.pool ? '/' + (w.desired_keys ?? '—') + ' applied / desired keys' : ' initial / reconciled keys') + (legs == null ? '' : ' · ' + legs + ' legs'), 'synthetic'),
     n('price', isSyn ? 'Synthetic calculation' : 'Instrument price', deliveryFault && directWire && !isPlus ? 'fault' : priceState, (quality ?? 'No quality') + ' · ' + age(priceAt, now) + (isPlus && syn?.valid_candidates != null ? ' · ' + syn.valid_candidates + ' valid' : ''), isSyn ? 'synthetic' : 'market'),
     n('formation', '5s candle formation', formationState, formation ? (formation.state ?? 'Unknown') + ' · ' + age(formation.close_time_ms, now) : publishedFinal ? 'SYN+ final observed '+age(publishedFinal,now)+' · formation quality unverified' : 'No per-symbol formation evidence', 'candles'),
-    n('storage', 'Finalized coverage / persistence queue', persistState, (health ? health.present + '/' + health.expected + ' accepted finals · ' + health.missing + ' missing · not disk proof' : 'No finalized coverage sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
+    n('storage', '5s coverage', persistState, (health ? health.present + '/' + health.expected + ' accepted finals · ' + health.missing + ' missing · not disk proof' : 'No finalized coverage sample') + (persistence?.independent_admission ? ' · independent journal' : '') + (persistence?.pending ? ' · ' + persistence.pending + ' pending' : '') + (persistence?.last_error ? ' · persistence fault' : ''), 'market'),
     n('publish', 'Chart stream broker', streamState, stream ? age(stream.last_published_at_ms, now) + ' · ' + (stream.subscribers ?? 0) + ' subscribers' : 'No active 5s stream observed', 'market'),
     n('chart', 'Browser callback', receipt ? 'live' : 'unknown', receipt ? 'Local WSS callback · ' + receipt.dispatch_us + 'µs dispatch' + (receipt.next_frame_us === undefined ? '' : ' · ' + receipt.next_frame_us + 'µs next-frame opportunity') + ' · not paint proof' : 'No matching recent local callback; broker publish is not delivery proof', 'diagnostics'),
   ];

@@ -15,6 +15,11 @@ import { renderCandleTimeframeControls } from './candle-timeframes';
 import { filterStorageDates } from './storage-date-filter';
 import { datedStorageMarkup, formatStorageBytes, storageEscape } from './storage-presentation';
 import { pollPage } from './page-polling';
+import { coreIdentityEvidence } from './live-certification-model';
+import { readReleaseIdentity } from './release-identity';
+import { readLiveFeed } from './live-feed-snapshot';
+import type { FlowFeed } from './system-flow-model';
+import { calendarRenewalRows } from './calendar-renewal';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -94,7 +99,7 @@ root.innerHTML = `
 <div class="actions"><button id="recycle-storage" class="danger" type="button" disabled>Recycle expired history</button>
 <button id="refresh-storage" class="secondary" type="button">Refresh storage</button></div>
 </div>
-<div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div>
+<div id="storage-health-summary" class="status-grid" aria-live="polite">Loading storage information…</div><p id="storage-health-alert" role="status" class="muted"></p>
 <div class="storage-recycle-panel">
 <div class="storage-recycle-head"><h3>Cleanup progress</h3><strong id="recycle-state">Checking</strong></div>
 <div class="status-grid" id="recycle-metrics">
@@ -107,7 +112,7 @@ root.innerHTML = `
 <p id="recycle-dispatch-status" class="muted"></p>
 <p>Active options: <strong id="active-option-recording">Checking</strong> · Raw capture: <strong id="active-raw-capture">Checking</strong></p>
 </div>
-<details class="storage-advanced" id="storage-candle-details" open><summary>Inspect history by date and symbol</summary>
+<details class="storage-advanced" id="storage-candle-details"><summary>Inspect history by date and symbol</summary>
 <div class="card-head storage-days-heading">
 <div>
 <p class="eyebrow">History inventory</p>
@@ -173,15 +178,13 @@ root.innerHTML = `
 <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
 <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
 <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-<label>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
-<label>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
 <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
 <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
 </div>
 <div class="actions"><button id="policy-save" type="button" class="secondary" disabled>Save storage policy</button></div>
 <details><summary>Technical maintenance details</summary><pre id="policy-output" aria-live="polite">Loading storage policy…</pre></details>
 </details>
-<details class="storage-advanced"><summary>Storage breakdown by dataset and timeframe</summary>
+<details class="storage-advanced" id="storage-breakdown-details"><summary>Storage breakdown by dataset and timeframe</summary>
 <div id="storage-health-notes" class="muted"></div>
 <div id="storage-health-categories"></div>
 </details>
@@ -221,7 +224,7 @@ root.innerHTML = `
 <div id="feed-providers" class="feed-provider-grid"></div>
 <div class="actions feed-actions">
 <button id="probe-stream" class="secondary">Probe WSS</button>
-<span id="browser-transport-status" class="muted">Browser transport: probing...</span>
+<span id="browser-transport-status" class="muted">Browser transport: not tested. Use Probe WSS.</span>
 </div>
 <div class="actions feed-actions">
 <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
@@ -482,12 +485,12 @@ root.innerHTML = `
 </div>
 </div>
 
-<div class="indicator-form-grid">
+<details class="storage-advanced"><summary>Attribution and license</summary><div class="indicator-form-grid">
 <label><span>Attribution</span><input name="attribution" placeholder="Author / source" /></label>
 <label><span>License</span><input name="license" placeholder="e.g. MPL-2.0" /></label>
 <label><span>License URL</span><input name="licenseUrl" placeholder="https://..." /></label>
 </div>
-<label><span>Description</span><input name="description" placeholder="What this indicator does" /></label>
+<label><span>Description</span><input name="description" placeholder="What this indicator does" /></label></details>
 <div class="actions indicator-editor-actions">
 <button type="submit" id="save-custom-indicator">Add Pine indicator</button>
 <button type="button" id="cancel-custom-indicator" class="secondary">Reset</button>
@@ -501,10 +504,10 @@ root.innerHTML = `
 <p class="eyebrow">Secrets</p>
 <h2>Broker credentials</h2>
 <p class="muted">Values are write-only. Existing secrets are never returned by the API.</p>
-<form id="secret-form" class="stack">
-<input name="UPSTOX_ACCESS_TOKEN" type="password" placeholder="Upstox access token" />
-<input name="DHAN_CLIENT_ID" type="password" placeholder="Dhan client ID" />
-<input name="DHAN_ACCESS_TOKEN" type="password" placeholder="Dhan access token" />
+<form id="secret-form" class="stack" autocomplete="off">
+<label>Upstox access token<input name="UPSTOX_ACCESS_TOKEN" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
+<label>Dhan client ID<input name="DHAN_CLIENT_ID" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
+<label>Dhan access token<input name="DHAN_ACCESS_TOKEN" type="password" autocomplete="off" placeholder="Leave unchanged if blank" /></label>
 <button type="submit">Save provided secrets</button>
 </form>
 </section>
@@ -533,15 +536,15 @@ root.innerHTML = `
 </div>
 <button id="session-policy-reload" class="secondary" type="button">Reload policy</button>
 </div>
-<pre id="session-policy-status" aria-live="polite">Not loaded</pre>
-<form id="session-policy-form" class="stack">
+<div id="session-calendar-renewal" class="status-grid" aria-live="polite">Checking loaded calendar coverage…</div>
+<details class="storage-advanced"><summary>Saved policy and calendar history</summary><pre id="session-policy-status" aria-live="polite">Not loaded</pre></details>
+<details class="storage-advanced"><summary>Append future derivative rule</summary><form id="session-policy-form" class="stack">
 <label>Effective date (IST)<input name="effective_from" type="date" required /></label>
 <label>Derivative close (IST)<input name="close" type="time" min="15:30" max="15:59" value="15:45" required /></label>
 <label>Index expiry close (IST)<input name="expiry" type="time" min="15:30" max="15:59" value="15:30" required /></label>
 <label>Official exchange notice<input name="source" type="text" maxlength="512" required /></label>
 <button type="submit" disabled>Append future rule</button>
-</form>
-<hr />
+</form></details>
 <form id="session-calendar-form" class="stack">
 <p class="muted">Extend a segment using its complete officially published holiday list. Do not guess dates; special trading sessions are not supported by this form.</p>
 <label>Exchange segment<select name="calendar_id"><option>NSE_EQ</option><option>NSE_FO</option><option>BSE_EQ</option><option>BSE_FO</option></select></label>
@@ -576,13 +579,31 @@ function badge(ok: boolean, label: string) {
 }
 
 let runtimeCommandPending = false;
+let identityGeneration = 0;
+function renderRuntimeIdentity(status: OpsStatus): void {
+  const generation = ++identityGeneration;
+  const view = document.body.dataset.opsView;
+  if (view !== 'runtime' && view !== 'releases') return;
+  const paint = (result: ReturnType<typeof coreIdentityEvidence>) => {
+    if (generation !== identityGeneration) return;
+    const target = document.getElementById('runtime-component-identity');
+    if (target) {
+      target.textContent = result.state === 'live' ? 'MATCH' : result.state === 'fault' ? 'MISMATCH' : 'UNVERIFIED';
+      target.title = result.detail;
+      target.className = 'badge ' + (result.state === 'live' ? 'good' : 'bad');
+    }
+    const detail = document.getElementById('runtime-component-detail');
+    if (detail) detail.textContent = result.detail;
+  };
+  void readReleaseIdentity().then(manifest => paint(coreIdentityEvidence(status,manifest)), () => paint(coreIdentityEvidence(status)));
+}
 function renderStatus(status: OpsStatus) {
   const runtimeStatus = document.querySelector<HTMLDivElement>('#runtime-status')!;
   runtimeStatus.innerHTML = `
     <div><span>Service</span><strong>${storageEscape(status.service.state)}</strong></div>
     <div><span>/health</span>${badge(status.marketCore.health.ok, status.marketCore.health.ok ? 'PASS' : 'FAIL')}</div>
     <div><span>/ready</span>${badge(status.marketCore.ready.ok, status.marketCore.ready.ok ? 'PASS' : 'FAIL')}</div>
-    <div><span>/version</span>${badge(status.marketCore.version.ok, status.marketCore.version.ok ? 'PASS' : 'FAIL')}</div>
+    <div><span>Core release identity</span><strong id="runtime-component-identity">Checking</strong><small id="runtime-component-detail" class="muted"></small></div>
     <div><span>Storage</span><strong>${storageEscape(status.storageRoot)}</strong></div>
     <div><span>Config</span><strong>${storageEscape(status.configPath)}</strong></div>
     <div><span>Control</span>${badge(status.host.controlMode !== 'setup', status.host.controlMode.toUpperCase())}</div>
@@ -590,6 +611,7 @@ function renderStatus(status: OpsStatus) {
     <div><span>Helper</span>${badge(status.host.helperAvailable, status.host.helperAvailable ? 'PASS' : 'FAIL')}</div>
   `;
 
+  renderRuntimeIdentity(status);
   const releaseStatus = document.querySelector<HTMLDivElement>('#release-status')!;
   releaseStatus.innerHTML = `
     <div class="line"><span>Current</span><strong>${storageEscape(status.release.current ?? 'none')}</strong></div>
@@ -603,7 +625,9 @@ function renderStatus(status: OpsStatus) {
   const directMode = status.release.mode === 'direct';
 
   const priorRelease = select.value;
-  select.replaceChildren(...status.release.available.map(version => new Option(version, version)));
+  if (select.options.length !== status.release.available.length || status.release.available.some((version, i) => select.options[i]?.value !== version)) {
+    select.replaceChildren(...status.release.available.map(version => new Option(version, version)));
+  }
   select.value = status.release.available.includes(priorRelease) ? priorRelease : status.release.current ?? '';
   const releaseBlocked = directMode || !status.host.processControl || !status.host.helperAvailable;
   select.disabled = releaseBlocked || status.release.available.length === 0;
@@ -941,7 +965,9 @@ async function loadDiagnostics() {
 }
 
 let latestFullStorage: StorageHealthSnapshot['full_inventory'];
+let latestStorageHealth: StorageHealthSnapshot | undefined;
 function renderDatedDatasets(): void {
+  if (!document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) return;
   const target = document.getElementById('storage-dated-datasets')!;
   const full = latestFullStorage;
   const manual = (latestStorageReceipt?.manual_actions_enabled ?? latestStorageReceipt?.actions_enabled ?? false) && !latestStorageReceipt?.manual_pending && !storageMutationPending;
@@ -953,12 +979,8 @@ function renderDatedDatasets(): void {
   else target.innerHTML = markup;
 }
 function renderStorageHealth(data: StorageHealthSnapshot): void {
+  latestStorageHealth = data;
   const summary = document.querySelector<HTMLDivElement>('#storage-health-summary')!;
-  const notes = document.querySelector<HTMLDivElement>('#storage-health-notes')!;
-  const categories = document.querySelector<HTMLDivElement>('#storage-health-categories')!;
-  const used = data.disk_total_bytes !== null && data.disk_free_bytes !== null
-    ? data.disk_total_bytes - data.disk_free_bytes : null;
-  const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
   const full = data.full_inventory;
   latestFullStorage = full;
   renderDatedDatasets();
@@ -972,6 +994,17 @@ function renderStorageHealth(data: StorageHealthSnapshot): void {
     <div><span>Retention target</span><strong>30 calendar days</strong><small>See expiry status below</small></div>
     <div><span>Optional option research</span><strong>${optional === undefined ? 'Unavailable' : formatStorageBytes(optional)}</strong><small>Not authorized deletion bytes</small></div>
     <div><span>Filesystem free</span><strong>${formatStorageBytes(data.disk_free_bytes)}</strong><small>${data.disk_used_percent === null ? 'Unknown' : data.disk_used_percent.toFixed(1) + '% used'}</small></div>`;
+  document.getElementById('storage-health-alert')!.textContent = data.warnings.join(' · ');
+  if (document.querySelector<HTMLDetailsElement>('#storage-breakdown-details')?.open) renderStorageBreakdown(data);
+}
+
+function renderStorageBreakdown(data: StorageHealthSnapshot): void {
+  const notes = document.querySelector<HTMLDivElement>('#storage-health-notes')!;
+  const categories = document.querySelector<HTMLDivElement>('#storage-health-categories')!;
+  const used = data.disk_total_bytes !== null && data.disk_free_bytes !== null
+    ? data.disk_total_bytes - data.disk_free_bytes : null;
+  const state = data.status === 'healthy' ? 'OK' : data.status.toUpperCase();
+  const full = data.full_inventory;
   notes.textContent = [
     ...data.warnings,
     `Probe: ${state}; disk used ${formatStorageBytes(used)} / ${formatStorageBytes(data.disk_total_bytes)}; files scanned ${data.scanned_files}; scanned bytes ${formatStorageBytes(data.scanned_bytes)}; PHP ${data.php_can_read ? 'read' : 'no read'} / ${data.php_can_write ? 'write' : 'no write'}.`,
@@ -1051,7 +1084,7 @@ document.querySelector('#refresh-storage')!.addEventListener('click', () => {
   void loadStorageReceipt();
   void loadStorageHealth();
   void loadStoragePolicy();
-  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')) {
+  if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) {
     void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 });
@@ -1065,8 +1098,6 @@ const policyRetire = document.querySelector<HTMLInputElement>('#policy-retire')!
 const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
 const policyLogExpiry = document.querySelector<HTMLInputElement>('#policy-log-expiry')!;
 const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
-const policyLabRetention = document.querySelector<HTMLSelectElement>('#policy-lab-retention')!;
-const policyQuantRetention = document.querySelector<HTMLSelectElement>('#policy-quant-retention')!;
 const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning')!;
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
@@ -1118,8 +1149,6 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyLogs.checked = p.log_rotation_enabled;
   policyLogExpiry.checked = p.log_expiry_enabled;
   policyLogDays.value = String(p.log_keep_days);
-  policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
-  policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
   policyWarning.value = String(p.warning_percent);
   policyCritical.value = String(p.critical_percent);
   document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
@@ -1238,8 +1267,8 @@ policyRestart.addEventListener('click', async () => {
 policySave.addEventListener('click', () => {
   if (!savedPolicy || policyBusy) return;
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
-  const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
-  const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
+  const labDays = savedPolicy.policy.lab_quarantine_days;
+  const quantDays = savedPolicy.policy.quant_quarantine_days;
   if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !savedPolicy.actions_enabled) {
     policyMessage.textContent = 'Retention changes are locked by the host.';
     return;
@@ -1973,6 +2002,19 @@ const sessionCalendarSubmit = sessionCalendarForm.querySelector<HTMLButtonElemen
 const rollbackRule = document.querySelector<HTMLButtonElement>('#rollback-session-rule')!;
 const rollbackCalendar = document.querySelector<HTMLButtonElement>('#rollback-calendar-year')!;
 
+async function refreshCalendarRenewal(): Promise<void> {
+  const target = document.getElementById('session-calendar-renewal')!;
+  try {
+    const feed = await readLiveFeed<FlowFeed>();
+    const rows = calendarRenewalRows(feed.telemetry?.system_flow?.market_session?.calendar_expiry);
+    const markup = rows.map(row => '<div><span>' + storageEscape(row.id) + '</span>' +
+      badge(row.state === 'CERTIFIED', row.state) + '<small>' + storageEscape(row.detail) + '</small></div>').join('');
+    if (target.innerHTML !== markup) target.innerHTML = markup;
+  } catch (error) {
+    target.textContent = 'Loaded calendar coverage unavailable: ' + (error as Error).message;
+  }
+}
+pollPage('sessions', 60000, refreshCalendarRenewal);
 async function loadSessionPolicy(): Promise<void> {
   sessionPolicySubmit.disabled = true;
   sessionCalendarSubmit.disabled = true;
@@ -1996,7 +2038,7 @@ async function loadSessionPolicy(): Promise<void> {
   }
 }
 
-document.querySelector('#session-policy-reload')!.addEventListener('click', () => void loadSessionPolicy());
+document.querySelector('#session-policy-reload')!.addEventListener('click', () => { void loadSessionPolicy(); void refreshCalendarRenewal(); });
 sessionPolicyForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!sessionPolicyVersion) return;
@@ -2512,13 +2554,22 @@ function refreshStorageOnEntry(): void {
     void loadStorageReceipt();
     void loadStorageHealth();
     void loadStoragePolicy();
-    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+    if (document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open) void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
   }
 }
 new MutationObserver(refreshStorageOnEntry).observe(document.body, { attributes: true, attributeFilter: ['data-ops-view'] });
 refreshStorageOnEntry();
 document.querySelector<HTMLDetailsElement>('#storage-candle-details')!.addEventListener('toggle', event => {
-  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+  if ((event.currentTarget as HTMLDetailsElement).open && document.body.dataset.opsView === 'storage') {
+    renderDatedDatasets();
+    void loadStorageDays(document.querySelector<HTMLSelectElement>('#storage-symbol-select')?.value || undefined);
+  }
+});
+
+document.querySelector<HTMLDetailsElement>('#storage-breakdown-details')!.addEventListener('toggle', event => {
+  if (!(event.currentTarget as HTMLDetailsElement).open || document.body.dataset.opsView !== 'storage') return;
+  if (latestStorageHealth) renderStorageBreakdown(latestStorageHealth);
+  else void loadStorageHealth();
 });
 
 // Load editor data only on its own route, once until an explicit refresh.
@@ -2531,8 +2582,8 @@ function loadSelectedView(): void {
   const jobs: Promise<unknown>[] = [];
   if (view === 'routing') jobs.push(loadConfig());
   if (view === 'sessions') jobs.push(loadSessionPolicy());
-  if (view === 'market') jobs.push(loadActiveMarkets(), probeBrowserStream());
-  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes(), loadHistoricalRepairStatus());
+  if (view === 'market') jobs.push(loadActiveMarkets());
+  if (view === 'candles') jobs.push(loadActiveMarkets(), loadCandleTimeframes());
   if (view === 'settings') jobs.push(loadChartTimeframes());
   if (view === 'indicators') jobs.push(loadCustomIndicators());
   if (view === 'diagnostics' || view === 'releases') jobs.push(refresh());
@@ -2552,7 +2603,7 @@ pollPage('storage', 15000, async () => {
   await loadStorageReceipt();
   const receipt = latestStorageReceipt?.manual_remove;
   if (previous?.deleted_files !== receipt?.deleted_files || previous?.state !== receipt?.state) {
-    await Promise.all([loadStorageDays(latestStorageInventory?.symbol ?? undefined), loadStorageHealth()]);
+    await Promise.all([document.querySelector<HTMLDetailsElement>('#storage-candle-details')?.open ? loadStorageDays(latestStorageInventory?.symbol ?? undefined) : Promise.resolve(), loadStorageHealth()]);
   }
 });
 let marketOverviewPending = false;

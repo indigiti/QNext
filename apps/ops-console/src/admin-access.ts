@@ -188,7 +188,16 @@ function installAdminAccessPanel(): void {
     }
   });
 
-  void refreshStatus();
+  // Security status is not needed for other pages; refresh on route entry.
+  let previousView = '';
+  const refreshOnEntry = () => {
+    const view = document.body.dataset.opsView ?? '';
+    if (view === previousView) return;
+    previousView = view;
+    if (view === 'security') void refreshStatus();
+  };
+  new MutationObserver(refreshOnEntry).observe(document.body, { attributes:true, attributeFilter:['data-ops-view'] });
+  refreshOnEntry();
 }
 
 installAdminAccessPanel();

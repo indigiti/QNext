@@ -479,6 +479,7 @@ ensurePanel();
 installDashboardObserver();
 pollPage('market', HEALTH_REFRESH_MS, refreshMarketHealth);
 pollPage('dashboard', HEALTH_REFRESH_MS, async () => {
+  if (!document.querySelector('.ops-health-list')) return;
   try { await ensureHealthCatalog(); await refreshDashboardTop(); }
   catch (error) { renderDetailError((error as Error).message); }
 });
