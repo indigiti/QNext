@@ -18,7 +18,7 @@ def positive(x):
 def compare(before, after, growth=0.15, workload_tolerance=0.20):
     issues, failures, metrics = [], [], {}
     for label, report in (("baseline", before), ("candidate", after)):
-        if report.get("schema") != "qnext-phase4-staging-baseline-v1" or not report.get("expected_commit_matched"):
+        if report.get("schema") != "qnext-phase4-staging-baseline-v1" or report.get("expected_commit_matched") is not True:
             issues.append(label + ": report identity not verified")
         if not positive(report.get("elapsed_seconds")) or not positive(report.get("provider_observations_delta")):
             issues.append(label + ": insufficient live activity")
@@ -28,17 +28,17 @@ def compare(before, after, growth=0.15, workload_tolerance=0.20):
                 issues.append(label + ": insufficient new samples for " + name)
         for counter in ("persistence.errors", "capture.errors", "capture.dropped"):
             value = report.get("error_deltas", {}).get(counter)
-            if not isinstance(value, (int, float)) or value < 0:
+            if not finite_nonnegative(value):
                 issues.append(label + ": missing or reset " + counter)
-            elif label == "candidate" and value > 0:
-                failures.append(counter + ": increased during sampling")
+            elif value > 0:
+                (failures if label == "candidate" else issues).append(label + ": " + counter + " increased during sampling")
         if not report.get("process"):
             issues.append(label + ": process CPU/RSS not measured")
         slow = report.get("counter_deltas", {}).get("slow_disconnects_delta")
-        if not isinstance(slow, (int, float)) or slow < 0:
+        if not finite_nonnegative(slow):
             issues.append(label + ": missing or reset slow disconnects")
-        elif label == "candidate" and slow > 0:
-            failures.append("slow disconnects increased")
+        elif slow > 0:
+            (failures if label == "candidate" else issues).append(label + ": slow disconnects increased")
     if not issues:
         rates = [r["provider_observations_delta"] / r["elapsed_seconds"] for r in (before, after)]
         if abs(rates[1] / rates[0] - 1) > workload_tolerance:
@@ -46,7 +46,7 @@ def compare(before, after, growth=0.15, workload_tolerance=0.20):
         for name in ("subscribers", "active_streams", "websocket_connections"):
             values = [r.get("workload", {}).get(endpoint, {}).get(name)
                       for r in (before, after) for endpoint in ("first_broker", "last_broker")]
-            if values[0] is None or any(v != values[0] for v in values):
+            if not all(finite_nonnegative(v) and v == int(v) for v in values) or any(v != values[0] for v in values):
                 issues.append("workload differs or varies: " + name)
         if not positive(before["workload"]["first_broker"].get("subscribers")):
             issues.append("no live subscribers; socket latency not certifiable")
@@ -112,9 +112,9 @@ def compare_ga(before, after, baseline_commit, candidate_commit, growth=0.15, re
             elif key != "websocket_opened_delta" and v > 0:
                 (failures if label == "candidate" else issues).append(label + ": " + key + " increased")
         peak = report.get("persistence_peak_sampled", {})
-        if not all(finite_nonnegative(peak.get(k)) for k in ("queued", "pending", "flush_lag_ms")):
+        if not all(finite_nonnegative(peak.get(k)) for k in ("queued", "pending", "flush_lag_ms", "oldest_pending_age_ms")):
             issues.append(label + ": missing sampled persistence peaks")
-        elif max(peak["flush_lag_ms"], peak.get("oldest_pending_age_ms") or 0) >= 30000:
+        elif max(peak["flush_lag_ms"], peak["oldest_pending_age_ms"]) >= 30000:
             (failures if label == "candidate" else issues).append(label + ": sampled persistence lag exceeded gate")
     if len(rates) == 2:
         if abs(rates[1] / rates[0] - 1) > 0.20:
