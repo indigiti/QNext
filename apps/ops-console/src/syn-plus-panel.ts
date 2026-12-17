@@ -243,9 +243,6 @@ async function loadAll(forceDiagnostics = false) {
 
 function start() {
   if (!ensurePanel()) return;
-  document.querySelector<HTMLButtonElement>('#refresh-feed')?.addEventListener('click', () => {
-    void loadAll();
-  });
   pollPage('synthetic', 5000, loadAll);
 }
 

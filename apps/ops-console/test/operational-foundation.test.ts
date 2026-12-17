@@ -30,6 +30,10 @@ describe('Admin operational foundation', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     await Promise.all([a.service('start'), b.service('start')]);
     expect(fetcher).toHaveBeenCalledTimes(4);
+    await Promise.all([a.storageHealth(), b.storageHealth(), a.storagePolicy(), b.storagePolicy()]);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    await Promise.all([a.storageHealth(), b.storagePolicy()]);
+    expect(fetcher).toHaveBeenCalledTimes(8);
   });
 
   it('packages every pretty-route destination and preserves aliases', () => {
@@ -70,6 +74,23 @@ describe('Admin operational foundation', () => {
       release?.();
       await vi.advanceTimersByTimeAsync(10000);
       expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      // Switch views before a queued microtask has invoked its loader.
+      fakeDocument.visibilityState = 'visible';
+      routeChanged();
+      fakeDocument.body.dataset.opsView = 'dashboard';
+      routeChanged();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      fakeDocument.body.dataset.opsView = 'synthetic';
+      routeChanged();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).toHaveBeenCalledTimes(2);
+      fakeDocument.body.dataset.opsView = 'dashboard';
+      routeChanged();
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally { dispose(); }
   });

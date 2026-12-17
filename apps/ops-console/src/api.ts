@@ -505,7 +505,7 @@ export type InstrumentSearchResult = {instruments:InstrumentSearchRow[]; page:{p
 // Coalesce only concurrent read-only telemetry on the same authenticated
 // browser transport. Never cache results or join mutations/credential flows.
 const sharedReads = new Map<string, Promise<unknown>>();
-const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair', '/direct-feed-catalog', '/direct-feeds', '/minute-watchlist', '/active-markets', '/okx-xauusd', '/okx-xauusdt']);
+const coalescedRoutes = new Set(['/status', '/feed-status', '/storage-operation', '/history-repair', '/direct-feed-catalog', '/direct-feeds', '/minute-watchlist', '/active-markets', '/okx-xauusd', '/okx-xauusdt', '/storage-policy', '/storage-health', '/diagnostics']);
 
 export class OpsAPI {
   private readonly base: string;

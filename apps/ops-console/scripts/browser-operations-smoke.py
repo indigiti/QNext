@@ -31,6 +31,7 @@ def main():
                    "reclaimed_bytes": 4096, "error": "Legacy request"}
         calls = []
         saved_minute = []
+        feed_quality = ["GOOD"]
         stamp = "2026-12-12T00:00:00Z"
 
         def api(route):
@@ -144,7 +145,7 @@ def main():
                         {"spec": {"instrument_id": "OKX:DISABLED", "adapter": "okx-swap", "enabled": False},
                          "exchange": "OKX", "provider": "OKX", "active": False}
                     ]},
-                    "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": "GOOD",
+                    "telemetry": {"instruments": {"NSE:NIFTY50": {"provider": "upstox", "quality": feed_quality[0],
                         "last_event_time_ms": 1797033600000}}, "runtime": {"history": {"persistence": {"pending": 0}}}}
                 }))
                 page.route("**/qnext/qnext-release.json", lambda r: r.fulfill(json={"version": "fixture", "commit": "fixture"}))
@@ -166,6 +167,11 @@ def main():
                 activity = page.locator("#universal-market-activity")
                 expect(activity.locator("tr")).to_have_count(4)
                 expect(activity.locator("tr").filter(has_text="NSE:NIFTY50")).to_contain_text("GOOD")
+                page.evaluate("""() => { window.__fixtureActivityRow = document.querySelector('#universal-market-activity tr'); }""")
+                feed_quality[0] = "DEGRADED"
+                expect(activity.locator("tr").filter(has_text="NSE:NIFTY50")).to_contain_text("DEGRADED", timeout=15000)
+                assert page.evaluate("""() => window.__fixtureActivityRow === document.querySelector('#universal-market-activity tr')"""), "Telemetry refresh replaced an unchanged instrument row"
+                feed_quality[0] = "GOOD"
                 expect(activity.locator("tr").filter(has_text="QNEXT:NIFTY-SYN+")).to_contain_text("—")
                 expect(activity).to_contain_text("OKX:XAU-USDT-SWAP")
                 expect(activity).not_to_contain_text("OKX:DISABLED")

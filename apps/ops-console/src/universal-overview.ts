@@ -67,17 +67,34 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     }
     for (const id of Object.keys(feed?.telemetry?.synthetics ?? {})) ids.add(id);
     for (const direct of feed?.direct_feeds?.feeds ?? []) if(direct.spec.enabled) ids.add(direct.spec.instrument_id);
+    const directByID = new Map<string, NonNullable<NonNullable<FlowFeed['direct_feeds']>['feeds']>[number]>();
+    for (const item of feed?.direct_feeds?.feeds ?? []) {
+      if (!directByID.has(item.spec.instrument_id)) directByID.set(item.spec.instrument_id, item);
+    }
     const values = [...ids].filter(Boolean).slice(0,32).map(id=>{
       const tick=feed?.telemetry?.instruments?.[id];
       const syn=feed?.telemetry?.synthetics?.[id];
       const at=tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
-      const direct = feed?.direct_feeds?.feeds?.find(f => f.spec.instrument_id === id);
+      const direct = directByID.get(id);
       return [id,tick?.provider ?? direct?.provider ?? '—',direct?.active === false ? 'UNAVAILABLE' : tick?.quality ?? syn?.quality ?? '—',
         at && Number.isFinite(at) ? new Date(at).toLocaleString() : '—'];
     });
-    const signature = JSON.stringify(values);
-    if (body.dataset.signature !== signature) {
-      body.dataset.signature = signature;
+    const rows = body.children;
+    const sameShape = values.length > 0
+      ? rows.length === values.length && values.every((row, i) =>
+          rows[i]!.children.length === row.length && rows[i]!.children[0]?.textContent === row[0])
+      : rows.length === 1 && rows[0]!.children.length === 1 &&
+          rows[0]!.children[0]?.textContent === 'No instrument telemetry available';
+    if (sameShape) {
+      for (let i = 0; i < values.length; i++) {
+        const cells = rows[i]!.children;
+        for (let j = 1; j < values[i]!.length; j++) {
+          const cell = cells[j]!;
+          const value = values[i]![j]!;
+          if (cell.textContent !== value) cell.textContent = value;
+        }
+      }
+    } else {
       const fragment = document.createDocumentFragment();
       for (const valuesRow of values.length ? values : [['No instrument telemetry available']]) {
         const tr = document.createElement('tr');
