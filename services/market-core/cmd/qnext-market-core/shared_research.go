@@ -113,6 +113,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	// Do not append observations older than the recovered journal prefix.
 	tickStart := time.Now().UTC()
 	tickCount := 0
+	var tickBytes int64
 	if tickFlow {
 		cursor, replayErr := research.ReplaySynPlusDayFrom(root, instrumentID, tickStart, nil, func(research.SynPlusSnapshot) error { return nil })
 		if replayErr != nil || (cursor.Bytes > 0 && !cursor.Complete) {
@@ -123,6 +124,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			return errors.New("SYN+ tick flow requires a complete ordered journal prefix")
 		}
 		tickCount = cursor.Count
+		tickBytes = cursor.Bytes
 	}
 	var lastLog time.Time
 	plus, err := research.NewSynPlusCollectorWithStore(store, research.SynPlusConfig{
@@ -137,6 +139,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		TickFlow:                tickFlow,
 		TickFlowStartAfter:      tickStart,
 		TickFlowInitialCount:    tickCount,
+		TickFlowInitialBytes:    tickBytes,
 		OnSnapshotChecked: func(snapshot research.SynPlusSnapshot) error {
 			if err := handler.ObserveLocalSynPlus(snapshot); err != nil {
 				if canonicalEnabled {

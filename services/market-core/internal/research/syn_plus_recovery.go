@@ -19,6 +19,7 @@ import (
 
 // MaxSynPlusReplayObservations bounds both legacy sampled and compact tick journals.
 const MaxSynPlusReplayObservations = 1000000
+const MaxSynPlusReplayBytes = 512 * 1024 * 1024
 
 // ReadSynPlusDay reads a bounded, immutable prefix of the current UTC day's
 // durable research journal before the live collector begins writing. A
@@ -82,7 +83,7 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	if err != nil {
 		return SynPlusReplayCursor{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 512*1024*1024 {
+	if !info.Mode().IsRegular() || info.Size() > MaxSynPlusReplayBytes {
 		return SynPlusReplayCursor{}, errors.New("SYN+ recovery journal exceeds bounded day size")
 	}
 	hash := sha256.New()

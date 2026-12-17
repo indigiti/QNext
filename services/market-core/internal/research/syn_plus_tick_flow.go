@@ -21,7 +21,7 @@ func (c *SynPlusCollector) observeTickFlow(update ResearchStateUpdate) error {
 	if c.tickFailure != nil {
 		return c.tickFailure
 	}
-	if update.SourceMS <= c.cfg.TickFlowStartAfter.UnixMilli() || update.SourceMS < c.tickLast.SnapshotAtMS || update.SourceMS < c.tickLastFrame {
+	if update.SourceMS <= c.cfg.TickFlowStartAfter.UnixMilli() || update.SourceMS < c.tickLast.SnapshotAtMS || update.SourceMS < c.tickLastFrame || update.SourceTime.After(time.Now().Add(2*time.Second)) {
 		c.tickLate++
 		return nil
 	}
@@ -116,6 +116,7 @@ func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
 	if day != c.tickDay {
 		c.tickDay = day
 		c.tickCount = 0
+		c.tickBytes = 0
 	}
 	if c.tickCount >= MaxSynPlusReplayObservations {
 		c.tickFailure = errors.New("SYN+ daily recovery observation budget exhausted")
@@ -149,10 +150,15 @@ func (c *SynPlusCollector) flushTickFlow() error {
 	}
 	at := time.UnixMilli(c.tickPending[0].SnapshotAtMS).UTC()
 	path := filepath.Join("research", "synthetic", "1s", at.Format("2006"), at.Format("01"), at.Format("2006-01-02")+".jsonl")
+	if c.tickBytes+int64(buffer.Len()) > MaxSynPlusReplayBytes {
+		c.tickFailure = errors.New("SYN+ daily recovery byte budget exhausted")
+		return c.tickFailure
+	}
 	if err := c.store.Append(path, buffer.Bytes()); err != nil {
 		c.tickFailure = err
 		return err
 	}
+	c.tickBytes += int64(buffer.Len())
 	for _, snapshot := range c.tickPending {
 		if err := c.publishSnapshot(snapshot); err != nil {
 			// The durable batch must be replayed before further live writes.
@@ -169,5 +175,5 @@ func (c *SynPlusCollector) TickFlowStatus() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return map[string]any{"enabled": c.cfg.TickFlow, "pending": len(c.tickPending),
-		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount, "failed": c.tickFailure != nil}
+		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount, "journal_bytes": c.tickBytes, "failed": c.tickFailure != nil}
 }

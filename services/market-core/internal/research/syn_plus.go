@@ -37,6 +37,7 @@ type SynPlusConfig struct {
 	TickFlow                bool
 	TickFlowStartAfter      time.Time
 	TickFlowInitialCount    int
+	TickFlowInitialBytes    int64
 }
 
 type SynPlusCandidate struct {
@@ -118,6 +119,7 @@ type SynPlusCollector struct {
 	tickLate      uint64
 	tickDay       time.Time
 	tickCount     int
+	tickBytes     int64
 
 	// Private scratch is reused only under the collector lock. Published
 	// candidate diagnostics are never backed by these buffers.
@@ -200,6 +202,7 @@ func newSynPlusCollector(store *JSONLStore, ownsStore bool, cfg SynPlusConfig) (
 		legs:      make(map[string]synPlusLeg),
 		tickDay:   cfg.TickFlowStartAfter.UTC().Truncate(24 * time.Hour),
 		tickCount: cfg.TickFlowInitialCount,
+		tickBytes: cfg.TickFlowInitialBytes,
 	}, nil
 }
 
