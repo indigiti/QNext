@@ -72,6 +72,23 @@ func TestIncludeFiveSecondHealthInstrumentKeepsIndexAndSynthetic(t *testing.T) {
 	}
 }
 
+func TestFiveSecondHealthStreamingCapability(t *testing.T) {
+	for _, instrument := range []symbol.Instrument{
+		{ID: "OKX:XAU-USDT-SWAP", AssetClass: "commodity", DataMode: "stream"},
+		{ID: "FUTURE:ABC", AssetClass: "equity", DataMode: "stream"},
+	} {
+		if !includeFiveSecondHealthInstrument(instrument) {
+			t.Fatalf("streaming instrument excluded: %s", instrument.ID)
+		}
+		if legacyFiveSecondHealthInstrument(instrument) {
+			t.Fatalf("unfiltered legacy request would scan %s", instrument.ID)
+		}
+	}
+	if includeFiveSecondHealthInstrument(symbol.Instrument{AssetClass: "index", DataMode: "minute"}) {
+		t.Fatal("minute-only instrument cannot provide 5s")
+	}
+}
+
 func fiveSecondHealthBar(open time.Time, quality domain.Quality, carry, recovered bool) domain.Bar {
 	return domain.Bar{
 		InstrumentID: "QNEXT:NIFTY-SYN",

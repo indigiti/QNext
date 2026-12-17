@@ -1,5 +1,6 @@
 import { readBrowserReceipt } from '../../shared/browser-receipt';
 import { pollPage } from './page-polling';
+import { supportsFiveSecondHealth, type CandleHealthInstrument } from './candle-health-catalog';
 import { readLiveFeed } from './live-feed-snapshot';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
 import { OpsAPI, type OpsStatus } from './api';
@@ -10,7 +11,8 @@ import { universalOverviewMarkup, renderUniversalOverview } from './universal-ov
 const esc = (value: unknown): string => String(value ?? '—').replace(/&/g, '&amp;')
   .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 const root = '/qnext/api/v1/';
-type Catalog = { symbols?: { instrument_id: string; ticker: string; type?: string; synthetic?: boolean }[] };
+type Catalog = { symbols?: CandleHealthInstrument[] };
+let catalogAt = 0;
 let selected = 'QNEXT:NIFTY-SYN+';
 let symbols: NonNullable<Catalog['symbols']> = [];
 let registeredCatalog: Catalog['symbols'];
@@ -34,12 +36,12 @@ export function systemFlowMarkup(): string {
   return `<section id="ops-dashboard-card" class="ops-dashboard ops-control-room" data-ops-view="dashboard">
     ${universalOverviewMarkup()}
     <header class="flow-heading">
-      <div><h2 tabindex="-1">India · Candle integrity</h2><p>Inspect a selected index or synthetic. Detailed diagnostics are available below.</p></div>
+      <div><h2 tabindex="-1">Market · Candle integrity</h2><p>Inspect any registered instrument with 5s recording capability. Detailed diagnostics are available below.</p></div>
       <button type="button" id="flow-refresh" class="secondary">Refresh</button>
     </header>
     <div class="flow-toolbar">
-      <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="QNEXT:NIFTY-SYN+">NIFTY-SYN+</option></select></label>
-      <div><small>Market session (IST)</small><strong id="flow-session">Not observed</strong></div>
+      <label for="flow-symbol">Instrument<select id="flow-symbol" aria-label="Trace instrument"><option value="">Loading instruments…</option></select></label>
+      <div><small>Instrument session</small><strong id="flow-session">Not observed</strong></div>
       <div><small>Persisted 5s</small><strong id="flow-persisted">—</strong></div>
       <div><small>Missing / degraded</small><strong id="flow-gaps">—</strong></div>
     </div>
@@ -195,13 +197,11 @@ function render(): void {
     r?.optional_recording_active === false ? 'Optional recording off' :
     r?.parallel_boundary_writes === true ? 'Parallel recording reported; isolation unverified' :
     r?.parallel_boundary_writes === false ? 'Serial recording reported' : 'Not reported');
-  const expiry = selectedSynthetic?.expiry;
-  const isSynthetic = selected.endsWith('-SYN') || selected.endsWith('-SYN+');
-  const sourceClose = isSynthetic
-    ? expiry && expiry === session?.date_ist && expiry >= '2026-12-07' ? (session?.index_expiry_close ?? '15:30') + ' (expiry)' : session?.derivative_close
-    : session?.cash_close;
-  set('flow-session', session ? (session.cash_phase ?? 'Unknown') + ' · ' +
-    (sourceClose ?? 'Unknown') + ' close' + (isSynthetic && !expiry ? ' (expiry unverified)' : '') : 'Not reported');
+  const instrument = symbols.find(s => s.instrument_id === selected);
+  const sessionEnd = persisted?.session_end_ms;
+  const close = sessionEnd ? new Date(sessionEnd).toISOString().slice(11, 16) + ' UTC' : '';
+  set('flow-session', persisted ? persisted.status + (close ? ' · ' + close + ' end' : '') :
+    instrument?.calendar_id ? instrument.calendar_id + ' · unverified' : 'Not reported');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');
   set('flow-queue', r ? (r.queued ?? '—') + ' / ' + (r.capacity ?? '—') + ' · ' + (r.total_dropped ?? r.dropped ?? 0) + ' dropped' : '—');
@@ -210,30 +210,30 @@ function render(): void {
 async function loadSymbols(): Promise<void> {
   const result = await json<Catalog>(new URL(root + 'symbols/', location.origin));
   registeredCatalog = Array.isArray(result.symbols) ? result.symbols : undefined;
-  symbols = (registeredCatalog ?? []).filter(s => /^(NIFTY|BANKNIFTY|MIDCPNIFTY|FINNIFTY|SENSEX|BANKEX)(-SYN\+?)?$/.test(s.ticker) && /^(NSE|BSE|QNEXT):/.test(s.instrument_id));
-  if (!symbols.length) return;
+  symbols = (registeredCatalog ?? []).filter(supportsFiveSecondHealth);
+  catalogAt = Date.now();
   const control = document.querySelector<HTMLSelectElement>('#flow-symbol');
   if (!control) return;
-  if (!symbols.some(s => s.instrument_id === selected)) selected = symbols[0].instrument_id;
-  control.replaceChildren(...symbols.map(s => new Option(s.ticker, s.instrument_id)));
+  if (!symbols.some(s => s.instrument_id === selected)) selected = symbols[0]?.instrument_id ?? '';
+  control.replaceChildren(...(symbols.length ? symbols.map(s => new Option(s.ticker + ' · ' + s.instrument_id, s.instrument_id)) : [new Option('No eligible instruments', '')]));
+  control.disabled = !symbols.length;
   control.value = selected;
 }
 async function refresh(force = false): Promise<void> {
   if (inFlight || (!force && !active())) return;
   inFlight = true;
   try {
-    if (!symbols.length) {
+    if (force || !catalogAt || Date.now() - catalogAt >= 60_000) {
       try { await loadSymbols(); catalogError = ''; } catch (e) { catalogError = (e as Error).message; }
     }
     const target = selected;
-    const ticker = symbols.find(s => s.instrument_id === target)?.ticker ?? 'NIFTY-SYN+';
     const feedJob = readLiveFeed<FlowFeed>().then(value => {
       feed = value; lastFeed = Date.now(); error = '';
     }).catch(e => { error = (e as Error).message; feed = undefined; });
     let healthJob: Promise<void> = Promise.resolve();
-    if (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000) {
+    if (symbols.some(s => s.instrument_id === target) && (force || target !== lastHealthSymbol || Date.now() - lastHealth >= 15_000)) {
       const url = new URL(root + '5s-health/', location.origin);
-      url.searchParams.set('symbol', ticker);
+      url.searchParams.set('instrument_id', target);
       healthJob = json<FlowHealthResponse>(url).then(value => {
         if (selected !== target) return;
         health = value; lastHealth = Date.now(); lastHealthSymbol = target; healthError = '';

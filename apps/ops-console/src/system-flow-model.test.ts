@@ -83,3 +83,11 @@ it('keeps journal errors visible even with a healthy candle sample and isolates 
   expect(state('storage', current)).toBe('fault');
   expect(buildFlow(current, healthy, symbol, now).find(n => n.id === 'storage')?.detail).toContain('independent journal');
 });
+
+it('never attributes Upstox transport to an unobserved direct instrument', () => {
+  const id = 'OKX:XAU-USDT-SWAP';
+  const nodes = buildFlow(feed, undefined, id, now);
+  expect(nodes.find(n => n.id === 'wire')?.state).toBe('unknown');
+  expect(nodes.find(n => n.id === 'receive')?.state).toBe('unknown');
+  expect(nodes.find(n => n.id === 'subscriptions')?.detail).not.toContain('initial / reconciled keys');
+});

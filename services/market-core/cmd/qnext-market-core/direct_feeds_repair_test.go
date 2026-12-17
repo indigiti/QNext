@@ -109,3 +109,36 @@ func TestDirectRepairRespectsProviderHistoryCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDirectLiveStartupDoesNotWaitForHistory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	historyStarted := make(chan struct{}, 1)
+	liveStarted := make(chan struct{}, 1)
+	id := "OKX:XAU-USDT-SWAP"
+	binding := directfeed.Binding{
+		Instrument: symbol.Instrument{ID: id}, Provider: "okx",
+		HistoryTimeframes: []string{"1m"},
+		History: func(ctx context.Context, _ string, _, _ time.Time) ([]domain.Bar, error) {
+			historyStarted <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		Run: func(ctx context.Context, _ func(domain.Tick) error, _ func(context.Context) error) error {
+			liveStarted <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	states := []directFeedState{{Active: true, Spec: directfeed.Spec{InstrumentID: id}, Binding: binding}}
+	if err := runDirectFeeds(ctx, states, history.New(t.TempDir()), stream.NewBroker(32, 8), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, started := range []chan struct{}{historyStarted, liveStarted} {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("live ingestion or history worker did not start independently")
+		}
+	}
+}

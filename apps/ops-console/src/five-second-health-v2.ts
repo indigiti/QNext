@@ -1,4 +1,5 @@
 import { pollPage } from './page-polling';
+import { supportsFiveSecondHealth, type CandleHealthInstrument } from './candle-health-catalog';
 import './five-second-health.css';
 
 export {};
@@ -17,6 +18,7 @@ type SymbolHealth = {
   instrument_id: string;
   symbol: string;
   calendar_id: string;
+  timezone?: string;
   session_start_ms?: number;
   session_end_ms?: number;
   elapsed_end_ms?: number;
@@ -40,20 +42,14 @@ type HealthResponse = {
   symbols: SymbolHealth[];
 };
 
-type CatalogSymbol = {
-  instrument_id: string;
-  ticker: string;
-  description?: string;
-  type?: string;
-  synthetic?: boolean;
-};
+type CatalogSymbol = CandleHealthInstrument;
 
 type CatalogResponse = { symbols?: CatalogSymbol[] };
 
 type UsageRow = { views: number; last_view_ms: number };
 type UsageMap = Record<string, UsageRow>;
 
-const INDIA_TZ = 'Asia/Kolkata';
+const DISPLAY_TZ = 'UTC';
 const HEALTH_REFRESH_MS = 15_000;
 const DASHBOARD_MAX = 3;
 const USAGE_KEY = 'qnext-admin-5s-health-views-v1';
@@ -84,7 +80,7 @@ function escapeHTML(value: unknown): string {
 function timeLabel(ms?: number): string {
   if (!ms || ms <= 0) return '—';
   return new Intl.DateTimeFormat('en-GB', {
-    timeZone: INDIA_TZ,
+    timeZone: DISPLAY_TZ,
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -118,12 +114,6 @@ function statusBadge(status: string): string {
   return `<span class="badge ${ok ? 'good' : 'bad'}">${escapeHTML(status)}</span>`;
 }
 
-function isHealthSymbol(item: CatalogSymbol): boolean {
-  const ticker = String(item.ticker ?? '').toUpperCase();
-  const type = String(item.type ?? '').toLowerCase();
-  return item.synthetic === true || type.includes('index') || ticker.includes('SYN');
-}
-
 function readUsage(): UsageMap {
   try {
     const value = JSON.parse(localStorage.getItem(USAGE_KEY) ?? '{}') as UsageMap;
@@ -150,8 +140,8 @@ function topSymbols(): string[] {
   const rank = new Map(seedPriority.map((symbol, index) => [symbol, seedPriority.length - index]));
   return [...catalog]
     .sort((a, b) => {
-      const aUsage = usage[a.ticker] ?? { views: 0, last_view_ms: 0 };
-      const bUsage = usage[b.ticker] ?? { views: 0, last_view_ms: 0 };
+      const aUsage = usage[a.instrument_id] ?? usage[a.ticker] ?? { views: 0, last_view_ms: 0 };
+      const bUsage = usage[b.instrument_id] ?? usage[b.ticker] ?? { views: 0, last_view_ms: 0 };
       if (aUsage.views !== bUsage.views) return bUsage.views - aUsage.views;
       if (aUsage.last_view_ms !== bUsage.last_view_ms) return bUsage.last_view_ms - aUsage.last_view_ms;
       const seeded = (rank.get(b.ticker) ?? 0) - (rank.get(a.ticker) ?? 0);
@@ -159,13 +149,13 @@ function topSymbols(): string[] {
       return a.ticker.localeCompare(b.ticker);
     })
     .slice(0, DASHBOARD_MAX)
-    .map((item) => item.ticker);
+    .map((item) => item.instrument_id);
 }
 
 async function fetchHealth(symbols: string[], signal?: AbortSignal): Promise<HealthResponse> {
   const url = new URL('api/v1/5s-health/', qnextRoot());
   if (symbols.length === 1) {
-    url.searchParams.set('symbol', symbols[0]);
+    url.searchParams.set('instrument_id', symbols[0]);
   } else if (symbols.length > 1) {
     url.searchParams.set('symbols', symbols.join(','));
   }
@@ -188,7 +178,7 @@ async function loadCatalog(): Promise<void> {
   });
   if (!response.ok) throw new Error(`symbols HTTP ${response.status}`);
   const payload = await response.json() as CatalogResponse;
-  catalog = (payload.symbols ?? []).filter(isHealthSymbol).sort((a, b) => a.ticker.localeCompare(b.ticker));
+  catalog = (payload.symbols ?? []).filter(supportsFiveSecondHealth).sort((a, b) => a.ticker.localeCompare(b.ticker));
 }
 
 function ensurePanel(): HTMLElement | null {
@@ -257,7 +247,7 @@ function renderSymbolList(): void {
   if (count) count.textContent = String(catalog.length);
 
   list.innerHTML = matches.map((item) => `
-    <button type="button" class="qnext-health-symbol${item.ticker === selectedSymbol ? ' active' : ''}" data-health-select="${escapeHTML(item.ticker)}">
+    <button type="button" class="qnext-health-symbol${item.instrument_id === selectedSymbol ? ' active' : ''}" data-health-select="${escapeHTML(item.instrument_id)}">
       <span><strong>${escapeHTML(item.ticker)}</strong><small>${escapeHTML(item.description || item.instrument_id)}</small></span>
       <small>${item.synthetic ? 'SYN' : 'INDEX'}</small>
     </button>
@@ -309,7 +299,7 @@ function detailMarkup(symbol: SymbolHealth): string {
     <div class="qnext-health-toolbar">
       <div>
         <div class="five-second-symbol-title"><strong>${escapeHTML(symbol.symbol)}</strong>${statusBadge(symbol.status)}</div>
-        <p class="muted">${escapeHTML(symbol.instrument_id)} · ${timeLabel(symbol.session_start_ms)}–${timeLabel(symbol.session_end_ms)} IST</p>
+        <p class="muted">${escapeHTML(symbol.instrument_id)} · ${timeLabel(symbol.session_start_ms)}–${timeLabel(symbol.session_end_ms)} UTC</p>
       </div>
       <small class="muted">Auto-refresh 15s while this symbol is open</small>
     </div>
@@ -368,7 +358,7 @@ function renderDetailError(message: string): void {
 }
 
 async function selectSymbol(symbol: string, countView = true): Promise<void> {
-  if (!catalog.some((item) => item.ticker === symbol)) return;
+  if (!catalog.some((item) => item.instrument_id === symbol)) return;
   selectedSymbol = symbol;
   if (countView) recordView(symbol);
   renderSymbolList();
@@ -380,12 +370,13 @@ async function selectSymbol(symbol: string, countView = true): Promise<void> {
   detailAbort = new AbortController();
   try {
     const payload = await fetchHealth([symbol], detailAbort.signal);
-    const row = payload.symbols[0];
+    if (selectedSymbol !== symbol) return;
+    const row = payload.symbols.find(item => item.instrument_id === symbol);
     if (!row) throw new Error('No health row returned for the selected symbol');
     renderDetail(row);
     if (document.body.dataset.opsView === 'dashboard') void refreshDashboardTop();
   } catch (error) {
-    if ((error as Error).name === 'AbortError') return;
+    if ((error as Error).name === 'AbortError' || selectedSymbol !== symbol) return;
     renderDetailError((error as Error).message);
   }
 }
@@ -404,7 +395,7 @@ function renderDashboardTop(): void {
   }
   list.innerHTML = dashboardHealth.slice(0, DASHBOARD_MAX).map((symbol) => {
     const bad = symbol.status === 'CHECK' || symbol.missing > 0 || symbol.degraded > 0;
-    return `<button type="button" class="ops-health-row" data-dashboard-view="market" data-health-symbol="${escapeHTML(symbol.symbol)}" aria-label="Open ${escapeHTML(symbol.symbol)} 5 second health">
+    return `<button type="button" class="ops-health-row" data-dashboard-view="market" data-health-symbol="${escapeHTML(symbol.instrument_id)}" aria-label="Open ${escapeHTML(symbol.symbol)} 5 second health">
       <span class="ops-health-symbol"><strong>${escapeHTML(symbol.symbol)}</strong><small class="${bad ? 'is-bad' : ''}">${escapeHTML(symbol.status)}</small></span>
       ${dashboardTimeline(symbol)}
       <span class="ops-health-pct"><strong>${pct(symbol.healthy_pct)}</strong><small>${symbol.missing} missing</small></span>
@@ -438,17 +429,20 @@ function installDashboardObserver(): void {
 
 function preferredInitialSymbol(): string {
   const stored = localStorage.getItem(LAST_SYMBOL_KEY) ?? '';
-  if (catalog.some((item) => item.ticker === stored)) return stored;
+  const saved = catalog.find(item => item.instrument_id === stored || item.ticker === stored);
+  if (saved) return saved.instrument_id;
   for (const seed of seedPriority) {
-    if (catalog.some((item) => item.ticker === seed)) return seed;
+    const item = catalog.find(row => row.ticker === seed);
+    if (item) return item.instrument_id;
   }
-  return catalog[0]?.ticker ?? '';
+  return catalog[0]?.instrument_id ?? '';
 }
 
 let catalogPending: Promise<void> | undefined;
+let catalogAt = 0;
 async function ensureHealthCatalog(): Promise<void> {
-  if (catalog.length) return;
-  if (!catalogPending) catalogPending = loadCatalog().then(renderSymbolList).finally(() => { catalogPending = undefined; });
+  if (catalogAt && Date.now() - catalogAt < 60_000) return;
+  if (!catalogPending) catalogPending = loadCatalog().then(() => { catalogAt = Date.now(); renderSymbolList(); }).finally(() => { catalogPending = undefined; });
   await catalogPending;
 }
 
@@ -456,7 +450,7 @@ async function refreshMarketHealth(): Promise<void> {
   if (!candleDetailsOpen()) return;
   try {
     await ensureHealthCatalog();
-    const initial = selectedSymbol || preferredInitialSymbol();
+    const initial = catalog.some(item => item.instrument_id === selectedSymbol) ? selectedSymbol : preferredInitialSymbol();
     if (candleDetailsOpen() && initial) await selectSymbol(initial, false);
   } catch (error) { renderDetailError((error as Error).message); }
 }

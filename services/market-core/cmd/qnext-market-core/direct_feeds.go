@@ -129,16 +129,31 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 		}
 		binding := state.Binding
 		go func() {
-			select {
-			case initial <- struct{}{}:
-			case <-ctx.Done():
-				return
+			// Capture a closed-minute cutoff before live ingestion. Initial recovery
+			// never waits on the live path or rewrites its current forming minute.
+			cutoff := time.Now().UTC().Truncate(time.Minute)
+			repairGate := make(chan struct{}, 1)
+			repair := func(repairCtx context.Context, from, to time.Time) error {
+				select {
+				case repairGate <- struct{}{}:
+				case <-repairCtx.Done():
+					return repairCtx.Err()
+				}
+				defer func() { <-repairGate }()
+				select {
+				case initial <- struct{}{}:
+				case <-repairCtx.Done():
+					return repairCtx.Err()
+				}
+				defer func() { <-initial }()
+				return repairDirectFeed(repairCtx, binding, store, broker, from, to)
 			}
-			now := time.Now().UTC()
-			if err := repairDirectFeed(ctx, binding, store, broker, now.Add(-24*time.Hour), now); err != nil {
-				log.Printf("direct feed %s initial backfill incomplete: %v", binding.Instrument.ID, err)
-			}
-			<-initial
+			go func() {
+				if err := repair(ctx, cutoff.Add(-24*time.Hour), cutoff); err != nil && ctx.Err() == nil {
+					log.Printf("direct feed %s initial backfill incomplete: %v", binding.Instrument.ID, err)
+				}
+			}()
+
 			handle := func(tick domain.Tick) error {
 				if tick.InstrumentID != binding.Instrument.ID || tick.Provider != binding.Provider {
 					return errors.New("direct adapter tick identity mismatch")
@@ -147,7 +162,7 @@ func runDirectFeeds(ctx context.Context, states []directFeedState, store *histor
 			}
 			if err := binding.Run(ctx, handle, func(ctx context.Context) error {
 				to := time.Now().UTC()
-				return repairDirectFeed(ctx, binding, store, broker, to.Add(-5*time.Minute), to)
+				return repair(ctx, to.Add(-5*time.Minute), to)
 			}); err != nil && ctx.Err() == nil {
 				log.Printf("direct feed %s ingestion stopped: %v", binding.Instrument.ID, err)
 			}

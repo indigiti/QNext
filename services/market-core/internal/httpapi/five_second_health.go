@@ -27,6 +27,7 @@ type fiveSecondSymbolHealth struct {
 	InstrumentID     string                    `json:"instrument_id"`
 	Symbol           string                    `json:"symbol"`
 	CalendarID       string                    `json:"calendar_id"`
+	Timezone         string                    `json:"timezone,omitempty"`
 	SessionStartMS   int64                     `json:"session_start_ms,omitempty"`
 	SessionEndMS     int64                     `json:"session_end_ms,omitempty"`
 	ElapsedEndMS     int64                     `json:"elapsed_end_ms,omitempty"`
@@ -76,7 +77,10 @@ func (s *Server) fiveSecondHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, instrument := range instruments {
-		if !includeFiveSecondHealthInstrument(instrument) || !matchesFiveSecondHealthRequest(instrument, requested) {
+		// Preserve the legacy unfiltered index view. Explicit requests may inspect
+		// any registered streaming instrument without scanning every new market.
+		if !includeFiveSecondHealthInstrument(instrument) || !matchesFiveSecondHealthRequest(instrument, requested) ||
+			(len(requested) == 0 && !legacyFiveSecondHealthInstrument(instrument)) {
 			continue
 		}
 		health, err := s.currentDayFiveSecondHealth(instrument, now)
@@ -134,6 +138,14 @@ func matchesFiveSecondHealthRequest(instrument symbol.Instrument, requested map[
 }
 
 func includeFiveSecondHealthInstrument(instrument symbol.Instrument) bool {
+	mode := strings.ToLower(strings.TrimSpace(instrument.DataMode))
+	if mode != "" {
+		return mode == "stream"
+	}
+	return legacyFiveSecondHealthInstrument(instrument)
+}
+
+func legacyFiveSecondHealthInstrument(instrument symbol.Instrument) bool {
 	asset := strings.ToLower(strings.TrimSpace(instrument.AssetClass))
 	if asset == "index" || strings.Contains(asset, "index") {
 		return true
@@ -161,6 +173,7 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 		InstrumentID: instrument.ID,
 		Symbol:       instrument.Symbol,
 		CalendarID:   instrument.CalendarID,
+		Timezone:     instrument.Timezone,
 		Status:       "WAITING",
 		Timeline:     []fiveSecondHealthSegment{},
 	}
