@@ -1030,6 +1030,9 @@ final class OpsController
         $supported = ($runtime['available'] ?? false) === true;
         $running = ($runtime['enabled'] ?? false) === true;
         $desired = $supported ? (($runtime['requested'] ?? false) === true) : false;
+        $record1sSupported = array_key_exists('record_1s', $runtime);
+        $runningRecord1s = ($runtime['record_1s'] ?? false) === true;
+        $record1s = $runningRecord1s;
         $path = $this->config->okxGoldConfigPath();
         if (is_file($path)) {
             $raw = file_get_contents($path);
@@ -1045,6 +1048,10 @@ final class OpsController
                 throw new RuntimeException('stored OKX gold configuration requires boolean enabled');
             }
             $desired = $stored['enabled'];
+            if (array_key_exists('record_1s', $stored) && !is_bool($stored['record_1s'])) {
+                throw new RuntimeException('stored OKX recording profile requires boolean record_1s');
+            }
+            $record1s = $stored['record_1s'] ?? false;
         }
         $instrument = $body['telemetry']['instruments']['OKX:XAUUSD-XPERP'] ?? null;
         $instrument = is_array($instrument) ? $instrument : [];
@@ -1058,7 +1065,10 @@ final class OpsController
             'configured' => $desired,
             'running_enabled' => $running,
             'live' => $fresh,
-            'restart_required' => $supported && ($desired !== $running),
+            'record_1s_supported' => $record1sSupported,
+            'record_1s' => $record1s,
+            'running_record_1s' => $runningRecord1s,
+            'restart_required' => $supported && ($desired !== $running || ($record1sSupported && $record1s !== $runningRecord1s)),
             'can_restart' => $controlAvailable,
             'last_trade_ms' => $lastMS > 0 ? $lastMS : null,
             'last_price' => isset($instrument['price']) && is_numeric($instrument['price'])
@@ -1079,7 +1089,7 @@ final class OpsController
      * persisted in the private market config directory, then restarted using
      * the existing direct/cron supervisor. No broker secrets are modified.
      */
-    public function setOKXGold(bool $enabled): array
+    public function setOKXGold(bool $enabled, ?bool $record1s = null): array
     {
         $state = $this->okxGoldState();
         if (!$state['supported']) {
@@ -1088,10 +1098,16 @@ final class OpsController
         if (!$state['can_restart']) {
             throw new RuntimeException('Market Core restart control is unavailable; no setting was changed.');
         }
-        if ($state['configured'] === $enabled && !$state['restart_required']) {
+        if ($record1s !== null && !$state['record_1s_supported']) {
+            throw new RuntimeException('1s recording requires a compatible Market Core release.');
+        }
+        $desiredRecord1s = $record1s ?? $state['record_1s'];
+        if ($state['configured'] === $enabled && $state['record_1s'] === $desiredRecord1s && !$state['restart_required']) {
             return ['saved' => true, 'changed' => false, 'restart_queued' => false, 'state' => $state];
         }
-        AtomicFile::writeJson($this->config->okxGoldConfigPath(), ['enabled' => $enabled]);
+        $setting = ['enabled' => $enabled];
+        if ($record1s !== null || $desiredRecord1s) $setting['record_1s'] = $desiredRecord1s;
+        AtomicFile::writeJson($this->config->okxGoldConfigPath(), $setting);
         try {
             $restart = $this->serviceAction('restart');
         } catch (RuntimeException $error) {
@@ -1118,6 +1134,9 @@ final class OpsController
         $supported = ($runtime['available'] ?? false) === true;
         $running = ($runtime['enabled'] ?? false) === true;
         $desired = $supported ? (($runtime['requested'] ?? false) === true) : false;
+        $record1sSupported = array_key_exists('record_1s', $runtime);
+        $runningRecord1s = ($runtime['record_1s'] ?? false) === true;
+        $record1s = $runningRecord1s;
         $path = $this->config->okxSwapConfigPath();
         if (is_file($path)) {
             $raw = file_get_contents($path);
@@ -1133,6 +1152,10 @@ final class OpsController
                 throw new RuntimeException('stored OKX swap configuration requires boolean enabled');
             }
             $desired = $stored['enabled'];
+            if (array_key_exists('record_1s', $stored) && !is_bool($stored['record_1s'])) {
+                throw new RuntimeException('stored OKX recording profile requires boolean record_1s');
+            }
+            $record1s = $stored['record_1s'] ?? false;
         }
         $instrument = $body['telemetry']['instruments']['OKX:XAU-USDT-SWAP'] ?? null;
         $instrument = is_array($instrument) ? $instrument : [];
@@ -1146,7 +1169,10 @@ final class OpsController
             'configured' => $desired,
             'running_enabled' => $running,
             'live' => $fresh,
-            'restart_required' => $supported && ($desired !== $running),
+            'record_1s_supported' => $record1sSupported,
+            'record_1s' => $record1s,
+            'running_record_1s' => $runningRecord1s,
+            'restart_required' => $supported && ($desired !== $running || ($record1sSupported && $record1s !== $runningRecord1s)),
             'can_restart' => $controlAvailable,
             'last_trade_ms' => $lastMS > 0 ? $lastMS : null,
             'last_price' => isset($instrument['price']) && is_numeric($instrument['price'])
@@ -1167,7 +1193,7 @@ final class OpsController
      * persisted in the private market config directory, then restarted using
      * the existing direct/cron supervisor. No broker secrets are modified.
      */
-    public function setOKXSwap(bool $enabled): array
+    public function setOKXSwap(bool $enabled, ?bool $record1s = null): array
     {
         $state = $this->okxSwapState();
         if (!$state['supported']) {
@@ -1176,10 +1202,16 @@ final class OpsController
         if (!$state['can_restart']) {
             throw new RuntimeException('Market Core restart control is unavailable; no setting was changed.');
         }
-        if ($state['configured'] === $enabled && !$state['restart_required']) {
+        if ($record1s !== null && !$state['record_1s_supported']) {
+            throw new RuntimeException('1s recording requires a compatible Market Core release.');
+        }
+        $desiredRecord1s = $record1s ?? $state['record_1s'];
+        if ($state['configured'] === $enabled && $state['record_1s'] === $desiredRecord1s && !$state['restart_required']) {
             return ['saved' => true, 'changed' => false, 'restart_queued' => false, 'state' => $state];
         }
-        AtomicFile::writeJson($this->config->okxSwapConfigPath(), ['enabled' => $enabled]);
+        $setting = ['enabled' => $enabled];
+        if ($record1s !== null || $desiredRecord1s) $setting['record_1s'] = $desiredRecord1s;
+        AtomicFile::writeJson($this->config->okxSwapConfigPath(), $setting);
         try {
             $restart = $this->serviceAction('restart');
         } catch (RuntimeException $error) {

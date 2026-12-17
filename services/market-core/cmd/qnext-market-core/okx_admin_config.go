@@ -22,32 +22,38 @@ func okxSwapRequested(marketConfigPath string) (bool, error) {
 }
 
 func okxMarketRequested(marketConfigPath string, filename string, envFlag string) (bool, error) {
+	enabled, _, err := okxMarketRecording(marketConfigPath, filename, envFlag)
+	return enabled, err
+}
+
+func okxMarketRecording(marketConfigPath, filename, envFlag string) (bool, bool, error) {
 	fallback := strings.TrimSpace(os.Getenv(envFlag)) == "1"
 	if strings.TrimSpace(marketConfigPath) == "" {
-		return fallback, nil
+		return fallback, false, nil
 	}
 	path := filepath.Join(filepath.Dir(marketConfigPath), filename)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fallback, nil
+		return fallback, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read OKX gold admin config: %w", err)
+		return false, false, fmt.Errorf("read OKX gold admin config: %w", err)
 	}
 	var setting struct {
-		Enabled *bool `json:"enabled"`
+		Enabled  *bool `json:"enabled"`
+		Record1s bool  `json:"record_1s,omitempty"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&setting); err != nil {
-		return false, fmt.Errorf("invalid OKX gold admin config: %w", err)
+		return false, false, fmt.Errorf("invalid OKX gold admin config: %w", err)
 	}
 	if setting.Enabled == nil {
-		return false, errors.New("OKX gold config requires boolean enabled")
+		return false, false, errors.New("OKX gold config requires boolean enabled")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return false, errors.New("OKX gold config must contain exactly one JSON object")
+		return false, false, errors.New("OKX gold config must contain exactly one JSON object")
 	}
-	return *setting.Enabled, nil
+	return *setting.Enabled, setting.Record1s, nil
 }

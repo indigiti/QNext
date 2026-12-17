@@ -142,8 +142,8 @@ func main() {
 		log.Fatalf("build symbol registry: %v", err)
 	}
 	calendars := marketcalendar.DefaultRegistry()
-	okxRequested, okxSettingErr := okxGoldRequested(marketConfigPath)
-	swapRequested, swapSettingErr := okxSwapRequested(marketConfigPath)
+	okxRequested, okxRecord1s, okxSettingErr := okxMarketRecording(marketConfigPath, "okx-xauusd.json", "QNEXT_OKX_XAUUSD")
+	swapRequested, swapRecord1s, swapSettingErr := okxMarketRecording(marketConfigPath, "okx-xauusdt.json", "QNEXT_OKX_XAUUSDT")
 	okxConfigError, swapConfigError := "", ""
 	if okxSettingErr != nil {
 		okxConfigError = okxSettingErr.Error()
@@ -152,8 +152,8 @@ func main() {
 		swapConfigError = swapSettingErr.Error()
 	}
 	specs := []directfeed.Spec{
-		{Adapter: "okx-xperp", InstrumentID: okx.InstrumentID, Enabled: okxRequested},
-		{Adapter: "okx-linear-swap", InstrumentID: okx.SwapInstrumentID, ProviderKey: okx.SwapProviderID, Enabled: swapRequested},
+		{Adapter: "okx-xperp", InstrumentID: okx.InstrumentID, Enabled: okxRequested, Record1s: okxRecord1s},
+		{Adapter: "okx-linear-swap", InstrumentID: okx.SwapInstrumentID, ProviderKey: okx.SwapProviderID, Enabled: swapRequested, Record1s: swapRecord1s},
 	}
 	directPath, directSource, directPathID := managedDirectConfig(marketConfigPath, os.Getenv("QNEXT_DIRECT_FEEDS_CONFIG"))
 	additional, directConfigErr := configuredDirectFeeds(directPath, okx.InstrumentID, okx.SwapInstrumentID)
@@ -590,8 +590,8 @@ func main() {
 				"canonical_migration_audit":    map[string]any{"writes": store.CanonicalWriteAudit(), "indian_read_preview_from_utc": indianDerivedFrom, "indian_write_cutover": store.VerifiedCanonicalOmissionStats().Enabled, "indian_write_omission_requested": indianOmissionRequested, "verified_omission": store.VerifiedCanonicalOmissionStats()},
 				"direct_canonical_persistence": map[string]any{"enabled": !directCanonicalFrom.IsZero(), "cutover_utc": directCanonicalFrom, "read_cutover_utc": directDerivedFrom},
 				"direct_feeds":                 map[string]any{"feeds": directStates, "config_error": directConfigError, "config_source": directSource, "config_path_id": directPathID},
-				"okx_xauusd":                   map[string]any{"available": true, "requested": okxRequested, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
-				"okx_xauusdt":                  map[string]any{"available": true, "requested": swapRequested, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
+				"okx_xauusd":                   map[string]any{"available": true, "requested": okxRequested, "record_1s": okxRecord1s, "enabled": directStates[0].Active, "config_error": okxConfigError, "instrument_id": okx.InstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
+				"okx_xauusdt":                  map[string]any{"available": true, "requested": swapRequested, "record_1s": swapRecord1s, "enabled": directStates[1].Active, "config_error": swapConfigError, "instrument_id": okx.SwapInstrumentID, "mode": "trades-all plus 1m and 1s REST repair"},
 			}
 		},
 	})

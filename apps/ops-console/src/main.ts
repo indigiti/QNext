@@ -284,6 +284,7 @@ root.innerHTML = `
 <input id="okx-gold-enabled" type="checkbox" disabled />
 <span><strong>OKX XAUUSD</strong><small id="okx-gold-setting-label">Checking release support…</small></span>
 </label>
+<label class="market-toggle"><input id="okx-gold-record-1s" type="checkbox" disabled /><span>Record 1s candles<small>5s and 1m remain enabled</small></span></label>
 <div class="okx-gold-detail">
 <div id="okx-gold-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
 <div id="okx-gold-last-trade" class="muted">Last trade: —</div>
@@ -310,6 +311,7 @@ root.innerHTML = `
 <input id="okx-swap-enabled" type="checkbox" disabled />
 <span><strong>OKX XAU-USDT-SWAP</strong><small id="okx-swap-setting-label">Checking release support…</small></span>
 </label>
+<label class="market-toggle"><input id="okx-swap-record-1s" type="checkbox" disabled /><span>Record 1s candles<small>5s and 1m remain enabled</small></span></label>
 <div class="okx-swap-detail">
 <div id="okx-swap-runtime-status" role="status" aria-live="polite">Loading Market Core status…</div>
 <div id="okx-swap-last-trade" class="muted">Last trade: —</div>
@@ -869,6 +871,8 @@ async function probeBrowserStream() {
 
 async function loadOKXGold(): Promise<void> {
   const checkbox = document.querySelector<HTMLInputElement>('#okx-gold-enabled')!;
+  const record = document.querySelector<HTMLInputElement>('#okx-gold-record-1s')!;
+  record.disabled = true;
   const save = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
   const label = document.querySelector<HTMLElement>('#okx-gold-setting-label')!;
   const status = document.querySelector<HTMLElement>('#okx-gold-runtime-status')!;
@@ -879,6 +883,8 @@ async function loadOKXGold(): Promise<void> {
   try {
     const state = await api.okxGold();
     checkbox.checked = state.configured;
+    record.checked = state.record_1s === true;
+    record.disabled = !(state.record_1s_supported && state.can_restart);
     checkbox.disabled = !(state.supported && state.can_restart);
     save.disabled = checkbox.disabled;
     label.textContent = state.supported
@@ -905,6 +911,8 @@ async function loadOKXGold(): Promise<void> {
 
 async function loadOKXSwap(): Promise<void> {
   const checkbox = document.querySelector<HTMLInputElement>('#okx-swap-enabled')!;
+  const record = document.querySelector<HTMLInputElement>('#okx-swap-record-1s')!;
+  record.disabled = true;
   const save = document.querySelector<HTMLButtonElement>('#save-okx-swap')!;
   const label = document.querySelector<HTMLElement>('#okx-swap-setting-label')!;
   const status = document.querySelector<HTMLElement>('#okx-swap-runtime-status')!;
@@ -915,6 +923,8 @@ async function loadOKXSwap(): Promise<void> {
   try {
     const state = await api.okxSwap();
     checkbox.checked = state.configured;
+    record.checked = state.record_1s === true;
+    record.disabled = !(state.record_1s_supported && state.can_restart);
     checkbox.disabled = !(state.supported && state.can_restart);
     save.disabled = checkbox.disabled;
     label.textContent = state.supported
@@ -2352,7 +2362,8 @@ document.querySelector('#save-okx-gold')!.addEventListener('click', async () => 
   button.disabled = true;
   checkbox.disabled = true;
   try {
-    const result = await api.saveOKXGold(enabled);
+    const record = document.querySelector<HTMLInputElement>('#okx-gold-record-1s')!;
+    const result = await api.saveOKXGold(enabled, record.disabled ? undefined : record.checked);
     toast(result.changed
       ? `OKX XAUUSD saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
       : 'OKX XAUUSD configuration is already up to date.');
@@ -2376,7 +2387,8 @@ document.querySelector('#save-okx-swap')!.addEventListener('click', async () => 
   button.disabled = true;
   checkbox.disabled = true;
   try {
-    const result = await api.saveOKXSwap(enabled);
+    const record = document.querySelector<HTMLInputElement>('#okx-swap-record-1s')!;
+    const result = await api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked);
     toast(result.changed
       ? `OKX XAU-USDT-SWAP saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
       : 'OKX XAU-USDT-SWAP configuration is already up to date.');

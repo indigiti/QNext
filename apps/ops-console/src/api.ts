@@ -295,6 +295,9 @@ export interface FeedStatusBody {
 
 export interface OKXGoldState {
   supported: boolean;
+  record_1s_supported?: boolean;
+  record_1s?: boolean;
+  running_record_1s?: boolean;
   configured: boolean;
   running_enabled: boolean;
   live: boolean;
@@ -540,10 +543,10 @@ export class OpsAPI {
     return this.request<OKXGoldState>('/okx-xauusd');
   }
 
-  saveOKXGold(enabled: boolean): Promise<OKXGoldSaveResult> {
+  saveOKXGold(enabled: boolean, record1s?: boolean): Promise<OKXGoldSaveResult> {
     return this.request<OKXGoldSaveResult>('/okx-xauusd', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, record_1s: record1s }),
     });
   }
 
@@ -551,10 +554,10 @@ export class OpsAPI {
     return this.request<OKXGoldState>('/okx-xauusdt');
   }
 
-  saveOKXSwap(enabled: boolean): Promise<OKXGoldSaveResult> {
+  saveOKXSwap(enabled: boolean, record1s?: boolean): Promise<OKXGoldSaveResult> {
     return this.request<OKXGoldSaveResult>('/okx-xauusdt', {
       method: 'PUT',
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify({ enabled, record_1s: record1s }),
     });
   }
 
