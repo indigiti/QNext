@@ -1023,133 +1023,52 @@ final class OpsController
      */
     public function okxGoldState(): array
     {
-        $feed = $this->feedStatus();
-        $body = ($feed['ok'] ?? false) && is_array($feed['body'] ?? null)
-            ? $feed['body'] : [];
-        $runtime = is_array($body['okx_xauusd'] ?? null) ? $body['okx_xauusd'] : [];
-        $supported = ($runtime['available'] ?? false) === true;
-        $running = ($runtime['enabled'] ?? false) === true;
-        $desired = $supported ? (($runtime['requested'] ?? false) === true) : false;
-        $record1sSupported = array_key_exists('record_1s', $runtime);
-        $runningRecord1s = ($runtime['record_1s'] ?? false) === true;
-        $record1s = $runningRecord1s;
-        $path = $this->config->okxGoldConfigPath();
-        if (is_file($path)) {
-            $raw = file_get_contents($path);
-            if ($raw === false) {
-                throw new RuntimeException('cannot read OKX gold configuration');
-            }
-            try {
-                $stored = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-            } catch (JsonException $error) {
-                throw new RuntimeException('stored OKX gold configuration is invalid JSON', 0, $error);
-            }
-            if (!is_array($stored) || !is_bool($stored['enabled'] ?? null)) {
-                throw new RuntimeException('stored OKX gold configuration requires boolean enabled');
-            }
-            $desired = $stored['enabled'];
-            if (array_key_exists('record_1s', $stored) && !is_bool($stored['record_1s'])) {
-                throw new RuntimeException('stored OKX recording profile requires boolean record_1s');
-            }
-            $record1s = $stored['record_1s'] ?? false;
-        }
-        $instrument = $body['telemetry']['instruments']['OKX:XAUUSD-XPERP'] ?? null;
-        $instrument = is_array($instrument) ? $instrument : [];
-        $lastMS = (int) ($instrument['last_event_time_ms'] ?? 0);
-        $lastReceivedMS = (int) ($instrument['last_received_time_ms'] ?? 0);
-        $fresh = $running && $lastReceivedMS > 0 &&
-            (((int) floor(microtime(true) * 1000)) - $lastReceivedMS) <= 30000;
-        $controlAvailable = $this->service->controlMode() !== 'setup';
-        return [
-            'supported' => $supported,
-            'configured' => $desired,
-            'running_enabled' => $running,
-            'live' => $fresh,
-            'record_1s_supported' => $record1sSupported,
-            'record_1s' => $record1s,
-            'running_record_1s' => $runningRecord1s,
-            'restart_required' => $supported && ($desired !== $running || ($record1sSupported && $record1s !== $runningRecord1s)),
-            'can_restart' => $controlAvailable,
-            'last_trade_ms' => $lastMS > 0 ? $lastMS : null,
-            'last_price' => isset($instrument['price']) && is_numeric($instrument['price'])
-                ? (float) $instrument['price'] : null,
-            'instrument_id' => 'OKX:XAUUSD-XPERP',
-            'message' => !$supported
-                ? 'Deploy a Market Core release containing the OKX gold adapter before enabling this feed.'
-                : (($runtime['config_error'] ?? '') !== ''
-                    ? 'Market Core rejected the OKX configuration: ' . $runtime['config_error']
-                    : ($fresh ? 'Live trades received recently.' : ($running
-                        ? 'Enabled; waiting for recent trades or feed is stale.'
-                        : 'Gold feed is disabled.'))),
-        ];
+        return $this->okxFeedState(false);
     }
 
-    /**
-     * Admin mutation is boolean-only, authenticated at the Ops API route,
-     * persisted in the private market config directory, then restarted using
-     * the existing direct/cron supervisor. No broker secrets are modified.
-     */
+    public function okxSwapState(): array
+    {
+        return $this->okxFeedState(true);
+    }
+
     public function setOKXGold(bool $enabled, ?bool $record1s = null): array
     {
-        $state = $this->okxGoldState();
-        if (!$state['supported']) {
-            throw new RuntimeException('OKX XAUUSD is not supported by the running Market Core release. Deploy PR #171 first.');
-        }
-        if (!$state['can_restart']) {
-            throw new RuntimeException('Market Core restart control is unavailable; no setting was changed.');
-        }
-        if ($record1s !== null && !$state['record_1s_supported']) {
-            throw new RuntimeException('1s recording requires a compatible Market Core release.');
-        }
-        $desiredRecord1s = $record1s ?? $state['record_1s'];
-        if ($state['configured'] === $enabled && $state['record_1s'] === $desiredRecord1s && !$state['restart_required']) {
-            return ['saved' => true, 'changed' => false, 'restart_queued' => false, 'state' => $state];
-        }
-        $setting = ['enabled' => $enabled];
-        if ($record1s !== null || $desiredRecord1s) $setting['record_1s'] = $desiredRecord1s;
-        AtomicFile::writeJson($this->config->okxGoldConfigPath(), $setting);
-        try {
-            $restart = $this->serviceAction('restart');
-        } catch (RuntimeException $error) {
-            // The desired setting stays persistent for a later operator retry.
-            throw new RuntimeException('OKX setting saved, but restart failed: ' . $error->getMessage(), 0, $error);
-        }
-        return [
-            'saved' => true,
-            'changed' => true,
-            'restart_queued' => str_contains(strtolower((string) $restart['output']), 'queued'),
-            'restart_output' => $restart['output'],
-            'configured' => $enabled,
-            'verified_live' => false,
-        ];
+        return $this->setOKXFeed(false, $enabled, $record1s);
     }
 
-    // Independently controlled USDT-settled gold swap; never overwrites XAUUSD X-Perp.
-        public function okxSwapState(): array
+    public function setOKXSwap(bool $enabled, ?bool $record1s = null): array
     {
+        return $this->setOKXFeed(true, $enabled, $record1s);
+    }
+
+    private function okxFeedState(bool $swap): array
+    {
+        $key = $swap ? 'okx_xauusdt' : 'okx_xauusd';
+        $id = $swap ? 'OKX:XAU-USDT-SWAP' : 'OKX:XAUUSD-XPERP';
+        $label = $swap ? 'swap' : 'gold';
         $feed = $this->feedStatus();
         $body = ($feed['ok'] ?? false) && is_array($feed['body'] ?? null)
             ? $feed['body'] : [];
-        $runtime = is_array($body['okx_xauusdt'] ?? null) ? $body['okx_xauusdt'] : [];
+        $runtime = is_array($body[$key] ?? null) ? $body[$key] : [];
         $supported = ($runtime['available'] ?? false) === true;
         $running = ($runtime['enabled'] ?? false) === true;
         $desired = $supported ? (($runtime['requested'] ?? false) === true) : false;
         $record1sSupported = array_key_exists('record_1s', $runtime);
         $runningRecord1s = ($runtime['record_1s'] ?? false) === true;
         $record1s = $runningRecord1s;
-        $path = $this->config->okxSwapConfigPath();
+        $path = $swap ? $this->config->okxSwapConfigPath() : $this->config->okxGoldConfigPath();
         if (is_file($path)) {
             $raw = file_get_contents($path);
             if ($raw === false) {
-                throw new RuntimeException('cannot read OKX swap configuration');
+                throw new RuntimeException('cannot read OKX ' . $label . ' configuration');
             }
             try {
                 $stored = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
             } catch (JsonException $error) {
-                throw new RuntimeException('stored OKX swap configuration is invalid JSON', 0, $error);
+                throw new RuntimeException('stored OKX ' . $label . ' configuration is invalid JSON', 0, $error);
             }
             if (!is_array($stored) || !is_bool($stored['enabled'] ?? null)) {
-                throw new RuntimeException('stored OKX swap configuration requires boolean enabled');
+                throw new RuntimeException('stored OKX ' . $label . ' configuration requires boolean enabled');
             }
             $desired = $stored['enabled'];
             if (array_key_exists('record_1s', $stored) && !is_bool($stored['record_1s'])) {
@@ -1157,7 +1076,7 @@ final class OpsController
             }
             $record1s = $stored['record_1s'] ?? false;
         }
-        $instrument = $body['telemetry']['instruments']['OKX:XAU-USDT-SWAP'] ?? null;
+        $instrument = $body['telemetry']['instruments'][$id] ?? null;
         $instrument = is_array($instrument) ? $instrument : [];
         $lastMS = (int) ($instrument['last_event_time_ms'] ?? 0);
         $lastReceivedMS = (int) ($instrument['last_received_time_ms'] ?? 0);
@@ -1177,14 +1096,14 @@ final class OpsController
             'last_trade_ms' => $lastMS > 0 ? $lastMS : null,
             'last_price' => isset($instrument['price']) && is_numeric($instrument['price'])
                 ? (float) $instrument['price'] : null,
-            'instrument_id' => 'OKX:XAU-USDT-SWAP',
+            'instrument_id' => $id,
             'message' => !$supported
-                ? 'Deploy a Market Core release containing the OKX USDT gold swap adapter before enabling this feed.'
+                ? ($swap ? 'Deploy a Market Core release containing the OKX USDT gold swap adapter before enabling this feed.' : 'Deploy a Market Core release containing the OKX gold adapter before enabling this feed.')
                 : (($runtime['config_error'] ?? '') !== ''
                     ? 'Market Core rejected the OKX configuration: ' . $runtime['config_error']
                     : ($fresh ? 'Live trades received recently.' : ($running
                         ? 'Enabled; waiting for recent trades or feed is stale.'
-                        : 'USDT swap feed is disabled.'))),
+                        : ($swap ? 'USDT swap feed is disabled.' : 'Gold feed is disabled.')))),
         ];
     }
 
@@ -1193,11 +1112,11 @@ final class OpsController
      * persisted in the private market config directory, then restarted using
      * the existing direct/cron supervisor. No broker secrets are modified.
      */
-    public function setOKXSwap(bool $enabled, ?bool $record1s = null): array
+    private function setOKXFeed(bool $swap, bool $enabled, ?bool $record1s): array
     {
-        $state = $this->okxSwapState();
+        $state = $this->okxFeedState($swap);
         if (!$state['supported']) {
-            throw new RuntimeException('OKX XAU-USDT-SWAP is unavailable in the running Market Core release; deploy the swap-enabled release first.');
+            throw new RuntimeException($swap ? 'OKX XAU-USDT-SWAP is unavailable in the running Market Core release; deploy the swap-enabled release first.' : 'OKX XAUUSD is not supported by the running Market Core release. Deploy PR #171 first.');
         }
         if (!$state['can_restart']) {
             throw new RuntimeException('Market Core restart control is unavailable; no setting was changed.');
@@ -1211,7 +1130,7 @@ final class OpsController
         }
         $setting = ['enabled' => $enabled];
         if ($record1s !== null || $desiredRecord1s) $setting['record_1s'] = $desiredRecord1s;
-        AtomicFile::writeJson($this->config->okxSwapConfigPath(), $setting);
+        AtomicFile::writeJson($swap ? $this->config->okxSwapConfigPath() : $this->config->okxGoldConfigPath(), $setting);
         try {
             $restart = $this->serviceAction('restart');
         } catch (RuntimeException $error) {

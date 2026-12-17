@@ -869,19 +869,19 @@ async function probeBrowserStream() {
   });
 }
 
-async function loadOKXGold(): Promise<void> {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-gold-enabled')!;
-  const record = document.querySelector<HTMLInputElement>('#okx-gold-record-1s')!;
+async function loadOKXFeed(kind: 'gold' | 'swap'): Promise<void> {
+  const checkbox = document.querySelector<HTMLInputElement>(`#okx-${kind}-enabled`)!;
+  const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
   record.disabled = true;
   const save = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
-  const label = document.querySelector<HTMLElement>('#okx-gold-setting-label')!;
-  const status = document.querySelector<HTMLElement>('#okx-gold-runtime-status')!;
-  const last = document.querySelector<HTMLElement>('#okx-gold-last-trade')!;
-  const message = document.querySelector<HTMLElement>('#okx-gold-message')!;
+  const label = document.querySelector<HTMLElement>(`#okx-${kind}-setting-label`)!;
+  const status = document.querySelector<HTMLElement>(`#okx-${kind}-runtime-status`)!;
+  const last = document.querySelector<HTMLElement>(`#okx-${kind}-last-trade`)!;
+  const message = document.querySelector<HTMLElement>(`#okx-${kind}-message`)!;
   checkbox.disabled = true;
   save.disabled = true;
   try {
-    const state = await api.okxGold();
+    const state = await (kind === 'gold' ? api.okxGold() : api.okxSwap());
     checkbox.checked = state.configured;
     record.checked = state.record_1s === true;
     record.disabled = !(state.record_1s_supported && state.can_restart);
@@ -896,7 +896,7 @@ async function loadOKXGold(): Promise<void> {
       : state.running_enabled ? 'Enabled — awaiting trades or stale'
       : 'Disabled — no live OKX subscription';
     last.textContent = state.last_trade_ms
-      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} USD`
+      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} ${kind === 'gold' ? 'USD' : 'USDT'}`
       : 'Last OKX trade: —';
     message.textContent = state.message;
   } catch (error) {
@@ -909,45 +909,8 @@ async function loadOKXGold(): Promise<void> {
   }
 }
 
-async function loadOKXSwap(): Promise<void> {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-swap-enabled')!;
-  const record = document.querySelector<HTMLInputElement>('#okx-swap-record-1s')!;
-  record.disabled = true;
-  const save = document.querySelector<HTMLButtonElement>('#save-okx-swap')!;
-  const label = document.querySelector<HTMLElement>('#okx-swap-setting-label')!;
-  const status = document.querySelector<HTMLElement>('#okx-swap-runtime-status')!;
-  const last = document.querySelector<HTMLElement>('#okx-swap-last-trade')!;
-  const message = document.querySelector<HTMLElement>('#okx-swap-message')!;
-  checkbox.disabled = true;
-  save.disabled = true;
-  try {
-    const state = await api.okxSwap();
-    checkbox.checked = state.configured;
-    record.checked = state.record_1s === true;
-    record.disabled = !(state.record_1s_supported && state.can_restart);
-    checkbox.disabled = !(state.supported && state.can_restart);
-    save.disabled = checkbox.disabled;
-    label.textContent = state.supported
-      ? (state.configured ? 'CONFIGURED ON' : 'CONFIGURED OFF')
-      : 'UNAVAILABLE IN DEPLOYED RELEASE';
-    status.textContent = !state.supported ? 'Adapter not deployed'
-      : state.restart_required ? 'Configuration change awaiting restart'
-      : state.live ? 'LIVE — recent individual trades received'
-      : state.running_enabled ? 'Enabled — awaiting trades or stale'
-      : 'Disabled — no live OKX subscription';
-    last.textContent = state.last_trade_ms
-      ? `Last OKX trade: ${new Date(state.last_trade_ms).toLocaleString()} · Price: ${formatPrice(state.last_price ?? undefined)} USDT`
-      : 'Last OKX trade: —';
-    message.textContent = state.message;
-  } catch (error) {
-    checkbox.disabled = true;
-    save.disabled = true;
-    label.textContent = 'UNAVAILABLE';
-    status.textContent = 'Cannot verify installed adapter';
-    last.textContent = 'Last OKX trade: —';
-    message.textContent = (error as Error).message;
-  }
-}
+const loadOKXGold = () => loadOKXFeed('gold');
+const loadOKXSwap = () => loadOKXFeed('swap');
 
 async function loadFeedStatus() {
   try {
@@ -2350,55 +2313,33 @@ document.querySelector<HTMLFormElement>('#custom-indicator-form')!.addEventListe
 document.querySelector('#refresh')!.addEventListener('click', () => void refresh());
 document.querySelector('#refresh-feed')!.addEventListener('click', () => void loadFeedStatus());
 document.querySelector('#refresh-symbol-universes')!.addEventListener('click', () => void loadFeedStatus());
-document.querySelector('#refresh-okx-gold')!.addEventListener('click', () => void loadOKXGold());
-document.querySelector('#save-okx-gold')!.addEventListener('click', async () => {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-gold-enabled')!;
-  const button = document.querySelector<HTMLButtonElement>('#save-okx-gold')!;
-  const enabled = checkbox.checked;
-  if (!window.confirm(`Save OKX XAUUSD as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
-    await loadOKXGold();
-    return;
-  }
-  button.disabled = true;
-  checkbox.disabled = true;
-  try {
-    const record = document.querySelector<HTMLInputElement>('#okx-gold-record-1s')!;
-    const result = await api.saveOKXGold(enabled, record.disabled ? undefined : record.checked);
-    toast(result.changed
-      ? `OKX XAUUSD saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
-      : 'OKX XAUUSD configuration is already up to date.');
-    await loadOKXGold();
-    await loadFeedStatus();
-  } catch (error) {
-    toast((error as Error).message, true);
-    await loadOKXGold();
-  }
-});
-
-document.querySelector('#refresh-okx-swap')!.addEventListener('click', () => void loadOKXSwap());
-document.querySelector('#save-okx-swap')!.addEventListener('click', async () => {
-  const checkbox = document.querySelector<HTMLInputElement>('#okx-swap-enabled')!;
-  const button = document.querySelector<HTMLButtonElement>('#save-okx-swap')!;
-  const enabled = checkbox.checked;
-  if (!window.confirm(`Save OKX XAU-USDT-SWAP as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
-    await loadOKXSwap();
-    return;
-  }
-  button.disabled = true;
-  checkbox.disabled = true;
-  try {
-    const record = document.querySelector<HTMLInputElement>('#okx-swap-record-1s')!;
-    const result = await api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked);
-    toast(result.changed
-      ? `OKX XAU-USDT-SWAP saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
-      : 'OKX XAU-USDT-SWAP configuration is already up to date.');
-    await loadOKXSwap();
-    await loadFeedStatus();
-  } catch (error) {
-    toast((error as Error).message, true);
-    await loadOKXSwap();
-  }
-});
+for (const kind of ['gold', 'swap'] as const) {
+  const name = kind === 'gold' ? 'OKX XAUUSD' : 'OKX XAU-USDT-SWAP';
+  document.querySelector(`#refresh-okx-${kind}`)!.addEventListener('click', () => void loadOKXFeed(kind));
+  document.querySelector(`#save-okx-${kind}`)!.addEventListener('click', async () => {
+    const checkbox = document.querySelector<HTMLInputElement>(`#okx-${kind}-enabled`)!;
+    const button = document.querySelector<HTMLButtonElement>(`#save-okx-${kind}`)!;
+    const enabled = checkbox.checked;
+    if (!window.confirm(`Save ${name} as ${enabled ? 'ON' : 'OFF'} and restart Market Core? Existing NSE/BSE feeds will briefly reconnect.`)) {
+      await loadOKXFeed(kind);
+      return;
+    }
+    button.disabled = true;
+    checkbox.disabled = true;
+    try {
+      const record = document.querySelector<HTMLInputElement>(`#okx-${kind}-record-1s`)!;
+      const result = await (kind === 'gold' ? api.saveOKXGold(enabled, record.disabled ? undefined : record.checked) : api.saveOKXSwap(enabled, record.disabled ? undefined : record.checked));
+      toast(result.changed
+        ? `${name} saved ${enabled ? 'ON' : 'OFF'}. Market Core restart ${result.restart_queued ? 'queued' : 'requested'}; check live status after reconnect.`
+        : `${name} configuration is already up to date.`);
+      await loadOKXFeed(kind);
+      await loadFeedStatus();
+    } catch (error) {
+      toast((error as Error).message, true);
+      await loadOKXFeed(kind);
+    }
+  });
+}
 
 document.querySelector('#probe-stream')!.addEventListener('click', () => void probeBrowserStream());
 document.querySelector('#verify-dhan')!.addEventListener('click', async () => {
