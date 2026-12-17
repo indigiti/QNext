@@ -150,8 +150,9 @@ def main():
                 page.route("**/qnext/qnext-release.json", lambda r: r.fulfill(json={"version": "fixture", "commit": "fixture"}))
                 page.goto(origin + "/qnext/admin/dashboard/")
                 expect(page.locator("body")).to_have_attribute("data-ops-view", "dashboard")
-                expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(8)
-                expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(21)
+                expect(page.locator("#ops-sidebar [data-workspace-toggle]")).to_have_count(7)
+                expect(page.locator("#ops-sidebar [data-ops-nav]")).to_have_count(19)
+                expect(page.locator('#ops-sidebar [data-ops-nav="intelligence"], #ops-sidebar [data-ops-nav="lab"]')).to_have_count(0)
 
                 # Real browser geometry, not a selector-only CSS contract.
                 def assert_full_width(selector):
