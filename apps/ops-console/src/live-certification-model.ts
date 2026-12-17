@@ -22,11 +22,11 @@ const sha = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{40}
 
 function sessionState(h: FlowHealth | undefined, now: number): FlowState {
   if (!h || h.status === 'NO_CALENDAR') return 'unknown';
-  if (h.status === 'CLOSED') return 'closed';
+  if (h.status === 'CLOSED' || h.session_state === 'CLOSED') return 'closed';
   if (!valid(h.session_start_ms) || !valid(h.session_end_ms) || h.session_start_ms >= h.session_end_ms) return 'unknown';
   if (now < h.session_start_ms) return 'waiting';
   if (now >= h.session_end_ms) return 'closed';
-  if (h.status === 'WAITING') return 'waiting';
+  if (h.status === 'WAITING' || h.session_state === 'WAITING') return 'waiting';
   return h.status === 'HEALTHY' || h.status === 'CHECK' ? 'live' : 'unknown';
 }
 
@@ -60,14 +60,15 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   // Calendar coverage is an operational gate even outside the trading session.
   // Never interpret a missing segment or malformed expiry as certified.
   const calendars = feed?.telemetry?.system_flow?.market_session?.calendar_expiry;
-  const segments = ['NSE_EQ', 'NSE_FO', 'BSE_EQ', 'BSE_FO'];
+  const indian = /^(NSE|BSE|QNEXT):/.test(symbol);
+  const segments = indian ? ['NSE_EQ', 'NSE_FO', 'BSE_EQ', 'BSE_FO'] : health?.calendar_id ? [health.calendar_id] : [];
   const calendarRows = segments.map(id => calendars?.find(c => c.calendar_id === id));
-  const calendarValid = calendarRows.every(c => c && Number.isInteger(c.days_remaining) &&
+  const calendarValid = calendarRows.length > 0 && calendarRows.every(c => c && Number.isInteger(c.days_remaining) &&
     typeof c.certified_until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.certified_until) &&
     ['CERTIFIED', 'RENEWAL_DUE', 'WARNING', 'CRITICAL', 'EXPIRED'].includes(c.status ?? ''));
   const calendarState: FlowState = calendarRows.some(c => c?.status === 'EXPIRED' || (typeof c?.days_remaining === 'number' && c.days_remaining <= 0)) ? 'fault' :
     !calendarValid ? 'unknown' : calendarRows.some(c => c!.days_remaining! <= 30 || ['CRITICAL', 'WARNING'].includes(c!.status!)) ? 'degraded' : 'live';
-  add('calendar', 'Indian exchange calendar coverage', calendarState, calendarRows.map((c, i) =>
+  add('calendar', indian ? 'Indian exchange calendar coverage' : 'Instrument calendar coverage', calendarState, calendarRows.map((c, i) =>
     segments[i] + ': ' + (c?.certified_until ?? 'unverified') + (Number.isInteger(c?.days_remaining) ? ' (' + c!.days_remaining + 'd)' : '')).join(' · '));
 
   const nodes = input.flowNodes ?? buildFlow(feed, health, symbol, now);
@@ -75,7 +76,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   const sessionGated = (state: FlowState): FlowState => session === 'live' ? state : session;
   const price = node('price');
   const wire = node('receive');
-  add('price', 'Price observation', !feed ? 'unknown' : feed.live_configured === false ? 'degraded' : sessionGated(price?.state ?? 'unknown'), price?.detail ?? 'No price evidence');
+  add('price', 'Price observation', !feed ? 'unknown' : indian && feed.live_configured === false ? 'degraded' : sessionGated(price?.state ?? 'unknown'), price?.detail ?? 'No price evidence');
   add('transport', 'Provider frame ingestion', !feed ? 'unknown' : sessionGated(wire?.state ?? 'unknown'), wire?.detail ?? 'No frame evidence');
 
   // The health endpoint deduplicates revisions and counts unique finalized
@@ -120,7 +121,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
     add('queue', 'History persistence queue', 'unknown', 'Queue counters unavailable');
   } else {
     const issue = ((persistence.pending! > 0 || persistence.independent_admission) && Boolean(persistence.last_error)) ||
-      Math.max(persistence.flush_lag_ms!, persistence.oldest_pending_age_ms ?? 0) >= 30_000 || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
+      (persistence.pending! > 0 && Math.max(persistence.flush_lag_ms!, persistence.oldest_pending_age_ms ?? 0) >= 30_000) || persistence.queued! >= Math.ceil(persistence.capacity! * 0.9);
     add('queue', 'History persistence queue', issue ? 'degraded' : 'live',
       persistence.pending + ' pending · ' + persistence.queued + '/' + persistence.capacity + ' queued · ' + persistence.flush_lag_ms + ' ms lag' + (valid(persistence.oldest_pending_age_ms) ? ' · ' + persistence.oldest_pending_age_ms + ' ms oldest final' : ''));
   }

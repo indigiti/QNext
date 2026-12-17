@@ -39,7 +39,11 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     if (el && el.textContent !== value) el.textContent = value;
   };
   const freshStatus = status && now - statusAt <= 90000 ? status : undefined;
-  set('universal-exchange-count', feed?.markets ? String(new Set(feed.markets.map(m => m.exchange).filter(Boolean)).size) : '—');
+  const exchanges = new Set((feed?.markets ?? []).map(m => m.exchange).filter(Boolean));
+  for (const direct of feed?.direct_feeds?.feeds ?? []) {
+    if (direct.spec.enabled && direct.exchange) exchanges.add(direct.exchange);
+  }
+  set('universal-exchange-count', feed ? String(exchanges.size) : '—');
   set('universal-provider-count', feed?.telemetry?.providers ? String(Object.keys(feed.telemetry.providers).length) : '—');
   set('universal-runtime-state', freshStatus?.service.state ?? '—');
   const operation = freshStatus?.service.operation;
@@ -56,14 +60,16 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
     for (const market of feed?.markets ?? []) {
       ids.add(market.underlying_instrument_id);
       ids.add(market.synthetic_instrument_id);
-      if (market.symbol==='NIFTY') ids.add('QNEXT:NIFTY-SYN+');
+
     }
+    for (const id of Object.keys(feed?.telemetry?.synthetics ?? {})) ids.add(id);
     for (const direct of feed?.direct_feeds?.feeds ?? []) if(direct.spec.enabled) ids.add(direct.spec.instrument_id);
     const values = [...ids].filter(Boolean).slice(0,32).map(id=>{
       const tick=feed?.telemetry?.instruments?.[id];
       const syn=feed?.telemetry?.synthetics?.[id];
       const at=tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
-      return [id,tick?.provider ?? '—',tick?.quality ?? syn?.quality ?? '—',
+      const direct = feed?.direct_feeds?.feeds?.find(f => f.spec.instrument_id === id);
+      return [id,tick?.provider ?? direct?.provider ?? '—',direct?.active === false ? 'UNAVAILABLE' : tick?.quality ?? syn?.quality ?? '—',
         at && Number.isFinite(at) ? new Date(at).toLocaleString() : '—'];
     });
     const signature = JSON.stringify(values);
@@ -83,5 +89,5 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
       body.replaceChildren(fragment);
     }
   }
-  set('universal-overview-evidence', feed ? 'Feed sample available · India session: ' + (feed.telemetry?.system_flow?.market_session?.cash_phase ?? 'Not reported') + '. Crypto session and adapter health are separate.' : 'Feed telemetry unavailable. Unknown values are not zero.');
+  set('universal-overview-evidence', feed ? 'Feed sample available · inspect each instrument’s session and adapter evidence separately.' : 'Feed telemetry unavailable. Unknown values are not zero.');
 }

@@ -78,3 +78,25 @@ func TestCalendarExpiryWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectOnlyReadinessIndependentOfIndianCalendar(t *testing.T) {
+	now := time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)
+	cal := marketcalendar.DefaultRegistry()
+	targets := []independentFeedTarget{{ID: "OKX:XAU-USDT-SWAP", CalendarID: "OKX_CRYPTO_24_7", Requested: true, Active: true}}
+	check := func(at int64, storageOK bool) []string {
+		return evaluateConfiguredReadiness(now, now.Add(-3*time.Minute), false, false, cal, 0, storageOK, nil, targets, func(string) int64 { return at })
+	}
+	if reasons := check(now.UnixMilli(), true); len(reasons) != 0 {
+		t.Fatalf("direct-only readiness blocked: %v", reasons)
+	}
+	if reasons := check(0, true); len(reasons) == 0 {
+		t.Fatal("stale direct feed accepted")
+	}
+	if reasons := check(now.UnixMilli(), false); len(reasons) == 0 {
+		t.Fatal("unready persistence accepted")
+	}
+	rows := calendarExpiryWarnings(now, cal, "OKX_CRYPTO_24_7", "OKX_CRYPTO_24_7")
+	if len(rows) != 5 || rows[4].CalendarID != "OKX_CRYPTO_24_7" || rows[4].Status == "UNKNOWN" {
+		t.Fatalf("direct calendar missing: %+v", rows)
+	}
+}

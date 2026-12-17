@@ -33,6 +33,7 @@ type SymbolHealth = {
   completeness_pct: number;
   last_5s_ms?: number;
   status: string;
+  session_state?: string;
   timeline: HealthSegment[];
 };
 
@@ -299,7 +300,7 @@ function detailMarkup(symbol: SymbolHealth): string {
     <div class="qnext-health-toolbar">
       <div>
         <div class="five-second-symbol-title"><strong>${escapeHTML(symbol.symbol)}</strong>${statusBadge(symbol.status)}</div>
-        <p class="muted">${escapeHTML(symbol.instrument_id)} · ${timeLabel(symbol.session_start_ms)}–${timeLabel(symbol.session_end_ms)} UTC</p>
+        <p class="muted">${escapeHTML(symbol.instrument_id)} · ${escapeHTML(symbol.session_state ?? 'UNVERIFIED')} · ${timeLabel(symbol.session_start_ms)}–${timeLabel(symbol.session_end_ms)} UTC</p>
       </div>
       <small class="muted">Auto-refresh 15s while this symbol is open</small>
     </div>

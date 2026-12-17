@@ -200,7 +200,7 @@ function render(): void {
   const instrument = symbols.find(s => s.instrument_id === selected);
   const sessionEnd = persisted?.session_end_ms;
   const close = sessionEnd ? new Date(sessionEnd).toISOString().slice(11, 16) + ' UTC' : '';
-  set('flow-session', persisted ? persisted.status + (close ? ' · ' + close + ' end' : '') :
+  set('flow-session', persisted ? (persisted.session_state ?? persisted.status) + (close ? ' · ' + close + ' end' : '') :
     instrument?.calendar_id ? instrument.calendar_id + ' · unverified' : 'Not reported');
   set('flow-persisted', persisted ? persisted.present + ' / ' + persisted.expected : '—');
   set('flow-gaps', persisted ? persisted.missing + ' / ' + persisted.degraded : '—');

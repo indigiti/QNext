@@ -42,6 +42,7 @@ type fiveSecondSymbolHealth struct {
 	CompletenessPct  float64                   `json:"completeness_pct"`
 	LastFiveSecondMS int64                     `json:"last_5s_ms,omitempty"`
 	Status           string                    `json:"status"`
+	SessionState     string                    `json:"session_state,omitempty"`
 	Timeline         []fiveSecondHealthSegment `json:"timeline"`
 }
 
@@ -175,10 +176,12 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 		CalendarID:   instrument.CalendarID,
 		Timezone:     instrument.Timezone,
 		Status:       "WAITING",
+		SessionState: "WAITING",
 		Timeline:     []fiveSecondHealthSegment{},
 	}
 	if strings.TrimSpace(instrument.CalendarID) == "" {
 		result.Status = "NO_CALENDAR"
+		result.SessionState = "UNKNOWN"
 		return result, nil
 	}
 
@@ -204,6 +207,7 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 	}
 	if len(windows) == 0 {
 		result.Status = "CLOSED"
+		result.SessionState = "CLOSED"
 		return result, nil
 	}
 
@@ -257,6 +261,11 @@ func (s *Server) currentDayFiveSecondHealth(instrument symbol.Instrument, now ti
 			result.Expected = int(elapsedEnd.Sub(window.Start) / fiveSecondHealthBucket)
 			result.ElapsedEndMS = elapsedEnd.UnixMilli()
 		}
+	}
+	if !now.Before(window.End) {
+		result.SessionState = "CLOSED"
+	} else {
+		result.SessionState = "OPEN"
 	}
 	return buildFiveSecondSymbolHealth(result, window.Start, elapsedEnd, bars), nil
 }

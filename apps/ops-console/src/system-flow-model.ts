@@ -14,7 +14,7 @@ export type StorageRuntime = {
   omitted_records?: number; held_records?: number; independent_requested?: boolean; independent_active?: boolean;
 };
 export type FlowFeed = {
-  direct_feeds?: { feeds?: { spec: { instrument_id: string; enabled: boolean } }[] };
+  direct_feeds?: { feeds?: { spec: { instrument_id: string; enabled: boolean }; active?: boolean; provider?: string; exchange?: string; error?: string }[] };
   storage_runtime?: StorageRuntime;
   live_configured?: boolean;
   markets?: { symbol: string; exchange: string; underlying_instrument_id: string; synthetic_instrument_id: string }[];
@@ -32,7 +32,7 @@ export type FlowFeed = {
     };
   };
 };
-export type FlowHealth = { instrument_id: string; symbol: string; status: string; calendar_id?: string; session_start_ms?: number; session_end_ms?: number; expected: number; present: number; missing: number; degraded: number; last_5s_ms?: number; healthy_pct: number };
+export type FlowHealth = { instrument_id: string; symbol: string; status: string; session_state?: string; calendar_id?: string; session_start_ms?: number; session_end_ms?: number; expected: number; present: number; missing: number; degraded: number; last_5s_ms?: number; healthy_pct: number };
 export type FlowHealthResponse = { generated_at_ms: number; symbols: FlowHealth[] };
 
 function age(at: number | undefined, now: number): string {
@@ -53,12 +53,12 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const syn = t?.synthetics?.[symbol];
   const isPlus = symbol.endsWith('-SYN+');
   const isSyn = isPlus || symbol.endsWith('-SYN');
-  const closed = health?.status === 'CLOSED';
-  const preSession = health?.status === 'WAITING';
+  const closed = health?.session_state === 'CLOSED' || health?.status === 'CLOSED';
+  const preSession = health?.session_state === 'WAITING' || health?.status === 'WAITING';
   const inactive = closed || preSession;
   const n = (id: string, title: string, state: FlowState, detail: string, route: string): FlowNode => ({ id, title, state, detail, route });
   const selectedProvider = selected?.provider;
-  const direct = feed?.direct_feeds?.feeds?.some(f => f.spec.instrument_id === symbol);
+  const direct = feed?.direct_feeds?.feeds?.find(f => f.spec.instrument_id === symbol);
   const isOtherProvider = Boolean(direct || (selectedProvider && selectedProvider !== 'upstox') || !/^(NSE|BSE|QNEXT):/.test(symbol));
   const decodeFault = w?.stage === 'DECODE_FAILED' || w?.stage === 'NORMALIZE_FAILED';
   const captureFault = w?.stage === 'CAPTURE_FAILED';
@@ -71,7 +71,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     (w.slots?.length ? ' · ' + w.slots.map(slot => '#' + slot.slot + ' ' + (slot.stage ?? 'unknown') + (slot.http_status ? ' HTTP ' + slot.http_status : '') + ' ' + (slot.subscriptions ?? 0) + '/' + (slot.desired_keys ?? 0)).join(' | ') : '') : '';
   const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : poolDegraded || decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
   const directWire = !isOtherProvider && (!isPlus || Boolean(r));
-  const sourceState = directWire ? wireState : 'unknown';
+  const sourceState = directWire ? wireState : direct?.spec.enabled && direct.active === false ? 'fault' : 'unknown';
   const blocked = ['CONTRACT_RATE_LIMITED', 'CONTRACT_ACCESS_BLOCKED', 'CAPACITY_REJECTED', 'OPTION_FEED_STALE', 'QUEUE_OVERFLOW', 'SINK_FAILED'].includes(r?.stage ?? '');
   const researchState: FlowState = !r ? 'unknown' : r.failed || blocked || r.stage?.endsWith('_FAILED') ? 'fault' :
     r.stage === 'OPTION_FRAMES_RECEIVED' ? freshness(r.last_full_option_ms ?? r.last_processed_ms, now, inactive) : 'waiting';
@@ -97,14 +97,15 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
     (['GOOD', 'CARRY_FORWARD', 'RECOVERED'].includes(formation.state ?? '') ? freshness(formation.close_time_ms, now, false) : 'degraded') :
     publishedFinal ? (freshness(publishedFinal,now,false)==='live' ? 'unknown' : 'degraded') : 'unknown';
   const persistence = t?.runtime?.history?.persistence;
-  const persistState: FlowState = persistence?.last_error ? 'fault' : Math.max(persistence?.flush_lag_ms ?? 0, persistence?.oldest_pending_age_ms ?? 0) >= 30000 ? 'degraded' : !health ? 'unknown' : health.status === 'CLOSED' ? 'closed' :
-    health.status === 'WAITING' ? 'waiting' : health.missing > 0 || health.degraded > 0 ? 'degraded' :
+  const persistState: FlowState = persistence?.last_error ? 'fault' : ((persistence?.pending ?? 0) > 0 && Math.max(persistence?.flush_lag_ms ?? 0, persistence?.oldest_pending_age_ms ?? 0) >= 30000) ||
+    ((persistence?.capacity ?? 0) > 0 && (persistence?.queued ?? 0) >= Math.ceil(persistence!.capacity! * 0.9)) ? 'degraded' : !health ? 'unknown' :
+    health.missing > 0 || health.degraded > 0 ? 'degraded' : closed ? 'closed' : preSession ? 'waiting' :
     health.expected > 0 && health.present === health.expected ? freshness(health.last_5s_ms, now, false, 30_000) : 'unknown';
   const streams = (t?.runtime?.broker?.details ?? []).filter(s => s.instrument_id === symbol && s.timeframe === '5s');
   const stream = streams.sort((a,b) => (b.last_published_at_ms ?? 0) - (a.last_published_at_ms ?? 0))[0];
   const streamState = !stream ? 'unknown' : closed ? 'closed' : freshness(stream.last_published_at_ms, now, false, 30_000);
   return [
-    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + (selectedProvider ?? 'not observed') : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + (w?.http_status ? ' · HTTP ' + w.http_status : '') + poolDetail, 'market'),
+    n('wire', 'Provider connection', sourceState, isOtherProvider ? 'Selected authority: ' + (selectedProvider ?? direct?.provider ?? 'not observed') + (direct?.error ? ' · ' + direct.error : '') : !directWire ? 'Separate SYN+ transport not instrumented here' : (w?.stage ?? 'No transport telemetry') + ' · Upstox' + (w?.http_status ? ' · HTTP ' + w.http_status : '') + poolDetail, 'market'),
     n('receive', 'Frame ingestion', !w || !directWire ? 'unknown' : captureFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_frame_ms, now, inactive), directWire ? (w?.frames ?? '—') + ' frames · ' + age(w?.last_frame_ms, now) : 'No source-specific frame telemetry', 'diagnostics'),
     n('decode', 'Decode & normalize', !w || !directWire ? 'unknown' : decodeFault ? 'fault' : poolDegraded && !inactive ? 'degraded' : freshness(w.last_decoded_ms, now, inactive), directWire ? (decodeFault ? w?.stage + ' · ' : '') + (w?.decoded ?? '—') + ' decoded · ' + age(w?.last_decoded_ms, now) : 'No source-specific decode telemetry', 'diagnostics'),
     n('subscriptions', isPlus ? 'Research option state' : 'Subscription demand', isPlus ? researchState : 'unknown',

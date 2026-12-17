@@ -252,6 +252,12 @@ func main() {
 		if day >= definition.SupportedTo || day < definition.SupportedFrom {
 			phase = "CALENDAR_UNVERIFIED"
 		}
+		calendarIDs := make([]string, 0, len(directStates))
+		for _, state := range directStates {
+			if state.Active {
+				calendarIDs = append(calendarIDs, state.Binding.Instrument.CalendarID)
+			}
+		}
 		return map[string]any{
 			"date_ist":           day,
 			"cash_phase":         phase,
@@ -261,7 +267,7 @@ func main() {
 			"calendar_version":   definition.Version,
 			"policy_version":     marketcalendar.PolicyVersion(),
 			"certified_until":    definition.SupportedTo,
-			"calendar_expiry":    calendarExpiryWarnings(now, calendars),
+			"calendar_expiry":    calendarExpiryWarnings(now, calendars, calendarIDs...),
 		}
 	})
 
@@ -477,15 +483,14 @@ func main() {
 		Readiness: func() (bool, []string) {
 			persistOK, persistReasons := store.PersistenceReadiness()
 			now := time.Now().UTC()
-			_, reasons := evaluateMarketReadiness(
+			reasons := evaluateConfiguredReadiness(
 				now, started, config != nil, ctx.Err() != nil,
 				calendars, feedTracker.MostRecentProcessedMS(upstox.ProviderName, dhan.ProviderName),
-				persistOK, persistReasons,
+				persistOK, persistReasons, feedTargets, feedTracker.InstrumentProcessedMS,
 			)
 			if directConfigError != "" {
 				reasons = append(reasons, "direct_feed_config_invalid")
 			}
-			reasons = append(reasons, independentFeedReadiness(now, started, calendars, feedTargets, feedTracker.InstrumentProcessedMS)...)
 			return len(reasons) == 0, reasons
 		},
 		StreamHandler:   streamHandler,
