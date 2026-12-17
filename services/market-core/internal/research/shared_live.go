@@ -215,6 +215,14 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				spot = feed.LTPC.LTP
 				lastSpotAt = now
 			}
+			if plan.CurrentExpiry != "" && upstox.ResearchExpiryUnavailable(underlying, plan.CurrentExpiry, now) {
+				// Retire expired demand even when ATM is unchanged or the
+				// replacement chain cannot yet satisfy the capacity policy.
+				plan = upstox.ResearchPlan{}
+				r.setPlan(plan)
+				lastFullAt = time.Time{}
+				r.mark("EXPIRY_REPLAN")
+			}
 			if plan.CurrentExpiry != "" {
 				for key, option := range frame.Feeds {
 					contract, selected := plan.Contracts[key]
@@ -313,6 +321,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 					r.mark("SINK_FAILED")
 					return err
 				}
+				r.last.Store(time.Now().UnixMilli())
 			}
 		}
 	}

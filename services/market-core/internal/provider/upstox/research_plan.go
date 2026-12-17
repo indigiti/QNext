@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 )
 
 type researchPair struct {
@@ -81,7 +83,6 @@ func buildResearchPlan(
 		return ResearchPlan{}, errors.New("research plan expiry count must be one or two")
 	}
 
-	today := now.In(time.FixedZone("IST", 5*60*60+30*60)).Format("2006-01-02")
 	byExpiry := make(map[string]map[float64]*researchPair)
 	for i := range contracts {
 		contract := contracts[i]
@@ -91,7 +92,7 @@ func buildResearchPlan(
 		if contract.UnderlyingKey != "" && contract.UnderlyingKey != underlyingKey {
 			continue
 		}
-		if contract.Expiry < today {
+		if ResearchExpiryUnavailable(underlyingKey, contract.Expiry, now) {
 			continue
 		}
 		side := researchOptionSide(contract.InstrumentType)
@@ -185,6 +186,17 @@ func buildResearchPlan(
 		return ResearchPlan{}, errors.New("research plan selected no option contracts")
 	}
 	return plan, nil
+}
+
+// ResearchExpiryUnavailable preserves stock-option policy and applies the
+// date-versioned index expiry cutoff only to index underlyings.
+func ResearchExpiryUnavailable(underlyingKey, expiry string, now time.Time) bool {
+	today := now.In(time.FixedZone("IST", 19800)).Format("2006-01-02")
+	if expiry < today {
+		return true
+	}
+	return (strings.HasPrefix(underlyingKey, "NSE_INDEX|") || strings.HasPrefix(underlyingKey, "BSE_INDEX|")) &&
+		marketcalendar.IndexExpiryClosed(now, expiry)
 }
 
 func ResearchATM(contracts []OptionContract, expiry string, spot float64) (float64, bool) {

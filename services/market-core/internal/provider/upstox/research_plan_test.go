@@ -70,3 +70,36 @@ func makeResearchContracts(underlying string, expiries []string, atm, interval f
 	}
 	return contracts
 }
+
+func TestResearchPlanPromotesNextIndexExpiryAtCutoff(t *testing.T) {
+	const underlying = "NSE_INDEX|Nifty 50"
+	expiries := []string{"2026-12-17", "2026-12-24", "2026-12-31"}
+	contracts := makeResearchContracts(underlying, expiries, 24000, 50, 2)
+	cutoff := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	before, err := BuildResearchPlan(contracts, underlying, 24000, cutoff.Add(-time.Millisecond), 2, 1)
+	if err != nil || before.CurrentExpiry != expiries[0] || before.NextExpiry != expiries[1] {
+		t.Fatalf("pre-cutoff plan: %+v %v", before, err)
+	}
+	after, err := BuildResearchPlan(contracts, underlying, 24000, cutoff, 2, 1)
+	if err != nil || after.CurrentExpiry != expiries[1] || after.NextExpiry != expiries[2] || after.ATM != before.ATM {
+		t.Fatalf("expiry rollover at unchanged ATM: %+v %v", after, err)
+	}
+	for _, key := range after.FullKeys {
+		if after.Contracts[key].Expiry != expiries[1] {
+			t.Fatal("full subscription tier retained an expired contract")
+		}
+	}
+	for _, contract := range after.Contracts {
+		if contract.Expiry == expiries[0] {
+			t.Fatal("expired contract retained in research demand")
+		}
+	}
+	if ResearchExpiryUnavailable("NSE_EQ|fixture", expiries[0], cutoff) {
+		t.Fatal("index-only expiry cutoff applied to stock options")
+	}
+	// No silent downgrade to a one-expiry plan when the replacement
+	// chain is incomplete.
+	if _, err := BuildResearchPlan(makeResearchContracts(underlying, expiries[:2], 24000, 50, 2), underlying, 24000, cutoff, 2, 1); err == nil {
+		t.Fatal("incomplete replacement expiry chain accepted")
+	}
+}

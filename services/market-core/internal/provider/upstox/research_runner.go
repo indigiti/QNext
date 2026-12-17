@@ -211,6 +211,10 @@ func (r *ResearchRunner) runSession(
 				}
 			}
 		}
+		if ResearchExpiryUnavailable(underlyingKey, plan.CurrentExpiry, now().UTC()) {
+			r.stage("EXPIRY_REPLAN")
+			return errResearchReplan
+		}
 		if err := sink.Observe(envelope, plan); err != nil {
 			return fmt.Errorf("store research envelope: %w", err)
 		}
