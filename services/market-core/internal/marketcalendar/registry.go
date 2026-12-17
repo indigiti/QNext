@@ -88,10 +88,14 @@ func (r *Registry) Register(definition Definition) error {
 }
 
 func (r *Registry) Definition(id string) (Definition, bool) {
+	return r.definitionWithPolicy(id, activePolicy.Load())
+}
+
+func (r *Registry) definitionWithPolicy(id string, policy *PolicyConfig) (Definition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	definition, ok := r.definitions[strings.ToUpper(strings.TrimSpace(id))]
-	definition = EffectiveDefinition(definition)
+	definition = extendCalendar(definition, policy)
 	return copyDefinition(definition), ok
 }
 
@@ -114,7 +118,13 @@ func copyClosedDates(dates map[string]string) map[string]string {
 }
 
 func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Window, Definition, error) {
-	definition, ok := r.Definition(id)
+	// Resolve all dates and derivative closes from one immutable snapshot.
+	// A future-policy reload must not mix versions within a calendar response.
+	return r.windowsWithPolicy(id, from, to, session, activePolicy.Load())
+}
+
+func (r *Registry) windowsWithPolicy(id string, from, to time.Time, session Session, policy *PolicyConfig) ([]Window, Definition, error) {
+	definition, ok := r.definitionWithPolicy(id, policy)
 	if !ok {
 		return nil, Definition{}, errors.New("market calendar is not registered")
 	}
@@ -218,7 +228,7 @@ func (r *Registry) Windows(id string, from, to time.Time, session Session) ([]Wi
 			// Resolve the date-versioned segment close without rewriting historical windows.
 			dayClose := closeClock
 			if definition.ID == "NSE_FO" || definition.ID == "BSE_FO" {
-				dayClose = Clock{Hour: 15, Minute: EquityDerivativeCloseMinute(cursor)}
+				dayClose = Clock{Hour: 15, Minute: equityDerivativeCloseMinuteWithPolicy(cursor, policy)}
 			}
 			end := time.Date(
 				cursor.Year(),

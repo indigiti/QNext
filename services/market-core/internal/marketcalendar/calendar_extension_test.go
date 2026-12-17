@@ -56,3 +56,38 @@ func TestRejectIncompleteCalendarSequence(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarWindowsUseOnePolicySnapshot(t *testing.T) {
+	reg := DefaultRegistry()
+	policy := PolicyConfig{
+		Version: "snapshot-fixture",
+		Rules: []SessionRule{
+			{EffectiveFrom: "2027-01-04", DerivativeClose: 52, Source: "fixture notice"},
+		},
+		CalendarYears: []CalendarYear{{
+			CalendarID: "NSE_FO", Year: 2027, Source: "fixture notice",
+			Holidays: []Holiday{{Date: "2027-01-05", Name: "fixture holiday"}},
+		}},
+	}
+	if err := ValidatePolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2027, 1, 4, 0, 0, 0, 0, equityIST)
+	to := from.AddDate(0, 0, 3)
+	windows, def, err := reg.windowsWithPolicy("NSE_FO", from, to, SessionRegular, &policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.Version != policy.Version || len(windows) != 2 {
+		t.Fatalf("snapshot definition and holidays differ: %s %+v", def.Version, windows)
+	}
+	for _, window := range windows {
+		closeAt := window.End.In(equityIST)
+		if closeAt.Hour() != 15 || closeAt.Minute() != 52 || closeAt.Day() == 5 {
+			t.Fatalf("snapshot close mismatch: %v", closeAt)
+		}
+	}
+	if _, _, err := reg.windowsWithPolicy("NSE_FO", from, to, SessionRegular, nil); err == nil {
+		t.Fatal("old snapshot unexpectedly admitted uncertified 2027 dates")
+	}
+}
