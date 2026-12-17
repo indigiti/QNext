@@ -8,6 +8,7 @@ import (
 
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/marketcalendar"
 	"github.com/indigiti/QNext/services/market-core/internal/provider/directfeed"
 	"github.com/indigiti/QNext/services/market-core/internal/stream"
 	"github.com/indigiti/QNext/services/market-core/internal/symbol"
@@ -166,5 +167,64 @@ func TestDirectRepairOneSecondRecordingIsExplicit(t *testing.T) {
 	calls = nil
 	if err := repairDirectFeed(context.Background(), binding, store, broker, to.Add(-24*time.Hour), to, true); err != nil || len(calls) != 3 || calls[2] != "1s" {
 		t.Fatalf("explicit 1s repair missing: %v %v", calls, err)
+	}
+}
+
+func TestDirectDiscoveryDoesNotSerializeIndependentMarkets(t *testing.T) {
+	reg := directfeed.NewRegistry()
+	second := make(chan struct{})
+	if err := reg.Register("fixture", func(ctx context.Context, spec directfeed.Spec) (directfeed.Binding, error) {
+		if spec.InstrumentID == "TEST:A" {
+			select {
+			case <-second:
+			case <-ctx.Done():
+				return directfeed.Binding{}, ctx.Err()
+			}
+		} else {
+			close(second)
+		}
+		return directfeed.Binding{
+			Instrument: symbol.Instrument{ID: spec.InstrumentID, Symbol: spec.InstrumentID, Name: spec.InstrumentID,
+				AssetClass: "FUTURES", Exchange: "TEST", Currency: "USD", Timezone: "UTC",
+				CalendarID: "OKX_CRYPTO_24_7", DataMode: "stream", Visible: true},
+			Provider: "fixture", Key: "shared-key",
+			History: func(context.Context, string, time.Time, time.Time) ([]domain.Bar, error) { return nil, nil },
+			Run:     func(context.Context, func(domain.Tick) error, func(context.Context) error) error { return nil },
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	symbols := symbol.NewRegistry()
+	states := prepareDirectFeeds(ctx, reg, symbols, marketcalendar.DefaultRegistry(), []directfeed.Spec{
+		{Adapter: "fixture", InstrumentID: "TEST:A", Enabled: true},
+		{Adapter: "fixture", InstrumentID: "TEST:B", Enabled: true},
+	})
+	if !states[0].Active || states[1].Active || states[1].Error == "" || len(symbols.ListVisible()) != 1 {
+		t.Fatalf("discovery or deterministic collision failed: %+v", states)
+	}
+}
+
+func TestDirectSupervisorRestartsOnlyFailedBinding(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	runs, repairs := 0, 0
+	binding := directfeed.Binding{
+		Instrument: symbol.Instrument{ID: "TEST:A"},
+		Run: func(context.Context, func(domain.Tick) error, func(context.Context) error) error {
+			runs++
+			if runs == 2 {
+				cancel()
+			}
+			return errors.New("fixture disconnected")
+		},
+	}
+	superviseDirectFeed(ctx, binding, nil, func(context.Context) error {
+		repairs++
+		return nil
+	}, time.Millisecond)
+	if runs != 2 || repairs != 1 {
+		t.Fatalf("unexpected restart count: %d / %d", runs, repairs)
 	}
 }

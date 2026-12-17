@@ -142,6 +142,25 @@ func Load(path string) ([]Spec, error) {
 // Prepare performs discovery before atomically making the symbol visible.
 // It never starts ingestion for disabled, unknown or unverified instruments.
 func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Registry, calendars *marketcalendar.Registry) (Binding, error) {
+	if symbols == nil {
+		return Binding{}, errors.New("direct feed requires symbol registry")
+	}
+	binding, err := r.Discover(ctx, spec, calendars)
+	if err != nil {
+		return Binding{}, err
+	}
+	if err := symbols.RegisterMapped(binding.Instrument, symbol.ProviderInstrument{
+		Provider: binding.Provider, InstrumentID: binding.Instrument.ID, ProviderKey: binding.Key,
+	}); err != nil {
+		return Binding{}, err
+	}
+	return binding, nil
+}
+
+// Discover validates the adapter result without publishing a symbol. Startup
+// can perform independent network discovery concurrently, then commit mappings
+// in configuration order so provider-key collisions remain deterministic.
+func (r *Registry) Discover(ctx context.Context, spec Spec, calendars *marketcalendar.Registry) (Binding, error) {
 	if err := spec.Validate(); err != nil {
 		return Binding{}, err
 	}
@@ -152,8 +171,8 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	if !ok {
 		return Binding{}, errors.New("unknown direct adapter")
 	}
-	if symbols == nil || calendars == nil {
-		return Binding{}, errors.New("direct feed requires symbol and calendar registries")
+	if calendars == nil {
+		return Binding{}, errors.New("direct feed requires calendar registry")
 	}
 	binding, err := adapter(ctx, spec)
 	if err != nil {
@@ -183,11 +202,6 @@ func (r *Registry) Prepare(ctx context.Context, spec Spec, symbols *symbol.Regis
 	// unsupported calendar before exposing a symbol to the shared engine.
 	if !cal.Continuous || cal.Timezone != "UTC" {
 		return Binding{}, errors.New("direct calendar requires continuous UTC policy")
-	}
-	if err := symbols.RegisterMapped(binding.Instrument, symbol.ProviderInstrument{
-		Provider: binding.Provider, InstrumentID: binding.Instrument.ID, ProviderKey: binding.Key,
-	}); err != nil {
-		return Binding{}, err
 	}
 	return binding, nil
 }
