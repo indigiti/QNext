@@ -14,9 +14,12 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	id := "QNEXT:NIFTY-SYN+"
 	var published []SynPlusSnapshot
 	collector, err := NewSynPlusCollector(root, SynPlusConfig{
-		InstrumentID: id, Version: "fixture", MinimumValidCandidates: 1,
-		ChartTimeframes: []string{"1s", "5s", "1m"},
-		TickFlow: true, OnSnapshotChecked: func(snapshot SynPlusSnapshot) error {
+		InstrumentID:           id,
+		Version:                "fixture",
+		MinimumValidCandidates: 1,
+		ChartTimeframes:        []string{"1s", "5s", "1m"},
+		TickFlow:               true,
+		OnSnapshotChecked: func(snapshot SynPlusSnapshot) error {
 			published = append(published, snapshot)
 			return nil
 		},
@@ -83,7 +86,10 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 
 func TestTickFlowResetDiscardsUncommittedFrames(t *testing.T) {
 	collector, err := NewSynPlusCollector(t.TempDir(), SynPlusConfig{
-		InstrumentID: "QNEXT:NIFTY-SYN+", Version: "fixture", MinimumValidCandidates: 1, TickFlow: true,
+		InstrumentID:           "QNEXT:NIFTY-SYN+",
+		Version:                "fixture",
+		MinimumValidCandidates: 1,
+		TickFlow:               true,
 	})
 	if err != nil {
 		t.Fatal(err)
