@@ -204,7 +204,7 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 	sub := newSubminuteRollupEngine(policy)
 	roll := newRollupEngine("candle-rollup-v2-incremental", policy)
 	var five []domain.Bar
-	var minute []domain.Bar
+	var minute, twoMinute []domain.Bar
 	for i := 0; i < 49; i++ {
 		at := day.Add(time.Duration(i) * 5 * time.Second)
 		price := float64(100 + i)
@@ -229,12 +229,16 @@ func TestLiveRollupScratchDoesNotLeakAcrossBuckets(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, final := range out {
-					if final.Final && (!final.OpenTime.Equal(day) || final.Quality != domain.QualityDegraded || !final.Recovered) {
-						t.Fatalf("rollup rollover parity: %+v", final)
+					if final.Final {
+						twoMinute = append(twoMinute, final)
 					}
 				}
 			}
 		}
+	}
+	if len(twoMinute) != 2 || !twoMinute[0].OpenTime.Equal(day) || twoMinute[0].Quality != domain.QualityDegraded || !twoMinute[0].Recovered ||
+		!twoMinute[1].OpenTime.Equal(day.Add(2*time.Minute)) || twoMinute[1].Quality != domain.QualityGood || twoMinute[1].Recovered {
+		t.Fatalf("rollup rollover parity: %+v", twoMinute)
 	}
 	if len(minute) != 4 {
 		t.Fatalf("expected 4 completed minutes, got %d", len(minute))

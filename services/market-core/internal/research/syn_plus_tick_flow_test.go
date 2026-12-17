@@ -13,12 +13,17 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	at := time.Date(2026, 9, 28, 4, 0, 0, 200000000, time.UTC)
 	id := "QNEXT:NIFTY-SYN+"
 	var published []SynPlusSnapshot
+	var cutoff time.Time
 	collector, err := NewSynPlusCollector(root, SynPlusConfig{
 		InstrumentID:           id,
 		Version:                "fixture",
 		MinimumValidCandidates: 1,
 		ChartTimeframes:        []string{"1s", "5s", "1m"},
 		TickFlow:               true,
+		OnClockChecked: func(at time.Time) error {
+			cutoff = at
+			return nil
+		},
 		OnSnapshotChecked: func(snapshot SynPlusSnapshot) error {
 			published = append(published, snapshot)
 			return nil
@@ -56,6 +61,9 @@ func TestTickFlowDurableOrderedIntrasecondPricesAndFreshClock(t *testing.T) {
 	}
 	if len(published) != 4 {
 		t.Fatal("fabricated stale price")
+	}
+	if !cutoff.Equal(at.Truncate(time.Second).Add(4 * time.Second)) {
+		t.Fatalf("stale clock did not seal elapsed prefix: %v", cutoff)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

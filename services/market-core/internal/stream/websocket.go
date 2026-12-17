@@ -637,7 +637,14 @@ func (h *WebSocketHandler) AdvanceLocalSynPlusClock(id string, at time.Time) err
 	if b.canonical == nil {
 		return fmt.Errorf("SYN+ clock requires canonical pipeline")
 	}
-	if !at.After(b.clockCutoff) || b.lastPriceAt.IsZero() {
+	if b.lastPriceAt.IsZero() {
+		return nil
+	}
+	_, end := b.engine.InstrumentSessionBounds(id, b.lastPriceAt)
+	if at.After(end) {
+		at = end
+	}
+	if !at.After(b.clockCutoff) {
 		return nil
 	}
 	bars, err := b.canonical.AdvanceClock(at, func(string, domain.Tick, time.Time) bool { return false })
