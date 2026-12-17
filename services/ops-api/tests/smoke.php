@@ -251,6 +251,17 @@ AtomicFile::writeJson($flatConfig->okxGoldConfigPath(), ['enabled' => true]);
 $persistedGold = $flatController->okxGoldState();
 expect(($persistedGold['configured'] ?? false) === true, 'private gold control should retain desired state');
 expect(($persistedGold['supported'] ?? true) === false, 'desired state must not imply deployed feed support');
+expect($persistedGold['version'] !== $savedSwap['version'], 'gold and swap must have independent configuration versions');
+expect($unsupportedSwap['version'] !== $savedSwap['version'], 'desired state change must invalidate stale version');
+$staleRejected = false;
+try {
+    $flatController->setOKXSwap(false, null, $unsupportedSwap['version']);
+} catch (RuntimeException $error) {
+    $staleRejected = str_contains($error->getMessage(), 'configuration changed');
+}
+expect($staleRejected, 'stale swap configuration must be rejected before mutation');
+expect($flatController->okxSwapState()['version'] === $savedSwap['version'], 'stale edit changed saved swap state');
+expect($flatController->okxGoldState()['version'] === $persistedGold['version'], 'swap edit changed gold state');
 
 
 $labControl = new IntelligenceLabControl($flatConfig);
