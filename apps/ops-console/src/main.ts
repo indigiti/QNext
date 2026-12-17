@@ -15,6 +15,8 @@ import { renderCandleTimeframeControls } from './candle-timeframes';
 import { filterStorageDates } from './storage-date-filter';
 import { datedStorageMarkup, formatStorageBytes, storageEscape } from './storage-presentation';
 import { pollPage } from './page-polling';
+import { coreIdentityEvidence } from './live-certification-model';
+import { readReleaseIdentity } from './release-identity';
 import './style.css';
 import './indicator-workspace.css';
 
@@ -173,8 +175,6 @@ root.innerHTML = `
 <label><input id="policy-logs" type="checkbox"/> Rotate and compress closed logs</label>
 <label><input id="policy-log-expiry" type="checkbox"/> Expire verified log archives</label>
 <label>Log archive retention <select id="policy-log-days"><option value="7">7 days</option><option value="15">15 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
-<label hidden>Retired Lab quarantine <select id="policy-lab-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
-<label hidden>Dormant Quant generation quarantine <select id="policy-quant-retention"><option value="off">Disabled</option><option value="30">30 idle days</option><option value="90">90 idle days</option></select></label>
 <label>Warning % <input id="policy-warning" type="number" min="50" max="98" value="80"/></label>
 <label>Critical % <input id="policy-critical" type="number" min="51" max="99" value="90"/></label>
 </div>
@@ -221,7 +221,7 @@ root.innerHTML = `
 <div id="feed-providers" class="feed-provider-grid"></div>
 <div class="actions feed-actions">
 <button id="probe-stream" class="secondary">Probe WSS</button>
-<span id="browser-transport-status" class="muted">Browser transport: probing...</span>
+<span id="browser-transport-status" class="muted">Browser transport: not tested. Use Probe WSS.</span>
 </div>
 <div class="actions feed-actions">
 <button id="verify-dhan" class="secondary">Verify Dhan standby</button>
@@ -576,13 +576,31 @@ function badge(ok: boolean, label: string) {
 }
 
 let runtimeCommandPending = false;
+let identityGeneration = 0;
+function renderRuntimeIdentity(status: OpsStatus): void {
+  const generation = ++identityGeneration;
+  const view = document.body.dataset.opsView;
+  if (view !== 'runtime' && view !== 'releases') return;
+  const paint = (result: ReturnType<typeof coreIdentityEvidence>) => {
+    if (generation !== identityGeneration) return;
+    const target = document.getElementById('runtime-component-identity');
+    if (target) {
+      target.textContent = result.state === 'live' ? 'MATCH' : result.state === 'fault' ? 'MISMATCH' : 'UNVERIFIED';
+      target.title = result.detail;
+      target.className = 'badge ' + (result.state === 'live' ? 'good' : 'bad');
+    }
+    const detail = document.getElementById('runtime-component-detail');
+    if (detail) detail.textContent = result.detail;
+  };
+  void readReleaseIdentity().then(manifest => paint(coreIdentityEvidence(status,manifest)), () => paint(coreIdentityEvidence(status)));
+}
 function renderStatus(status: OpsStatus) {
   const runtimeStatus = document.querySelector<HTMLDivElement>('#runtime-status')!;
   runtimeStatus.innerHTML = `
     <div><span>Service</span><strong>${storageEscape(status.service.state)}</strong></div>
     <div><span>/health</span>${badge(status.marketCore.health.ok, status.marketCore.health.ok ? 'PASS' : 'FAIL')}</div>
     <div><span>/ready</span>${badge(status.marketCore.ready.ok, status.marketCore.ready.ok ? 'PASS' : 'FAIL')}</div>
-    <div><span>/version</span>${badge(status.marketCore.version.ok, status.marketCore.version.ok ? 'PASS' : 'FAIL')}</div>
+    <div><span>Core release identity</span><strong id="runtime-component-identity">Checking</strong><small id="runtime-component-detail" class="muted"></small></div>
     <div><span>Storage</span><strong>${storageEscape(status.storageRoot)}</strong></div>
     <div><span>Config</span><strong>${storageEscape(status.configPath)}</strong></div>
     <div><span>Control</span>${badge(status.host.controlMode !== 'setup', status.host.controlMode.toUpperCase())}</div>
@@ -590,6 +608,7 @@ function renderStatus(status: OpsStatus) {
     <div><span>Helper</span>${badge(status.host.helperAvailable, status.host.helperAvailable ? 'PASS' : 'FAIL')}</div>
   `;
 
+  renderRuntimeIdentity(status);
   const releaseStatus = document.querySelector<HTMLDivElement>('#release-status')!;
   releaseStatus.innerHTML = `
     <div class="line"><span>Current</span><strong>${storageEscape(status.release.current ?? 'none')}</strong></div>
@@ -1067,8 +1086,6 @@ const policyRetire = document.querySelector<HTMLInputElement>('#policy-retire')!
 const policyLogs = document.querySelector<HTMLInputElement>('#policy-logs')!;
 const policyLogExpiry = document.querySelector<HTMLInputElement>('#policy-log-expiry')!;
 const policyLogDays = document.querySelector<HTMLSelectElement>('#policy-log-days')!;
-const policyLabRetention = document.querySelector<HTMLSelectElement>('#policy-lab-retention')!;
-const policyQuantRetention = document.querySelector<HTMLSelectElement>('#policy-quant-retention')!;
 const policyWarning = document.querySelector<HTMLInputElement>('#policy-warning')!;
 const policyCritical = document.querySelector<HTMLInputElement>('#policy-critical')!;
 const policySave = document.querySelector<HTMLButtonElement>('#policy-save')!;
@@ -1120,8 +1137,6 @@ function applyStoragePolicyResponse(response: SavedStoragePolicy): void {
   policyLogs.checked = p.log_rotation_enabled;
   policyLogExpiry.checked = p.log_expiry_enabled;
   policyLogDays.value = String(p.log_keep_days);
-  policyLabRetention.value = p.lab_quarantine_days === null ? 'off' : String(p.lab_quarantine_days);
-  policyQuantRetention.value = p.quant_quarantine_days === null ? 'off' : String(p.quant_quarantine_days);
   policyWarning.value = String(p.warning_percent);
   policyCritical.value = String(p.critical_percent);
   document.getElementById('policy-recording-state')!.textContent = 'Saved option recording: ' + p.option_sampling.toUpperCase()
@@ -1240,8 +1255,8 @@ policyRestart.addEventListener('click', async () => {
 policySave.addEventListener('click', () => {
   if (!savedPolicy || policyBusy) return;
   const raw = policyRaw.value === 'inherit' ? null : Number(policyRaw.value);
-  const labDays = policyLabRetention.value === 'off' ? null : Number(policyLabRetention.value);
-  const quantDays = policyQuantRetention.value === 'off' ? null : Number(policyQuantRetention.value);
+  const labDays = savedPolicy.policy.lab_quarantine_days;
+  const quantDays = savedPolicy.policy.quant_quarantine_days;
   if ((raw !== null || policyLogExpiry.checked || policyRetire.checked || labDays !== null || quantDays !== null) && !savedPolicy.actions_enabled) {
     policyMessage.textContent = 'Retention changes are locked by the host.';
     return;

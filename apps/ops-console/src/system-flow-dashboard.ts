@@ -2,6 +2,7 @@ import { readBrowserReceipt } from '../../shared/browser-receipt';
 import { pollPage } from './page-polling';
 import { supportsFiveSecondHealth, type CandleHealthInstrument } from './candle-health-catalog';
 import { readLiveFeed } from './live-feed-snapshot';
+import { readReleaseIdentity } from './release-identity';
 import { buildFlow, type FlowFeed, type FlowHealthResponse, type FlowNode } from './system-flow-model';
 import { OpsAPI, type OpsStatus } from './api';
 import { buildCertification, certificationSummary, primaryCertificationRows, type ReleaseManifest } from './live-certification-model';
@@ -272,7 +273,7 @@ async function refresh(force = false): Promise<void> {
     if (force || Date.now() - identityAttempt >= 60_000 || identityAttempt === 0) {
       identityAttempt = Date.now();
       identityJob = Promise.allSettled([
-        json<ReleaseManifest>(new URL('/qnext/qnext-release.json', location.origin)),
+        readReleaseIdentity(force),
         certificationAPI.status(),
       ]).then(([manifest, status]) => {
         releaseManifest = manifest.status === 'fulfilled' ? manifest.value : undefined;

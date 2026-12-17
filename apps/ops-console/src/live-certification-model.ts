@@ -30,6 +30,17 @@ function sessionState(h: FlowHealth | undefined, now: number): FlowState {
   return h.status === 'HEALTHY' || h.status === 'CHECK' ? 'live' : 'unknown';
 }
 
+export function coreIdentityEvidence(status?: OpsStatus, manifest?: ReleaseManifest): CertificationRow {
+  const expected = manifest?.component_identity?.market_core?.source_commit;
+  const body = status?.marketCore?.version?.body as { commit?: unknown } | undefined;
+  const actual = status?.marketCore?.version?.ok === true ? body?.commit : undefined;
+  const releaseValid = manifest?.schema === 'QNEXT.RELEASE/1' && sha(manifest.commit) &&
+    manifest.version === manifest.commit.slice(0, 12);
+  const id = 'identity', title = 'Release / Market Core identity';
+  if (!releaseValid || !sha(expected) || !sha(actual)) return {id,title,state:'unknown',detail:'Release/component identity unavailable'};
+  return {id,title,state:expected === actual ? 'live' : 'fault',
+    detail:'Release ' + manifest.version + ' · core ' + actual.slice(0, 12) + (expected === actual ? ' matches manifest' : ' differs from manifest ' + expected.slice(0, 12) + '. Verify deployed binary and restart via System health.')};
+}
 export function buildCertification(input: CertificationInput): CertificationRow[] {
   const { now, symbol, feed } = input;
   const health = input.health?.instrument_id === symbol && fresh(input.healthGeneratedAt, now, 30_000) ? input.health : undefined;
@@ -38,17 +49,7 @@ export function buildCertification(input: CertificationInput): CertificationRow[
   const add = (id: string, title: string, state: FlowState, detail: string) => rows.push({ id, title, state, detail });
   const status = fresh(input.identityAt, now, 90_000) ? input.status : undefined;
   const manifest = fresh(input.identityAt, now, 90_000) ? input.manifest : undefined;
-  const expected = manifest?.component_identity?.market_core?.source_commit;
-  const body = status?.marketCore?.version?.body as { commit?: unknown } | undefined;
-  const actual = status?.marketCore?.version?.ok === true ? body?.commit : undefined;
-  const releaseValid = manifest?.schema === 'QNEXT.RELEASE/1' && sha(manifest.commit) &&
-    manifest.version === manifest.commit.slice(0, 12);
-  if (!releaseValid || !sha(expected) || !sha(actual)) {
-    add('identity', 'Release / Market Core identity', 'unknown', 'Release/component identity unavailable');
-  } else {
-    add('identity', 'Release / Market Core identity', expected === actual ? 'live' : 'fault',
-      'Release ' + manifest.version + ' · core ' + actual.slice(0, 12) + (expected === actual ? ' matches manifest' : ' differs from manifest ' + expected.slice(0, 12) + '. Verify deployed binary and restart via System health.'));
-  }
+  rows.push(coreIdentityEvidence(status, manifest));
   const ready = status?.marketCore?.ready;
   const healthy = status?.marketCore?.health;
   add('core', 'Market Core readiness', !ready || !healthy ? 'unknown' :

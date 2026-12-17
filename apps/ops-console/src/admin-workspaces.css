@@ -2027,3 +2027,6 @@ body.ops-shell-ready #india-market-summary .storage-table th { text-transform: n
 body.ops-shell-ready .ops-screen-card .stack { grid-template-columns: minmax(0,1fr); }
 body.ops-shell-ready .ops-screen-card :is(.stack > *,pre) { min-width: 0; max-width: 100%; }
 body.ops-shell-ready .ops-screen-card pre { overflow: auto; }
+
+/* Compact details remain available without occupying the default screen. */
+body.ops-shell-ready #runtime-component-detail { display:block; margin-top:.25rem; overflow-wrap:anywhere; font-size:.72rem; }
