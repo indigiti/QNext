@@ -12,3 +12,9 @@ See docs/architecture/graphify-pilot.md. Do not install hooks or Graphify
 automatically, send source to external models, or include graph artifacts
 in commits, staging or production. Existing CI and staging certification
 remain authoritative; no merge based solely on Graphify.
+
+For work involving multiple AI contributors, follow
+docs/operations/ai-contributor-protocol.md. Use one coordinator and task record,
+assign non-overlapping file ownership, work from recorded commit SHAs, and
+include a precise evidence and verification handoff. Do not claim live
+certification from source review or CI alone.
