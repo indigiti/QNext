@@ -32,10 +32,10 @@ var persistenceStageNames = [stageCount]string{
 }
 
 type stageTiming struct {
-	active        atomic.Int64
-	count         atomic.Uint64
-	micros        atomic.Uint64
-	maxMicros     atomic.Uint64
+	active         atomic.Int64
+	count          atomic.Uint64
+	micros         atomic.Uint64
+	maxMicros      atomic.Uint64
 	latencyBuckets [persistenceLatencyBucketCount]atomic.Uint64
 }
 
