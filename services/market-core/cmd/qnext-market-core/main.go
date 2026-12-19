@@ -691,9 +691,24 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("HTTP shutdown error: %v", err)
 	}
-	if err := history.CloseAsyncWriters(shutdownCtx); err != nil {
+	if err := closeHistoryWritersUntilDrained(10*time.Second, history.CloseAsyncWriters); err != nil {
 		log.Printf("history shutdown flush error: %v", err)
 	}
+}
+
+// closeHistoryWritersUntilDrained does not let a graceful process exit discard
+// finalized bars that were accepted into the in-memory writer queue. If the
+// bounded shutdown interval expires, the writer has already stopped admission;
+// keep the process alive until its accepted queue becomes durable.
+func closeHistoryWritersUntilDrained(timeout time.Duration, closeWriters func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	err := closeWriters(ctx)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	log.Printf("CRITICAL: history drain exceeded %s; waiting for accepted writes to become durable before exit: %v", timeout, err)
+	return closeWriters(context.Background())
 }
 
 func nseMinuteStatus(syncer *upstox.NSEMinuteSync) any {
