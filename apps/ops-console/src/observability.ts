@@ -119,6 +119,13 @@ type HistoryRuntime = {
     flush_lag_ms?: number;
     oldest_pending_age_ms?: number;
     independent_admission?: boolean;
+    write_retries?: number;
+    active?: {
+      instrument_id?: string;
+      timeframe?: string;
+      operation?: string;
+      started_at_ms?: number;
+    };
     last_error?: string;
   };
 };
@@ -364,7 +371,15 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
   const proxyHealthy = (proxy.failures ?? 0) === 0 || (ageMS(proxy.last_at_ms) ?? Number.MAX_SAFE_INTEGER) > 60_000;
   const marketHealthy = marketAge !== null && marketAge <= 30_000;
   const demandHealthy = !demandDetails.some((target) => Boolean(target.last_error));
-  const persistenceHealthy = !persistence || ((persistence.errors ?? 0) === 0 && !persistence.last_error);
+  const pendingWrites = persistence?.pending ?? 0;
+  const persistenceHasActiveError = Boolean(persistence?.last_error) &&
+    (pendingWrites > 0 || Boolean(persistence?.independent_admission));
+  const persistenceLagged = pendingWrites > 0 &&
+    ((persistence?.flush_lag_ms ?? 0) >= 30_000 || (persistence?.oldest_pending_age_ms ?? 0) >= 30_000);
+  const persistenceQueuePressured = (persistence?.capacity ?? 0) > 0 &&
+    (persistence?.queued ?? 0) >= Math.ceil((persistence?.capacity ?? 0) * 0.9);
+  const persistenceHealthy = !persistence ||
+    !(persistenceHasActiveError || persistenceLagged || persistenceQueuePressured);
   const activeDemand = demandDetails.filter((target) => target.active);
   const activeIDs = activeDemand
     .map((target) => target.instrument_id)
@@ -421,9 +436,12 @@ function render(feed: FeedPayload, proxy: ProxyStatus): void {
       <div class="feed-kv"><span>Last disk load</span><strong>${duration(historyCache?.last_disk_load_duration_ms ?? null)}</strong></div>
       <div class="feed-kv"><span>Persist queue</span><strong>${persistence ? `${persistence.queued ?? 0} / ${persistence.capacity ?? 0}` : 'warming'}</strong></div>
       <div class="feed-kv"><span>Pending finals</span><strong>${persistence?.pending ?? 0}</strong></div>
-      <div class="feed-kv"><span>Persist writes / errors</span><strong>${persistence?.writes ?? 0} / ${persistence?.errors ?? 0}</strong></div>
+      <div class="feed-kv"><span>Persist writes / errors (since start)</span><strong>${persistence?.writes ?? 0} / ${persistence?.errors ?? 0}</strong></div>
+      <div class="feed-kv"><span>Write retries (since start)</span><strong>${persistence?.write_retries ?? 0}</strong></div>
       <div class="feed-kv"><span>Flush lag</span><strong>${duration(persistence?.flush_lag_ms ?? null)}</strong></div>
       <div class="feed-kv"><span>Oldest pending final</span><strong>${duration(persistence?.oldest_pending_age_ms ?? null)}</strong></div>
+      ${persistence?.active ? `<div class="feed-kv"><span>Active write</span><strong>${escapeLiveAudit(persistence.active.operation ?? 'write')} · ${escapeLiveAudit(persistence.active.instrument_id ?? 'unknown')} ${escapeLiveAudit(persistence.active.timeframe ?? '')} · ${duration(ageMS(persistence.active.started_at_ms))}</strong></div>` : ''}
+      ${persistence?.last_error ? `<div class="feed-kv qnext-persistence-error" role="alert"><span>Last persistence error</span><strong title="${escapeLiveAudit(persistence.last_error)}">${escapeLiveAudit(persistence.last_error)}</strong></div>` : ''}
       <div class="feed-kv"><span>Independent admission</span><strong>${persistence?.independent_admission ? "ACTIVE" : "NOT VERIFIED"}</strong></div>
       <div class="feed-kv"><span>Optional research</span><strong title="${escapeLiveAudit(optionalLane?.error)}">${optionalLane?.failed ? "HALTED" : research?.optional_recording_active == null ? "NOT REPORTED" : research.optional_recording_active ? "ACTIVE" : "OFF"}</strong></div>
       ${optionalLane ? `<div class="feed-kv"><span>Optional queue / discarded</span><strong>${optionalLane.queued ?? 0}/${optionalLane.capacity ?? 0} · ${optionalLane.discarded ?? 0}</strong></div>` : ""}

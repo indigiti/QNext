@@ -218,6 +218,18 @@ h2 { font-size: 1.1rem; margin-bottom: 1rem; }
 }
 .feed-kv span { color: #7e899c; }
 
+.feed-kv.qnext-persistence-error {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .35rem;
+  border-left: 3px solid #ff9aa5;
+  padding: .6rem .7rem;
+  border-radius: 6px;
+  background: rgba(70, 32, 39, .4);
+}
+.feed-kv.qnext-persistence-error span { color: #ff9aa5; font-weight: 700; }
+.feed-kv.qnext-persistence-error strong { min-width: 0; overflow-wrap: anywhere; }
+
 .diagnostics-meta { margin-bottom: 1rem; }
 .diagnostics-log-wrap {
   padding: 1rem;
