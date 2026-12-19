@@ -102,8 +102,8 @@ func (s *stageTiming) snapshot() stageSample {
 	// Logarithmic buckets bound memory and update cost. Percentiles are the
 	// upper bound of the selected bucket, estimated since process startup.
 	var observed uint64
-	for _, bucket := range s.latencyBuckets {
-		observed += bucket.Load()
+	for index := range s.latencyBuckets {
+		observed += s.latencyBuckets[index].Load()
 	}
 	sample.P50US = s.percentileUS(observed, 50)
 	sample.P95US = s.percentileUS(observed, 95)
