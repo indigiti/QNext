@@ -18,6 +18,11 @@ const tickFlowBatchSize = 64
 // A fresh worker alone cannot safely resume this prefix.
 var ErrTickFlowRecoveryRequired = errors.New("SYN+ canonical replay required")
 
+// ErrTickFlowRestartRequired identifies an I/O or publication failure for which
+// a supervised process restart can attempt replay. Capacity exhaustion and
+// invalid observations must not cause a restart loop.
+var ErrTickFlowRestartRequired = errors.New("SYN+ supervised replay restart required")
+
 // Tick flow shares the existing collector and candle pipeline. Only compact
 // synthetic price observations are journaled, never raw option frames. A
 // bounded group commit precedes publication of every accepted observation.
@@ -93,7 +98,7 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 		// No queued frames remain. Seal only the event-time prefix; a
 		// later frame older than this boundary is counted as late.
 		if err := c.cfg.OnClockChecked(at); err != nil {
-			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, ErrTickFlowRestartRequired, err)
 			return c.tickFailure
 		}
 		c.tickLastFrame = at.UnixMilli()
@@ -175,14 +180,14 @@ func (c *SynPlusCollector) flushTickFlow() error {
 		return c.tickFailure
 	}
 	if err := c.store.Append(path, buffer.Bytes()); err != nil {
-		c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+		c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, ErrTickFlowRestartRequired, err)
 		return c.tickFailure
 	}
 	c.tickBytes += int64(buffer.Len())
 	for _, snapshot := range c.tickPending {
 		if err := c.publishSnapshot(snapshot); err != nil {
 			// The durable batch must be replayed before further live writes.
-			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, ErrTickFlowRestartRequired, err)
 			return c.tickFailure
 		}
 	}
