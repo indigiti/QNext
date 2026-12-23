@@ -162,3 +162,32 @@ func TestSharedResearchStaleFullOptionsReleaseOnlyResearchDemand(t *testing.T) {
 		t.Fatal("stale option watchdog did not fire")
 	}
 }
+
+func TestTickFlowMailboxIgnoresUnrelatedProductionFrames(t *testing.T) {
+	w := NewSharedLiveResearch()
+	w.TickFlow = true
+	w.UnderlyingKey = recoverySpotKey
+	demand := map[string]upstox.SubscriptionMode{"selected-option": ""}
+	w.demand.Store(&demand)
+	unrelated := upstox.DecodedEnvelope{
+		Feeds: map[string]upstox.Feed{"unrelated": {LTPC: &upstox.LTPC{LTP: 100}}},
+	}
+	for i := 0; i < cap(w.frames)*2; i++ {
+		w.Offer(unrelated)
+	}
+	if len(w.frames) != 0 || w.failed.Load() || w.drops.Load() != 0 {
+		t.Fatal("unrelated traffic consumed tick-flow mailbox")
+	}
+	w.Offer(recoverySpotFrame())
+	w.Offer(upstox.DecodedEnvelope{
+		Feeds: map[string]upstox.Feed{"selected-option": {LTPC: &upstox.LTPC{LTP: 100}}},
+	})
+	if len(w.frames) != 2 {
+		t.Fatal("selected option or underlying frame was lost")
+	}
+	w.TickFlow = false
+	w.Offer(unrelated)
+	if len(w.frames) != 3 {
+		t.Fatal("legacy frame delivery semantics changed")
+	}
+}
