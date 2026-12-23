@@ -14,6 +14,10 @@ import (
 
 const tickFlowBatchSize = 64
 
+// ErrTickFlowRecoveryRequired marks an ambiguous durable or publication prefix.
+// A fresh worker alone cannot safely resume this prefix.
+var ErrTickFlowRecoveryRequired = errors.New("SYN+ canonical replay required")
+
 // Tick flow shares the existing collector and candle pipeline. Only compact
 // synthetic price observations are journaled, never raw option frames. A
 // bounded group commit precedes publication of every accepted observation.
@@ -89,8 +93,8 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 		// No queued frames remain. Seal only the event-time prefix; a
 		// later frame older than this boundary is counted as late.
 		if err := c.cfg.OnClockChecked(at); err != nil {
-			c.tickFailure = err
-			return err
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+			return c.tickFailure
 		}
 		c.tickLastFrame = at.UnixMilli()
 		c.tickClockMS = c.tickLastFrame
@@ -112,7 +116,8 @@ func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
 	if snapshot.SnapshotAtMS == c.tickLast.SnapshotAtMS {
 		snapshot.TickOrdinal = c.tickLast.TickOrdinal + 1
 		if snapshot.TickOrdinal == 0 {
-			return errors.New("SYN+ tick ordinal overflow")
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, errors.New("SYN+ tick ordinal overflow"))
+			return c.tickFailure
 		}
 	}
 	// Keep every distinct price observation, including same-ms changes.
@@ -134,7 +139,7 @@ func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
 		c.tickBytes = 0
 	}
 	if c.tickCount >= MaxSynPlusReplayObservations {
-		c.tickFailure = errors.New("SYN+ daily recovery observation budget exhausted")
+		c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, errors.New("SYN+ daily recovery observation budget exhausted"))
 		return c.tickFailure
 	}
 	c.tickCount++
@@ -159,26 +164,26 @@ func (c *SynPlusCollector) flushTickFlow() error {
 	encoder := json.NewEncoder(buffer)
 	for _, snapshot := range c.tickPending {
 		if err := encoder.Encode(snapshot); err != nil {
-			c.tickFailure = err
-			return err
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+			return c.tickFailure
 		}
 	}
 	at := time.UnixMilli(c.tickPending[0].SnapshotAtMS).UTC()
 	path := filepath.Join("research", "synthetic", "1s", at.Format("2006"), at.Format("01"), at.Format("2006-01-02")+".jsonl")
 	if c.tickBytes+int64(buffer.Len()) > MaxSynPlusReplayBytes {
-		c.tickFailure = errors.New("SYN+ daily recovery byte budget exhausted")
+		c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, errors.New("SYN+ daily recovery byte budget exhausted"))
 		return c.tickFailure
 	}
 	if err := c.store.Append(path, buffer.Bytes()); err != nil {
-		c.tickFailure = err
-		return err
+		c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+		return c.tickFailure
 	}
 	c.tickBytes += int64(buffer.Len())
 	for _, snapshot := range c.tickPending {
 		if err := c.publishSnapshot(snapshot); err != nil {
 			// The durable batch must be replayed before further live writes.
-			c.tickFailure = err
-			return err
+			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
+			return c.tickFailure
 		}
 	}
 	c.tickPending = c.tickPending[:0]
@@ -191,5 +196,5 @@ func (c *SynPlusCollector) TickFlowStatus() map[string]any {
 	return map[string]any{"enabled": c.cfg.TickFlow, "pending": len(c.tickPending),
 		"late_frames": c.tickLate, "last_price_ms": c.tickLast.SnapshotAtMS, "daily_observations": c.tickCount,
 		"rejected_observations": c.tickRejected, "last_evaluated_ms": c.tickEvaluated, "sealed_through_ms": c.tickClockMS,
-		"journal_bytes": c.tickBytes, "failed": c.tickFailure != nil}
+		"journal_bytes": c.tickBytes, "failed": c.tickFailure != nil, "recovery_required": errors.Is(c.tickFailure, ErrTickFlowRecoveryRequired)}
 }
