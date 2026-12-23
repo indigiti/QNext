@@ -24,7 +24,7 @@ func (e *Engine) Advance(instrumentID, timeframe string, at time.Time, carryForw
 	defer e.mu.Unlock()
 
 	current, exists := e.bars[key]
-	if !exists || current.CloseTime.After(at.UTC()) {
+	if !exists || current.Final || current.CloseTime.After(at.UTC()) {
 		return nil, nil
 	}
 
@@ -35,7 +35,7 @@ func (e *Engine) Advance(instrumentID, timeframe string, at time.Time, carryForw
 		updates = append(updates, current)
 
 		if !carryForward {
-			delete(e.bars, key)
+			// Retain the finalized watermark so late ticks cannot reopen it.
 			break
 		}
 
@@ -43,7 +43,7 @@ func (e *Engine) Advance(instrumentID, timeframe string, at time.Time, carryForw
 		if errors.Is(err, ErrOutsideSession) {
 			// Reaching session close is normal. Finalize the current bar
 			// without manufacturing the next out-of-session carry candle.
-			delete(e.bars, key)
+			// Retain the finalized watermark so late ticks cannot reopen it.
 			break
 		}
 		if err != nil {
@@ -52,7 +52,7 @@ func (e *Engine) Advance(instrumentID, timeframe string, at time.Time, carryForw
 		// At or after the regular-session close Bucket can collapse to a
 		// zero-length interval. Never carry into that region or overnight.
 		if !nextClose.After(nextOpen) || nextOpen.Before(current.CloseTime) {
-			delete(e.bars, key)
+			// Retain the finalized watermark so late ticks cannot reopen it.
 			break
 		}
 
