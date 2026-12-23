@@ -399,7 +399,7 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 		return []domain.Bar{bar}, nil
 	}
 
-	if openTime.Before(current.OpenTime) {
+	if openTime.Before(current.OpenTime) || (current.Final && openTime.Equal(current.OpenTime)) {
 		return nil, ErrLateTick
 	}
 
@@ -428,10 +428,14 @@ func (e *Engine) Apply(tick domain.Tick, timeframe string) ([]domain.Bar, error)
 		return []domain.Bar{current}, nil
 	}
 
+	wasFinal := current.Final
 	current.Final = true
 	next := newBar(tick, timeframe, openTime, closeTime, version)
 	e.consumePendingVolume(&next)
 	e.bars[key] = next
+	if wasFinal {
+		return []domain.Bar{next}, nil
+	}
 	return []domain.Bar{current, next}, nil
 }
 
@@ -460,7 +464,7 @@ func (e *Engine) ApplyVolume(tick domain.Tick, timeframe string) ([]domain.Bar, 
 
 	current, exists := e.bars[key]
 	if exists {
-		if openTime.Before(current.OpenTime) {
+		if openTime.Before(current.OpenTime) || (current.Final && openTime.Equal(current.OpenTime)) {
 			return nil, ErrLateTick
 		}
 		if openTime.Equal(current.OpenTime) {
