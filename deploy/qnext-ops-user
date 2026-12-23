@@ -344,6 +344,13 @@ load_runtime_environment() {
     fi
   fi
 
+  # Managed release enables tick flow after canonical replay, without server edits.
+  export QNEXT_SYN_PLUS_TICK_FLOW="${QNEXT_SYN_PLUS_TICK_FLOW:-auto}"
+  case "$QNEXT_SYN_PLUS_TICK_FLOW" in
+    auto|0|1) ;;
+    *) echo "QNEXT_SYN_PLUS_TICK_FLOW must be auto, 0 or 1" >&2; return 2 ;;
+  esac
+
   # Shared default; 0 restores legacy ownership.
   export QNEXT_SHARED_UPSTOX="${QNEXT_SHARED_UPSTOX:-1}"
   case "$QNEXT_SHARED_UPSTOX" in
