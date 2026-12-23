@@ -219,6 +219,13 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	wire.DemandUpdates = worker.Updates()
 	wire.OnEnvelope = worker.Offer
 	go func() {
+		var restartErr error
+		// Release the research journal before signalling the process owner.
+		defer func() {
+			if restartErr != nil && requestReplayRestart != nil {
+				requestReplayRestart(restartErr)
+			}
+		}()
 		defer store.Close()
 		if optionalLane != nil {
 			defer optionalLane.Close()
@@ -246,8 +253,8 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			log.Printf("shared SYN+ research recovering: %v", err)
 		}); err != nil && ctx.Err() == nil {
 			log.Printf("shared SYN+ supervisor stopped: %v", err)
-			if requestReplayRestart != nil && errors.Is(err, research.ErrTickFlowRestartRequired) {
-				requestReplayRestart(err)
+			if errors.Is(err, research.ErrTickFlowRestartRequired) {
+				restartErr = err
 			}
 		}
 	}()
