@@ -90,6 +90,12 @@ func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 			return
 		}
 	}
+	// Tick flow has its own event-time clock. Unrelated production frames
+	// cannot update the selected basket and must not compete for its mailbox.
+	// Keep legacy sampling semantics and bootstrap discovery unchanged.
+	if r.TickFlow && len(r.Demand()) != 0 && !r.relevantTickFrame(frame) {
+		return
+	}
 	select {
 	case r.frames <- frame:
 	default:
@@ -102,6 +108,19 @@ func (r *SharedLiveResearch) Offer(frame upstox.DecodedEnvelope) {
 			r.signal()
 		}
 	}
+}
+
+func (r *SharedLiveResearch) relevantTickFrame(frame upstox.DecodedEnvelope) bool {
+	if _, ok := frame.Feeds[r.UnderlyingKey]; ok {
+		return true
+	}
+	demand := r.Demand()
+	for key := range frame.Feeds {
+		if _, ok := demand[key]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *SharedLiveResearch) Updates() <-chan struct{} {
