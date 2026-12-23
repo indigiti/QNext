@@ -191,3 +191,29 @@ func TestTickFlowMailboxIgnoresUnrelatedProductionFrames(t *testing.T) {
 		t.Fatal("legacy frame delivery semantics changed")
 	}
 }
+
+func TestSharedResearchSupervisorStopsForCanonicalReplay(t *testing.T) {
+	s := NewSharedResearchSupervisor(func(w *SharedLiveResearch) { w.UnderlyingKey = recoverySpotKey })
+	source := recoveryContractSource(func(context.Context, string, string) ([]upstox.OptionContract, error) {
+		return recoveryContracts(), nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.run(ctx, source, "fixture", recoverySpotKey, 1, 1, func() upstox.ResearchSink {
+			return recoveryResearchSink(func(upstox.DecodedEnvelope, upstox.ResearchPlan) error {
+				return ErrTickFlowRecoveryRequired
+			})
+		}, nil, time.Millisecond, 5*time.Millisecond)
+	}()
+	s.Offer(recoverySpotFrame())
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTickFlowRecoveryRequired) || s.Status()["restarts"] != uint64(0) || len(s.Demand()) != 0 {
+			t.Fatalf("unsafe retry after durable failure: %v %v", err, s.Status())
+		}
+	case <-ctx.Done():
+		t.Fatal("terminal recovery requirement did not stop supervisor")
+	}
+}
