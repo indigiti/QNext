@@ -37,7 +37,9 @@ func (t *Tracker) HealthyForCarry(instrumentID string, now time.Time) bool {
 	}
 	provider, providerOK := t.providers[instrument.Provider]
 	t.mu.RUnlock()
-	if !providerOK || instrument.Price <= 0 {
+	if !providerOK || instrument.Price <= 0 || instrument.LastEventTimeMS <= 0 ||
+		instrument.LastEventTimeMS > now.UnixMilli() || instrument.LastReceivedTimeMS > now.UnixMilli() ||
+		provider.LastReceivedTimeMS > now.UnixMilli() {
 		return false
 	}
 	if instrument.Quality == domain.QualityInvalid ||
@@ -46,8 +48,10 @@ func (t *Tracker) HealthyForCarry(instrumentID string, now time.Time) bool {
 		return false
 	}
 	instrumentAge := AgeMS(instrument.LastReceivedTimeMS, now)
+	eventAge := AgeMS(instrument.LastEventTimeMS, now)
 	providerAge := AgeMS(provider.LastReceivedTimeMS, now)
-	return instrumentAge >= 0 &&
+	return eventAge >= 0 && eventAge <= defaultCarryInstrumentFreshness.Milliseconds() &&
+		instrumentAge >= 0 &&
 		instrumentAge <= defaultCarryInstrumentFreshness.Milliseconds() &&
 		providerAge >= 0 &&
 		providerAge <= defaultCarryProviderFreshness.Milliseconds()
