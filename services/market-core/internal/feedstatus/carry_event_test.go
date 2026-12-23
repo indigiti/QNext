@@ -10,9 +10,9 @@ import (
 func TestCarryRequiresFreshExchangeEvent(t *testing.T) {
 	now := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name string
+		name  string
 		event time.Time
-		want bool
+		want  bool
 	}{
 		{"fresh", now.Add(-time.Second), true},
 		{"stale replay", now.Add(-time.Minute), false},
