@@ -102,7 +102,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	if stats := chartStore.VerifiedCanonicalOmissionStats(); stats.DurableDependencies {
 		dependencyFrom = stats.From
 	}
-	tickFlow, err := sharedResearchTickFlow(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW"))
+	tickMode, err := sharedResearchTickFlow(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW"))
 	if err != nil {
 		if options != nil {
 			_ = options.Close()
@@ -110,12 +110,16 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		_ = store.Close()
 		return err
 	}
-	if tickFlow && !canonicalEnabled {
+	tickFlow := tickMode != "0" && canonicalEnabled
+	if tickMode == "1" && !canonicalEnabled {
 		if options != nil {
 			_ = options.Close()
 		}
 		_ = store.Close()
 		return errors.New("SYN+ tick flow requires certified canonical recovery")
+	}
+	if tickMode == "auto" && !canonicalEnabled {
+		log.Printf("SYN+ tick flow held: canonical recovery unavailable")
 	}
 	// Do not append observations older than the recovered journal prefix.
 	tickStart := time.Now().UTC()
@@ -209,7 +213,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
-		status["tick_flow_requested"] = tickFlow
+		status["tick_flow_requested"] = tickMode != "0"
+		status["tick_flow_mode"] = tickMode
+		status["tick_flow_active"] = tickFlow
 		status["tick_flow"] = plus.TickFlowStatus()
 		return status
 	})
@@ -290,14 +296,15 @@ func sharedResearchModes(canonical, parallel string) (string, bool, error) {
 	}
 }
 
-// Keep tick flow opt-in until sustained live and replay certification passes.
-func sharedResearchTickFlow(value string) (bool, error) {
-	switch strings.TrimSpace(value) {
-	case "", "0":
-		return false, nil
-	case "1":
-		return true, nil
+// Managed startup requests tick flow automatically after canonical recovery.
+// Explicit 0 retains the legacy price sampling mode; 1 requires recovery.
+func sharedResearchTickFlow(value string) (string, error) {
+	switch value = strings.TrimSpace(value); value {
+	case "", "auto":
+		return "auto", nil
+	case "0", "1":
+		return value, nil
 	default:
-		return false, errors.New("QNEXT_SYN_PLUS_TICK_FLOW must be 0 or 1")
+		return "", errors.New("QNEXT_SYN_PLUS_TICK_FLOW must be auto, 0 or 1")
 	}
 }
