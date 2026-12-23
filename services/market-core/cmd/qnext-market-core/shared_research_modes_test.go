@@ -23,3 +23,23 @@ func TestSharedResearchModesDefaultAndRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedResearchTickFlow(t *testing.T) {
+	for _, tc := range []struct {
+		value     string
+		want      bool
+		wantError bool
+	}{
+		{"", false, false},
+		{"0", false, false},
+		{"1", true, false},
+		{" 1 ", true, false},
+		{"auto", false, true},
+		{"true", false, true},
+	} {
+		got, err := sharedResearchTickFlow(tc.value)
+		if got != tc.want || (err != nil) != tc.wantError {
+			t.Fatalf("tick flow %q: got %v/%v", tc.value, got, err)
+		}
+	}
+}
