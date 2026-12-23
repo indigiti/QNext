@@ -188,27 +188,44 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	}
 	clock := time.NewTicker(interval)
 	defer clock.Stop()
+	onClock := func(now time.Time) error {
+		active := r.WatchdogActive != nil && r.WatchdogActive(now)
+		if active && len(r.frames) == 0 && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
+			r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
+			r.mark("OPTION_FEED_STALE")
+			return errors.New("current expiry full option feed is stale")
+		}
+		if clocked, ok := sink.(interface {
+			AdvanceResearchClock(time.Time, bool) error
+		}); ok {
+			if err := clocked.AdvanceResearchClock(now, len(r.frames) == 0); err != nil {
+				r.mark("SINK_FAILED")
+				return err
+			}
+		}
+		return nil
+	}
 	for {
 		if r.failed.Load() {
 			return errors.New("shared research mailbox overflow; research halted")
+		}
+		// Under sustained input, give a ready tick-flow commit clock priority
+		// over the next frame. Sampling still requires an empty mailbox.
+		if r.TickFlow {
+			select {
+			case now := <-clock.C:
+				if err := onClock(now); err != nil {
+					return err
+				}
+			default:
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case now := <-clock.C:
-			active := r.WatchdogActive != nil && r.WatchdogActive(now)
-			if active && len(r.frames) == 0 && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
-				r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
-				r.mark("OPTION_FEED_STALE")
-				return errors.New("current expiry full option feed is stale")
-			}
-			if clocked, ok := sink.(interface {
-				AdvanceResearchClock(time.Time, bool) error
-			}); ok {
-				if err := clocked.AdvanceResearchClock(now, len(r.frames) == 0); err != nil {
-					r.mark("SINK_FAILED")
-					return err
-				}
+			if err := onClock(now); err != nil {
+				return err
 			}
 		case frame := <-r.frames:
 			if r.failed.Load() {
