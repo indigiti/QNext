@@ -162,3 +162,58 @@ func TestSharedResearchStaleFullOptionsReleaseOnlyResearchDemand(t *testing.T) {
 		t.Fatal("stale option watchdog did not fire")
 	}
 }
+
+func TestTickFlowMailboxIgnoresUnrelatedProductionFrames(t *testing.T) {
+	w := NewSharedLiveResearch()
+	w.TickFlow = true
+	w.UnderlyingKey = recoverySpotKey
+	demand := map[string]upstox.SubscriptionMode{"selected-option": ""}
+	w.demand.Store(&demand)
+	unrelated := upstox.DecodedEnvelope{
+		Feeds: map[string]upstox.Feed{"unrelated": {LTPC: &upstox.LTPC{LTP: 100}}},
+	}
+	for i := 0; i < cap(w.frames)*2; i++ {
+		w.Offer(unrelated)
+	}
+	if len(w.frames) != 0 || w.failed.Load() || w.drops.Load() != 0 {
+		t.Fatal("unrelated traffic consumed tick-flow mailbox")
+	}
+	w.Offer(recoverySpotFrame())
+	w.Offer(upstox.DecodedEnvelope{
+		Feeds: map[string]upstox.Feed{"selected-option": {LTPC: &upstox.LTPC{LTP: 100}}},
+	})
+	if len(w.frames) != 2 {
+		t.Fatal("selected option or underlying frame was lost")
+	}
+	w.TickFlow = false
+	w.Offer(unrelated)
+	if len(w.frames) != 3 {
+		t.Fatal("legacy frame delivery semantics changed")
+	}
+}
+
+func TestSharedResearchSupervisorStopsForCanonicalReplay(t *testing.T) {
+	s := NewSharedResearchSupervisor(func(w *SharedLiveResearch) { w.UnderlyingKey = recoverySpotKey })
+	source := recoveryContractSource(func(context.Context, string, string) ([]upstox.OptionContract, error) {
+		return recoveryContracts(), nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.run(ctx, source, "fixture", recoverySpotKey, 1, 1, func() upstox.ResearchSink {
+			return recoveryResearchSink(func(upstox.DecodedEnvelope, upstox.ResearchPlan) error {
+				return ErrTickFlowRecoveryRequired
+			})
+		}, nil, time.Millisecond, 5*time.Millisecond)
+	}()
+	s.Offer(recoverySpotFrame())
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTickFlowRecoveryRequired) || s.Status()["restarts"] != uint64(0) || len(s.Demand()) != 0 {
+			t.Fatalf("unsafe retry after durable failure: %v %v", err, s.Status())
+		}
+	case <-ctx.Done():
+		t.Fatal("terminal recovery requirement did not stop supervisor")
+	}
+}

@@ -679,10 +679,12 @@ func main() {
 		log.Printf("QNEXT_MARKET_CONFIG is not set; workspace catalog and HTTP/history/stream services are running without live provider ingestion")
 	}
 
+	var replayRestart bool
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
 		log.Printf("qnext-market-core fatal runtime error: %v", err)
+		replayRestart = errors.Is(err, research.ErrTickFlowRestartRequired)
 		stop()
 	}
 
@@ -693,6 +695,10 @@ func main() {
 	}
 	if err := closeHistoryWritersUntilDrained(10*time.Second, history.CloseAsyncWriters); err != nil {
 		log.Printf("history shutdown flush error: %v", err)
+	}
+	if replayRestart {
+		// systemd Restart=on-failure starts a fresh canonical replay.
+		os.Exit(1)
 	}
 }
 
@@ -835,7 +841,14 @@ func runMarket(
 	feedTracker *feedstatus.Tracker,
 	gapRecoveryTracker *upstox.GapRecoveryTracker,
 	shadowHandlers ...*stream.WebSocketHandler,
-) error {
+) (runErr error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer func() {
+		if cause := context.Cause(ctx); errors.Is(cause, research.ErrTickFlowRestartRequired) {
+			runErr = cause
+		}
+	}()
 	engine := candle.New("candle-v2-session-aligned")
 	var canonicalPipeline *pipeline.Pipeline
 	var err error
@@ -1021,7 +1034,7 @@ func runMarket(
 		if len(shadowHandlers) != 1 || shadowHandlers[0] == nil {
 			return errors.New("shared Upstox requires the existing stream handler")
 		}
-		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker, store, poolPolicy); err != nil {
+		if err := attachSharedResearch(ctx, wire, subscriptions, config, accessToken, shadowHandlers[0], feedTracker, store, poolPolicy, cancel); err != nil {
 			return err
 		}
 	}

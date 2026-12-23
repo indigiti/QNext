@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -130,5 +131,36 @@ func TestTickFlowResetCommitsAcceptedPrefix(t *testing.T) {
 	bars, err := ReadSynPlusDay(root, "QNEXT:NIFTY-SYN+", at.Add(time.Second))
 	if err != nil || len(bars) != 1 || bars[0].Value != 25010 {
 		t.Fatalf("accepted prefix lost at reset: %+v %v", bars, err)
+	}
+}
+
+func TestTickFlowPublicationFailureRequestsReplayRestart(t *testing.T) {
+	collector, err := NewSynPlusCollector(t.TempDir(), SynPlusConfig{
+		InstrumentID:           "QNEXT:NIFTY-SYN+",
+		Version:                "fixture",
+		MinimumValidCandidates: 1,
+		TickFlow:               true,
+		OnSnapshotChecked: func(SynPlusSnapshot) error {
+			return errors.New("fixture publication failure")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	at := time.Date(2026, 9, 28, 4, 0, 0, 0, time.UTC)
+	plan := testPlan()
+	addContractPair(&plan, "p", 25000, plan.CurrentExpiry)
+	hub := NewResearchStateHub(collector)
+	if err := hub.Observe(testEnvelope(at, 25010, 110, 100), plan); err != nil {
+		t.Fatal(err)
+	}
+	err = hub.AdvanceResearchClock(at.Add(25*time.Millisecond), false)
+	if !errors.Is(err, ErrTickFlowRecoveryRequired) || !errors.Is(err, ErrTickFlowRestartRequired) {
+		t.Fatalf("publication failure did not request replay restart: %v", err)
+	}
+	collector.ResetLiveState()
+	if err := hub.AdvanceResearchClock(at.Add(time.Second), false); !errors.Is(err, ErrTickFlowRestartRequired) {
+		t.Fatalf("reset unexpectedly cleared durable failure: %v", err)
 	}
 }

@@ -20,7 +20,7 @@ import (
 // attachSharedResearch owns SYN+ in shared transport mode. The standalone
 // collector is retained for legacy transport and maintenance commands. The
 // existing price, history and live volume reconciliation contracts are reused.
-func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store, poolPolicy upstox.PoolPolicy) error {
+func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscriptions *upstox.SubscriptionState, config marketconfig.Config, token string, handler *stream.WebSocketHandler, tracker *feedstatus.Tracker, chartStore *history.Store, poolPolicy upstox.PoolPolicy, requestReplayRestart func(error)) error {
 	target := strings.ToUpper(strings.TrimSpace(env("QNEXT_DATA_COLLECTOR_MARKET", "NIFTY")))
 	var market marketconfig.MarketConfig
 	found := false
@@ -102,7 +102,14 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	if stats := chartStore.VerifiedCanonicalOmissionStats(); stats.DurableDependencies {
 		dependencyFrom = stats.From
 	}
-	tickFlow := strings.TrimSpace(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW")) == "1"
+	tickFlow, err := sharedResearchTickFlow(os.Getenv("QNEXT_SYN_PLUS_TICK_FLOW"))
+	if err != nil {
+		if options != nil {
+			_ = options.Close()
+		}
+		_ = store.Close()
+		return err
+	}
 	if tickFlow && !canonicalEnabled {
 		if options != nil {
 			_ = options.Close()
@@ -202,6 +209,7 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 		status["canonical_pipeline_requested"] = canonicalMode
 		status["canonical_pipeline_active"] = canonicalEnabled
 		status["compact_journal_from_utc"] = compactJournalFrom
+		status["tick_flow_requested"] = tickFlow
 		status["tick_flow"] = plus.TickFlowStatus()
 		return status
 	})
@@ -211,6 +219,13 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 	wire.DemandUpdates = worker.Updates()
 	wire.OnEnvelope = worker.Offer
 	go func() {
+		var restartErr error
+		// Release the research journal before signalling the process owner.
+		defer func() {
+			if restartErr != nil && requestReplayRestart != nil {
+				requestReplayRestart(restartErr)
+			}
+		}()
 		defer store.Close()
 		if optionalLane != nil {
 			defer optionalLane.Close()
@@ -238,6 +253,9 @@ func attachSharedResearch(ctx context.Context, wire *upstox.WireClient, subscrip
 			log.Printf("shared SYN+ research recovering: %v", err)
 		}); err != nil && ctx.Err() == nil {
 			log.Printf("shared SYN+ supervisor stopped: %v", err)
+			if errors.Is(err, research.ErrTickFlowRestartRequired) {
+				restartErr = err
+			}
 		}
 	}()
 	log.Printf("shared Upstox transport enabled for %s; SYN+ uses existing market feed", market.Symbol)
@@ -269,5 +287,17 @@ func sharedResearchModes(canonical, parallel string) (string, bool, error) {
 		return canonical, false, nil
 	default:
 		return "", false, errors.New("QNEXT_RESEARCH_PARALLEL_WRITES must be 0 or 1")
+	}
+}
+
+// Keep tick flow opt-in until sustained live and replay certification passes.
+func sharedResearchTickFlow(value string) (bool, error) {
+	switch strings.TrimSpace(value) {
+	case "", "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, errors.New("QNEXT_SYN_PLUS_TICK_FLOW must be 0 or 1")
 	}
 }

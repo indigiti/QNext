@@ -80,6 +80,11 @@ func (s *SharedResearchSupervisor) run(ctx context.Context, source upstox.Option
 		if onError != nil {
 			onError(err)
 		}
+		// A failed durable prefix cannot be repaired by rotating a mailbox.
+		// Stop retrying until the owner performs canonical replay.
+		if errors.Is(err, ErrTickFlowRecoveryRequired) {
+			return err
+		}
 		if time.Since(started) >= 2*time.Minute {
 			backoff = minBackoff
 		}
