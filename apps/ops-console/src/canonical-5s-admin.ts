@@ -31,6 +31,8 @@ type ProviderSnapshot = {
 
 type InstrumentSnapshot = {
   provider?: string;
+  price?: number;
+  last_event_time_ms?: number;
   last_received_time_ms?: number;
   quality?: string;
 };
@@ -49,7 +51,8 @@ type FeedStatus = {
 
 function ageMS(at?: number): number | null {
   if (!at || at <= 0) return null;
-  return Math.max(0, Date.now() - at);
+  const age = Date.now() - at;
+  return age < 0 ? null : age;
 }
 
 function duration(ms: number | null): string {
@@ -79,7 +82,7 @@ function stateOK(state?: IntegrityState): boolean {
 function carryEligible(feed: FeedStatus, instrumentID: string): boolean {
   const telemetry = feed.telemetry;
   const instrument = telemetry?.instruments?.[instrumentID];
-  if (!instrument?.provider) return false;
+  if (!instrument?.provider || !(Number(instrument.price) > 0)) return false;
   const provider = telemetry?.providers?.[instrument.provider];
   const instrumentAge = ageMS(instrument.last_received_time_ms);
   const providerAge = ageMS(provider?.last_received_time_ms);
@@ -104,7 +107,7 @@ function ensurePanel(): HTMLDivElement | null {
     <div class="line" style="margin-top: 14px; margin-bottom: 8px;">
       <div>
         <strong>Canonical 5s integrity</strong>
-        <div class="muted">Independent finalization clock · health-qualified carry · read-only</div>
+        <div class="muted">Independent finalization clock · process-lifetime integrity counters · read-only</div>
       </div>
       <span id="canonical-5s-health" class="badge">CHECKING</span>
     </div>
@@ -126,11 +129,11 @@ function instrumentCard(feed: FeedStatus, instrumentID: string, label: string, s
   const instrumentAge = ageMS(instrument?.last_received_time_ms);
   const providerAge = ageMS(provider?.last_received_time_ms);
   const carry = carryEligible(feed, instrumentID);
-  const state = entry?.state ?? 'MISSING';
+  const state = entry?.state ?? 'NO EVIDENCE';
 
   return `
     <div class="feed-provider-card">
-      <div class="line"><strong>${escapeHTML(label)}</strong>${badge(stateOK(state), state)}</div>
+      <div class="line"><strong>${escapeHTML(label)}</strong>${badge(stateOK(entry?.state), state)}</div>
       <div class="feed-kv"><span>Instrument</span><strong>${escapeHTML(instrumentID)}</strong></div>
       <div class="feed-kv"><span>Last 5s close age</span><strong>${duration(ageMS(entry?.close_time_ms))}</strong></div>
       <div class="feed-kv"><span>Provider packet age</span><strong>${duration(providerAge)}</strong></div>
@@ -158,10 +161,12 @@ function render(feed: FeedStatus): void {
 
   const counts = subminute.integrity?.counts ?? {};
   const latest = Object.values(subminute.integrity?.latest ?? {});
-  const latestHealthy = latest.length === 0 || latest.every((entry) => stateOK(entry.state));
+  const latestHealthy = latest.length > 0 && latest.every((entry) => stateOK(entry.state));
   const missing = counts.MISSING ?? 0;
   const degraded = counts.DEGRADED ?? 0;
-  const ok = latestHealthy && subminute.clock_advance_calls !== 0;
+  const expectedIDs = [feed.nifty_instrument_id, feed.synthetic_instrument_id].filter((id): id is string => Boolean(id));
+  const expectedEvidence = expectedIDs.every((id) => stateOK(subminute.integrity?.latest?.[id]?.state));
+  const ok = latestHealthy && expectedEvidence && missing === 0 && degraded === 0 && (subminute.clock_advance_calls ?? 0) > 0;
 
   if (health) {
     health.className = `badge ${ok ? 'good' : 'bad'}`;

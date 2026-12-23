@@ -161,7 +161,11 @@ func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 		return nil, nil
 	}
 
-	p.lastTicks[tick.InstrumentID] = tick
+	// A delayed observation must not rewind the clock's health or gap cursor.
+	previous, hadPrevious := p.lastTicks[tick.InstrumentID]
+	if !hadPrevious || !tick.EventTime.Before(previous.EventTime) {
+		p.lastTicks[tick.InstrumentID] = tick
+	}
 	var updates []domain.Bar
 	var fiveSecondUpdates []domain.Bar
 
@@ -186,6 +190,12 @@ func (p *Pipeline) ApplyTick(tick domain.Tick) ([]domain.Bar, error) {
 			p.observeFinal(bar)
 			updates = append(updates, bar)
 		}
+	}
+
+	// Record skipped closed buckets even if the next real tick arrives before
+	// the clock observes the outage. The newly forming bucket is excluded.
+	if p.hasCanonical5s && hadPrevious && tick.EventTime.After(previous.EventTime) {
+		p.observeMissingSince(tick.InstrumentID, previous, tick.EventTime)
 	}
 
 	derivedUpdates, err := p.applyFiveSecondUpdates(fiveSecondUpdates)
