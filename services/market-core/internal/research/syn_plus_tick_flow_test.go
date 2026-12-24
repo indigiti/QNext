@@ -2,7 +2,9 @@ package research
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -162,5 +164,34 @@ func TestTickFlowPublicationFailureRequestsReplayRestart(t *testing.T) {
 	collector.ResetLiveState()
 	if err := hub.AdvanceResearchClock(at.Add(time.Second), false); !errors.Is(err, ErrTickFlowRestartRequired) {
 		t.Fatalf("reset unexpectedly cleared durable failure: %v", err)
+	}
+}
+
+func TestCompactTickJournalPreservesAllSnapshotFields(t *testing.T) {
+	for _, counts := range [][2]int{{0, 0}, {2, 0}, {0, 3}, {2, 3}} {
+		want := SynPlusSnapshot{
+			Schema: SynPlusSnapshotSchema, InstrumentID: "QNEXT:NIFTY-SYN+",
+			Version: "fixture", SnapshotAtMS: 1798084314685, TickOrdinal: 2,
+			SourceCurrentTSMS: 1798084314685, Expiry: "2026-12-29",
+			ATM: 25400, Spot: 25424.75, Value: 25444.42220779221,
+			BasisToSpot: 19.67220779220952, Quality: "GOOD", ValidCandidates: 34,
+			RejectedCandidates: 7, MicropriceLegs: 68, MidLegs: counts[0],
+			LTPLegs: counts[1], MedianAbsoluteDeviation: 0.6643538445714512,
+		}
+		full, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compact, err := json.Marshal(compactTickJournalRecord{SynPlusSnapshot: want, MidLegs: want.MidLegs, LTPLegs: want.LTPLegs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got SynPlusSnapshot
+		if err := json.Unmarshal(compact, &got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("journal round trip changed snapshot: %+v %v", got, err)
+		}
+		if len(compact) > len(full) || (counts == [2]int{} && len(compact) >= len(full)) {
+			t.Fatalf("journal did not compact: %d vs %d", len(compact), len(full))
+		}
 	}
 }
