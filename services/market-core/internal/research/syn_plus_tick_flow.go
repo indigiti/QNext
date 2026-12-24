@@ -156,6 +156,14 @@ func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
 	return nil
 }
 
+// Omit zero-valued pricing counters on disk only. Existing JSON readers
+// restore omitted integer fields to zero; the live snapshot remains intact.
+type compactTickJournalRecord struct {
+	SynPlusSnapshot
+	MidLegs int `json:"mid_legs,omitempty"`
+	LTPLegs int `json:"ltp_legs,omitempty"`
+}
+
 func (c *SynPlusCollector) flushTickFlow() error {
 	if c.tickFailure != nil {
 		return c.tickFailure
@@ -168,7 +176,7 @@ func (c *SynPlusCollector) flushTickFlow() error {
 	defer releaseResearchBuffer(buffer)
 	encoder := json.NewEncoder(buffer)
 	for _, snapshot := range c.tickPending {
-		if err := encoder.Encode(snapshot); err != nil {
+		if err := encoder.Encode(compactTickJournalRecord{SynPlusSnapshot: snapshot, MidLegs: snapshot.MidLegs, LTPLegs: snapshot.LTPLegs}); err != nil {
 			c.tickFailure = errors.Join(ErrTickFlowRecoveryRequired, err)
 			return c.tickFailure
 		}
