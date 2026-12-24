@@ -217,3 +217,37 @@ func TestSharedResearchSupervisorStopsForCanonicalReplay(t *testing.T) {
 		t.Fatal("terminal recovery requirement did not stop supervisor")
 	}
 }
+
+func TestTickFlowPrefetchesContractsBeforeOpeningSpot(t *testing.T) {
+	w := NewSharedLiveResearch()
+	w.TickFlow = true
+	w.UnderlyingKey = recoverySpotKey
+	open := time.Now().Add(time.Minute)
+	w.WatchdogActive = func(at time.Time) bool { return !at.Before(open) }
+	var calls atomic.Int32
+	var observations atomic.Int32
+	source := recoveryContractSource(func(context.Context, string, string) ([]upstox.OptionContract, error) {
+		calls.Add(1)
+		return recoveryContracts(), nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- w.Run(ctx, source, "fixture", recoverySpotKey, 1, 1, recoveryResearchSink(func(upstox.DecodedEnvelope, upstox.ResearchPlan) error {
+			observations.Add(1)
+			return nil
+		}))
+	}()
+	awaitResearchState(t, func() bool { return w.restStatus.Load() == 200 })
+	if len(w.Demand()) != 0 || observations.Load() != 0 {
+		t.Fatal("contract prefetch created synthetic observations or demand without spot")
+	}
+	w.Offer(recoverySpotFrame())
+	awaitResearchState(t, func() bool { return observations.Load() > 0 && len(w.Demand()) == 4 })
+	if calls.Load() != 1 {
+		t.Fatal("opening spot repeated prefetched contract lookup")
+	}
+	cancel()
+	<-done
+}
