@@ -188,8 +188,61 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 	}
 	clock := time.NewTicker(interval)
 	defer clock.Stop()
+	rollDay := func(now time.Time) {
+		currentDay := now.In(time.FixedZone("IST", 19800)).Format("2006-01-02")
+		if currentDay != day {
+			contracts = nil
+			plan = upstox.ResearchPlan{}
+			r.setPlan(plan)
+			day = currentDay
+			spot = 0
+			lastFullAt, lastSpotAt = time.Time{}, time.Time{}
+			// Keep a provider-directed cooldown across the date boundary.
+			if !now.Before(nextAttempt) {
+				nextAttempt = time.Time{}
+				r.retryAt.Store(0)
+			}
+		}
+	}
+	fetchContracts := func() bool {
+		r.mark("FETCHING_CONTRACTS")
+		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var err error
+		contracts, err = source.Contracts(requestCtx, token, underlying)
+		cancel()
+		if err != nil || len(contracts) == 0 {
+			status := upstox.ProviderHTTPStatus(err)
+			r.restStatus.Store(int64(status))
+			switch status {
+			case http.StatusTooManyRequests:
+				r.mark("CONTRACT_RATE_LIMITED")
+			case http.StatusUnauthorized, http.StatusForbidden:
+				r.mark("CONTRACT_ACCESS_BLOCKED")
+			default:
+				r.mark("CONTRACT_LOOKUP_FAILED")
+			}
+			failures++
+			contracts = nil
+			delay := 15 * time.Second * time.Duration(1<<min(failures-1, 4))
+			nextAttempt = time.Now().Add(upstox.ProviderRetryDelay(err, delay))
+			r.retryAt.Store(nextAttempt.UnixMilli())
+			return false
+		}
+		failures = 0
+		r.restStatus.Store(http.StatusOK)
+		r.retryAt.Store(0)
+		return true
+	}
 	onClock := func(now time.Time) error {
 		active := r.WatchdogActive != nil && r.WatchdogActive(now)
+		// Warm contract discovery shortly before the session without waiting
+		// for the opening spot tick. No new subscriptions or prices are made.
+		if r.TickFlow && r.WatchdogActive != nil && !active && r.WatchdogActive(now.Add(2*time.Minute)) {
+			rollDay(now)
+			if len(contracts) == 0 && !now.Before(nextAttempt) && len(r.frames) == 0 {
+				fetchContracts()
+			}
+		}
 		if active && len(r.frames) == 0 && plan.CurrentExpiry != "" && !marketcalendar.IndexExpiryClosed(now, plan.CurrentExpiry) &&
 			r.OptionTimeout > 0 && !lastFullAt.IsZero() && now.Sub(lastFullAt) >= r.OptionTimeout {
 			r.mark("OPTION_FEED_STALE")
@@ -232,20 +285,7 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 				return errors.New("shared research mailbox overflow; research halted")
 			}
 			now := time.Now().UTC()
-			currentDay := now.In(time.FixedZone("IST", 19800)).Format("2006-01-02")
-			if currentDay != day {
-				contracts = nil
-				plan = upstox.ResearchPlan{}
-				r.setPlan(plan)
-				day = currentDay
-				spot = 0
-				lastFullAt, lastSpotAt = time.Time{}, time.Time{}
-				// Keep a provider-directed cooldown across the date boundary.
-				if !now.Before(nextAttempt) {
-					nextAttempt = time.Time{}
-					r.retryAt.Store(0)
-				}
-			}
+			rollDay(now)
 			feed, spotPresent := frame.Feeds[underlying]
 			if spotPresent && feed.LTPC != nil && feed.LTPC.LTP > 0 {
 				spot = feed.LTPC.LTP
@@ -287,33 +327,8 @@ func (r *SharedLiveResearch) Run(ctx context.Context, source upstox.OptionContra
 			if spot <= 0 || now.Before(nextAttempt) {
 				continue
 			}
-			if len(contracts) == 0 {
-				r.mark("FETCHING_CONTRACTS")
-				requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				var err error
-				contracts, err = source.Contracts(requestCtx, token, underlying)
-				cancel()
-				if err != nil || len(contracts) == 0 {
-					status := upstox.ProviderHTTPStatus(err)
-					r.restStatus.Store(int64(status))
-					switch status {
-					case http.StatusTooManyRequests:
-						r.mark("CONTRACT_RATE_LIMITED")
-					case http.StatusUnauthorized, http.StatusForbidden:
-						r.mark("CONTRACT_ACCESS_BLOCKED")
-					default:
-						r.mark("CONTRACT_LOOKUP_FAILED")
-					}
-					failures++
-					contracts = nil
-					delay := 15 * time.Second * time.Duration(1<<min(failures-1, 4))
-					nextAttempt = time.Now().Add(upstox.ProviderRetryDelay(err, delay))
-					r.retryAt.Store(nextAttempt.UnixMilli())
-					continue
-				}
-				failures = 0
-				r.restStatus.Store(http.StatusOK)
-				r.retryAt.Store(0)
+			if len(contracts) == 0 && !fetchContracts() {
+				continue
 			}
 			if plan.CurrentExpiry != "" {
 				if !spotPresent {
