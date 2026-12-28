@@ -20,7 +20,7 @@ describe('Vela 0.11.2 / chart stack upgrade safety', () => {
     expect(workspaceSource).toContain(
       "'actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'",
     );
-    expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
+    expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'layout', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
     expect(workspaceSource).toContain('installVelaPanHistory(workspace)');
     expect(workspaceSource).toContain("persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2'");
     expect(workspaceSource).toContain("get('chartRecovery') === '1'");
