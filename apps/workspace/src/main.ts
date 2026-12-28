@@ -235,7 +235,7 @@ async function bootstrapVela(timeframes: string[]) {
   registerWidgetAction({id:'qnext.symbol.search',target:'topbar',label:'Symbol Search',icon:'qnext-symbol-search',iconOnly:true,align:'left',order:0,run:search.open});
   window.addEventListener('pagehide',search.dispose,{once:true});
   workspace = new VelaWorkspace('#app', {
-    layout: false,
+    layout: indicatorLabMode ? false : '1',
     symbol: runtime.symbol ?? 'NSE:NIFTY',
     timeframe: resolveInitialTimeframe(timeframes),
     bars: VELA_INITIAL_HISTORY,
@@ -273,7 +273,7 @@ async function bootstrapVela(timeframes: string[]) {
     indicators: loadCustomIndicators,
     persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',
     topbar: {
-      left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo'] : ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
+      left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo'] : ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'layout', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
       // Zoom action sits immediately before the Data Window / Object Tree buttons.
       right: indicatorLabMode ? ['qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'] : ['actions', 'alerts', 'qnext.alerts.toggle', 'qnext.screen-awake.toggle', 'qnext.zoom.open', 'panels', 'screenshot', 'fullscreen'],
     },
