@@ -13,7 +13,12 @@ describe('public chart toolbar integration', () => {
   });
 
   it('keeps the standard Vela timeframe and candle-style entry points', () => {
-    expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
+    expect(workspaceSource).toContain("'symbol', 'timeframes', 'style', 'layout', 'indicators', 'qnext.indicator.templates', 'undo-redo'");
+  });
+
+  it('enables native layouts only in the production workspace', () => {
+    expect(workspaceSource).toContain("layout: indicatorLabMode ? false : '1'");
+    expect(workspaceSource).toContain("left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo']");
   });
 
   it('registers the template action before creating Vela and includes its stylesheet', () => {
