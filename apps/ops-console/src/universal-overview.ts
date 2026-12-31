@@ -14,8 +14,8 @@ export function universalOverviewMarkup(): string {
     </div>
     <div class="overview-workspace">
       <section class="overview-market"><header class="universal-head"><h3>Market activity</h3><button class="secondary" data-flow-route="symbols">All symbols</button></header>
-      <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Instrument</th><th>Provider</th><th>Quality</th><th>Last event</th></tr></thead><tbody id="universal-market-activity"></tbody></table></div>
-      <p class="universal-note">Enabled core markets and configured direct feeds; missing observations remain visible.</p></section>
+      <div class="universal-table-wrap"><table class="universal-table"><thead><tr><th>Instrument</th><th>Provider</th><th>Last quality</th><th>Session / freshness</th><th>Last event (IST)</th></tr></thead><tbody id="universal-market-activity"></tbody></table></div>
+      <p class="universal-note">Last observed quality is not current feed health. Session evidence is scoped to the reported cash phase.</p></section>
       <section class="overview-operations"><h3>Operational controls</h3>
     <div class="universal-workflow" aria-label="System ownership">
       <span>Providers</span><span aria-hidden="true">→</span><span>Go Market Core</span><span aria-hidden="true">→</span><span>Canonical candles</span><span aria-hidden="true">→</span><span>Storage / Vela</span>
@@ -29,16 +29,40 @@ export function universalOverviewMarkup(): string {
       <button type="button" data-flow-route="routing"><strong>Provider routing</strong><small>Credentials and configuration</small></button>
     </div>
     </section></div>
+    <section class="universal-runtime" aria-label="Runtime and storage evidence">
+      <div><small>Readiness / health</small><strong id="universal-readiness">—</strong></div>
+      <div><small>Market Core RSS</small><strong id="universal-rss">—</strong></div>
+      <div><small>CPU time (cumulative)</small><strong id="universal-cpu">—</strong></div>
+      <div><small>History cache</small><strong id="universal-cache">—</strong></div>
+      <div><small>Canonical dependencies</small><strong id="universal-dependency">—</strong></div>
+      <div><small>WebSocket write P95</small><strong id="universal-wss">—</strong></div>
+      <div><small>Persistence errors</small><strong id="universal-write-errors">—</strong></div>
+    </section>
     <p class="universal-note" id="universal-overview-evidence">Awaiting current telemetry. Unknown values are not zero.</p>
   </section>`;
 }
 
-export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsStatus | undefined, statusAt: number, now: number, catalog?: readonly { instrument_id: string }[]): void {
+export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsStatus | undefined, statusAt: number, now: number, catalog?: readonly { instrument_id: string }[], feedAt?: number): void {
   const set = (id: string, value: string) => {
     const el = document.getElementById(id);
     if (el && el.textContent !== value) el.textContent = value;
   };
-  const freshStatus = status && now - statusAt <= 90000 ? status : undefined;
+  const freshStatus = status && statusAt > 0 && now - statusAt <= 90000 && statusAt <= now + 5000 ? status : undefined;
+  const runtime = feed?.telemetry?.runtime;
+  const numeric = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const probe = (ok: boolean | undefined) => ok === true ? 'PASS' : ok === false ? 'FAIL' : 'Unknown';
+  set('universal-readiness', probe(freshStatus?.marketCore?.ready?.ok) + ' / ' + probe(freshStatus?.marketCore?.health?.ok));
+  const process = runtime?.process;
+  const processFresh = numeric(process?.at_ms) && process!.at_ms! > 0 && now - process!.at_ms! <= 30000 && process!.at_ms! <= now + 5000;
+  set('universal-rss', processFresh && numeric(process?.rss_bytes) ? (process.rss_bytes / 1048576).toFixed(1) + ' MiB' : '—');
+  set('universal-cpu', processFresh && numeric(process?.cpu_time_us) ? (process.cpu_time_us / 1000000).toFixed(1) + ' s' : '—');
+  const cache = runtime?.history?.cache;
+  set('universal-cache', numeric(cache?.bars) && numeric(cache?.max_bars) && cache.max_bars > 0 ? cache.bars + ' / ' + cache.max_bars : '—');
+  const storage = feed?.storage_runtime;
+  set('universal-dependency', storage?.dependency_active === true ? 'Active' : storage?.dependency_requested === true ? 'Held' : storage?.dependency_active === false ? 'Off' : '—');
+  const latency = runtime?.broker?.ws_write_latency;
+  set('universal-wss', numeric(latency?.samples) && latency.samples > 0 && numeric(latency.p95_us) ? latency.p95_us + ' µs' : '—');
+  set('universal-write-errors', String(runtime?.history?.persistence?.errors ?? '—'));
   const exchanges = new Set((feed?.markets ?? []).map(m => m.exchange).filter(Boolean));
   for (const direct of feed?.direct_feeds?.feeds ?? []) {
     if (direct.spec.enabled && direct.exchange) exchanges.add(direct.exchange);
@@ -75,9 +99,14 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
       const tick=feed?.telemetry?.instruments?.[id];
       const syn=feed?.telemetry?.synthetics?.[id];
       const at=tick?.last_event_time_ms ?? syn?.snapshot_at_ms;
+      const phase = feed?.telemetry?.system_flow?.market_session;
+      const indian = /^(NSE|BSE|QNEXT):/.test(id);
+      const validAt = numeric(at) && at > 0 && at <= now + 5000;
+      const session = indian && phase?.cash_phase === 'OUTSIDE_SESSION' ? 'Cash session closed' : indian && phase?.cash_phase ? 'Cash: ' + phase.cash_phase : 'Session unverified';
+      const freshness = !numeric(at) || at === 0 ? 'No observation' : !validAt ? 'Invalid timestamp' : now-at > 15000 ? 'Old observation' : 'Recent observation';
       const direct = directByID.get(id);
       return [id,tick?.provider ?? direct?.provider ?? '—',direct?.active === false ? 'UNAVAILABLE' : tick?.quality ?? syn?.quality ?? '—',
-        at && Number.isFinite(at) ? new Date(at).toLocaleString() : '—'];
+        session + ' · ' + freshness, validAt ? new Date(at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata'}) : '—'];
     });
     const rows = body.children;
     const sameShape = values.length > 0
@@ -101,7 +130,7 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
         for (const value of valuesRow) {
           const td = document.createElement('td');
           td.textContent = value;
-          if (!values.length) td.colSpan = 4;
+          if (!values.length) td.colSpan = 5;
           tr.append(td);
         }
         fragment.append(tr);
@@ -109,5 +138,5 @@ export function renderUniversalOverview(feed: FlowFeed | undefined, status: OpsS
       body.replaceChildren(fragment);
     }
   }
-  set('universal-overview-evidence', feed ? 'Feed sample available · inspect each instrument’s session and adapter evidence separately.' : 'Feed telemetry unavailable. Unknown values are not zero.');
+  set('universal-overview-evidence', feed ? 'Feed sample ' + (numeric(feedAt) && feedAt > 0 && feedAt <= now + 5000 ? Math.max(0, Math.floor((now-feedAt)/1000)) + 's ago' : 'age unknown') + ' · inspect each instrument’s session and adapter evidence separately.' : 'Feed telemetry unavailable. Unknown values are not zero.');
 }

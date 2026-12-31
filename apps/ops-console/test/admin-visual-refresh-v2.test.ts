@@ -19,11 +19,14 @@ describe('QNeXT single operations overview', () => {
     expect(flow).toContain('universalOverviewMarkup()');
   });
   it('uses runtime evidence and distinguishes unknown values from zero', () => {
-    expect(flow).toContain('renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog)');
+    expect(flow).toContain('renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog, lastFeed)');
     expect(overview).toContain('feed?.markets');
     expect(overview).toContain('freshStatus?.service.state');
     expect(overview).toContain('Unknown values are not zero');
     expect(overview).not.toContain('Math.random');
+    expect(overview).toContain('statusAt <= now + 5000');
+    expect(overview).toContain('feedAt <= now + 5000');
+    expect(overview).toContain('universal-readiness');
     expect(flow).toContain('flow-cert-summary');
   });
   it('preserves authenticated APIs, navigation and in-place status updates', () => {

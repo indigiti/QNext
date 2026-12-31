@@ -23,7 +23,9 @@ body.ops-shell-ready .universal-directory[hidden] { display:none!important; }
 .universal-workflow { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; padding:12px; background:var(--uc-inset); border:1px solid var(--uc-line); border-radius:8px; font-size:12px; }
 .universal-workflow span:nth-child(even) { color:var(--uc-accent); }
 .universal-quick { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.universal-quick button { display:grid; text-align:left; gap:6px; padding:12px; min-width:0; white-space:normal; }
+body.ops-shell-ready .universal-quick button { display:grid; text-align:left; gap:4px; padding:9px; min-width:0; white-space:normal; background:var(--uc-surface); color:var(--uc-text); border:1px solid var(--uc-line); border-radius:8px; }
+body.ops-shell-ready .universal-quick button:hover { border-color:var(--uc-accent); }
+body.ops-shell-ready .universal-quick button:focus-visible { outline:2px solid var(--uc-accent); outline-offset:2px; }
 .universal-quick small { font-size:11px; font-weight:400; color:var(--uc-muted); }
 .universal-note { margin:0; }
 .universal-tabs,.universal-filters,.universal-pagination { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -75,10 +77,15 @@ body.ops-shell-ready .directory-layout:has(.directory-tools[hidden]) { grid-temp
 .directory-tools .universal-filters label { flex-basis:140px; }
 .directory-tools select[multiple] { min-height:110px; }
 .universal-table { min-width:480px; }
+.overview-market .universal-table { min-width:600px; }
+.universal-runtime { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:8px; }
+.universal-runtime > div { min-width:0; display:grid; gap:4px; padding:9px; border:1px solid var(--uc-line); background:var(--uc-inset); border-radius:8px; }
+.universal-runtime small { color:var(--uc-muted); }
+.universal-runtime strong { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .universal-table th,.universal-table td { padding:8px 10px; }
 .universal-table tbody tr:hover { background:var(--uc-inset); }
 .overview-operations .universal-workflow { justify-content:flex-start; padding:8px; }
-.overview-operations .universal-quick button { padding:9px; }
+
 body.ops-shell-ready #ops-dashboard-card .flow-heading { margin-top:4px; }
 body.ops-shell-ready #ops-dashboard-card .flow-heading h2 { font-size:1.1rem; }
 body.ops-shell-ready #ops-dashboard-card > .flow-toolbar { grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); }

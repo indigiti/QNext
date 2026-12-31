@@ -1986,8 +1986,8 @@ body.ops-shell-ready .storage-advanced { margin: .65rem 0; padding: .65rem; bord
 body.ops-shell-ready .storage-advanced > summary { cursor: pointer; font-weight: 600; }
 body.ops-shell-ready .storage-advanced > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 /* Task-first Admin: one navigation and compact shared page controls. */
-body.ops-shell-ready .ops-nav { gap: .35rem; }
-body.ops-shell-ready .ops-nav-group { margin: 0; gap: .1rem; }
+body.ops-shell-ready .ops-nav { gap: .35rem; align-content: start; grid-auto-rows: max-content; }
+body.ops-shell-ready .ops-nav-group { margin: 0; gap: .1rem; align-content: start; grid-auto-rows: max-content; }
 body.ops-shell-ready button.ops-nav-item { min-height: 34px; padding-block: .35rem; }
 body.ops-shell-ready .ops-nav-label { margin-block: .25rem; }
 body.ops-shell-ready .ops-command-trigger > span,
