@@ -38,9 +38,19 @@ func independentFeedReadiness(now, started time.Time, calendars *marketcalendar.
 			continue
 		}
 		at := processed(target.ID)
-		if at <= 0 || now.Sub(time.UnixMilli(at)) > 90*time.Second {
+		if !processedFeedFresh(now, at) {
 			reasons = append(reasons, "feed_stale:"+target.ID)
 		}
 	}
 	return reasons
+}
+
+// Processing timestamps are local wall-clock evidence. A future watermark
+// beyond the clock tolerance is not proof of current ingestion.
+func processedFeedFresh(now time.Time, at int64) bool {
+	if at <= 0 {
+		return false
+	}
+	age := now.Sub(time.UnixMilli(at))
+	return age >= -2*time.Second && age <= 90*time.Second
 }

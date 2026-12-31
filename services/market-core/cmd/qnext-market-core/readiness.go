@@ -49,8 +49,7 @@ func evaluateMarketReadiness(
 	// A reconnect can transiently prevent ticks. Do not replace /health
 	// with /ready as a service restart probe.
 	if liveConfigured && regularMarketSessionActive(now) && now.Sub(started) >= 90*time.Second {
-		if latestProcessedMS <= 0 ||
-			now.Sub(time.UnixMilli(latestProcessedMS)) > 90*time.Second {
+		if !processedFeedFresh(now, latestProcessedMS) {
 			reasons = append(reasons, "market_feed_stale")
 		}
 	}

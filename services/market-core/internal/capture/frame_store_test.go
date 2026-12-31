@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func TestFrameStoreAppendIsBestEffortAndPersistsAsynchronously(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		data, err := os.ReadFile(path)
-		if err == nil && len(data) > 0 {
+		if err == nil && len(data) > 0 && store.Stats().Persisted == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -31,7 +32,7 @@ func TestFrameStoreAppendIsBestEffortAndPersistsAsynchronously(t *testing.T) {
 	}
 
 	stats := store.Stats()
-	if stats.Enqueued != 1 || stats.Dropped != 0 || stats.Errors != 0 {
+	if stats.Enqueued != 1 || stats.Persisted != 1 || stats.Dropped != 0 || stats.Errors != 0 {
 		t.Fatalf("unexpected capture stats: %+v", stats)
 	}
 }
@@ -52,5 +53,35 @@ func TestFrameStoreDoesNotSurfaceStorageFailureToLiveCaller(t *testing.T) {
 			t.Fatal("expected asynchronous capture error to be counted")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestFrameCaptureUsesAdmissionTimeAcrossMidnight(t *testing.T) {
+	before := time.Date(2026, 9, 30, 23, 59, 59, 0, time.UTC)
+	store := &FrameStore{
+		root:     t.TempDir(),
+		provider: "upstox",
+		now:      func() time.Time { return before },
+		queue:    make(chan capturedFrame, 1),
+	}
+	payload := []byte("original")
+	if err := store.Append(payload); err != nil {
+		t.Fatal(err)
+	}
+	payload[0] = 'X'
+	store.now = func() time.Time { return before.Add(2 * time.Second) }
+	close(store.queue)
+	store.run()
+	path := filepath.Join(store.root, "raw", "upstox", "2026", "09", "2026-09-30.jsonl")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record frameRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.CapturedAtMS != before.UnixMilli() || record.PayloadBase64 != "b3JpZ2luYWw=" || store.Stats().Persisted != 1 {
+		t.Fatalf("capture admission identity changed: %+v", record)
 	}
 }

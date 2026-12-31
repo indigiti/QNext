@@ -40,3 +40,21 @@ func TestIndependentFeedReadiness(t *testing.T) {
 	targets[1].CalendarID = "missing"
 	check(weekend, started, []string{"feed_calendar_uncertified:OKX:XAU-USDT-SWAP"})
 }
+
+func TestProcessedFeedFreshnessRejectsFutureWatermark(t *testing.T) {
+	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		offset time.Duration
+		fresh  bool
+	}{
+		{-91 * time.Second, false},
+		{-90 * time.Second, true},
+		{0, true},
+		{2 * time.Second, true},
+		{3 * time.Second, false},
+	} {
+		if got := processedFeedFresh(now, now.Add(tc.offset).UnixMilli()); got != tc.fresh {
+			t.Fatalf("offset %s: freshness=%v, want %v", tc.offset, got, tc.fresh)
+		}
+	}
+}

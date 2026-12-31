@@ -23,19 +23,26 @@ type FrameStore struct {
 	root     string
 	provider string
 	now      func() time.Time
-	queue    chan []byte
+	queue    chan capturedFrame
 
-	enqueued atomic.Uint64
-	dropped  atomic.Uint64
-	errors   atomic.Uint64
+	enqueued  atomic.Uint64
+	persisted atomic.Uint64
+	dropped   atomic.Uint64
+	errors    atomic.Uint64
 }
 
 type FrameStoreStats struct {
-	Enqueued uint64 `json:"enqueued"`
-	Dropped  uint64 `json:"dropped"`
-	Errors   uint64 `json:"errors"`
-	Queued   int    `json:"queued"`
-	Capacity int    `json:"capacity"`
+	Enqueued  uint64 `json:"enqueued"`
+	Persisted uint64 `json:"persisted"`
+	Dropped   uint64 `json:"dropped"`
+	Errors    uint64 `json:"errors"`
+	Queued    int    `json:"queued"`
+	Capacity  int    `json:"capacity"`
+}
+
+type capturedFrame struct {
+	payload []byte
+	at      time.Time
 }
 
 type frameRecord struct {
@@ -50,7 +57,7 @@ func NewFrameStore(root, provider string) *FrameStore {
 		root:     root,
 		provider: strings.ToLower(strings.TrimSpace(provider)),
 		now:      time.Now,
-		queue:    make(chan []byte, defaultCaptureBuffer),
+		queue:    make(chan capturedFrame, defaultCaptureBuffer),
 	}
 	observability.SetCaptureSource(func() any { return store.Stats() })
 	go store.run()
@@ -68,7 +75,7 @@ func (s *FrameStore) Append(payload []byte) error {
 		return errors.New("raw frame payload is empty")
 	}
 
-	frame := append([]byte(nil), payload...)
+	frame := capturedFrame{payload: append([]byte(nil), payload...), at: s.now().UTC()}
 	select {
 	case s.queue <- frame:
 		s.enqueued.Add(1)
@@ -83,29 +90,32 @@ func (s *FrameStore) Stats() FrameStoreStats {
 		return FrameStoreStats{}
 	}
 	return FrameStoreStats{
-		Enqueued: s.enqueued.Load(),
-		Dropped:  s.dropped.Load(),
-		Errors:   s.errors.Load(),
-		Queued:   len(s.queue),
-		Capacity: cap(s.queue),
+		Enqueued:  s.enqueued.Load(),
+		Persisted: s.persisted.Load(),
+		Dropped:   s.dropped.Load(),
+		Errors:    s.errors.Load(),
+		Queued:    len(s.queue),
+		Capacity:  cap(s.queue),
 	}
 }
 
 func (s *FrameStore) run() {
-	for payload := range s.queue {
-		if err := s.persist(payload); err != nil {
+	for frame := range s.queue {
+		if err := s.persist(frame); err != nil {
 			s.errors.Add(1)
+		} else {
+			s.persisted.Add(1)
 		}
 	}
 }
 
-func (s *FrameStore) persist(payload []byte) error {
-	now := s.now().UTC()
+func (s *FrameStore) persist(frame capturedFrame) error {
+	now := frame.at
 	record := frameRecord{
 		Schema:        rawFrameSchema,
 		Provider:      s.provider,
 		CapturedAtMS:  now.UnixMilli(),
-		PayloadBase64: base64.StdEncoding.EncodeToString(payload),
+		PayloadBase64: base64.StdEncoding.EncodeToString(frame.payload),
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
@@ -128,13 +138,13 @@ func (s *FrameStore) persist(payload []byte) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	n, err := file.Write(data)
+	closeErr := file.Close()
 	if err != nil {
 		return err
 	}
 	if n != len(data) {
 		return io.ErrShortWrite
 	}
-	return nil
+	return closeErr
 }
