@@ -76,6 +76,12 @@ func TestSynPlusCheckpointSuffixAndCorruptionFallback(t *testing.T) {
 	if err != nil || string(a) != string(b) {
 		t.Fatalf("checkpoint recurrence differs: %v", err)
 	}
+	// A later checkpoint must never seed a replay with an earlier cutoff.
+	earlier := at.Add(74 * time.Second)
+	backward, err := recoverPriceReplay(root, id, frames, earlier, 0, "fixture-v1")
+	if err != nil || backward.used || backward.count != 75 {
+		t.Fatalf("future checkpoint not discarded: used=%v count=%d err=%v", backward.used, backward.count, err)
+	}
 	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}

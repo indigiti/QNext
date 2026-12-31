@@ -199,6 +199,7 @@ func recoverPriceReplay(root, id string, frames []string, through time.Time, ini
 	if version != "" {
 		if state, err := readPriceCheckpoint(path); err == nil && state.Version == version && calendar != "" && state.Calendar == calendar &&
 			state.Instrument == id && state.Initial == initial && state.Cursor.Complete &&
+			!state.Cursor.Through.After(through) && state.Cursor.Through.UTC().Truncate(24*time.Hour).Equal(through.UTC().Truncate(24*time.Hour)) &&
 			state.Cursor.Count >= 0 && state.Cursor.Count <= research.MaxSynPlusReplayObservations &&
 			state.Sequence == initial+uint64(state.Cursor.Count) && !state.LastPrice.After(state.Cursor.Through) &&
 			len(state.Bars) <= 100000 {

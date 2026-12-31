@@ -35,15 +35,42 @@ export function detectSmartZones(source:readonly OHLCV[]):SmartZone[] {
   return zones;
 }
 
+// Cache only the bounded finalized input, never a mutable provider array.
+// Historical corrections and rolling window shifts invalidate the cache.
+export function createSmartZoneDetector(): (source:readonly OHLCV[])=>SmartZone[] {
+  let prior: number[] = [], result: SmartZone[] = [];
+  return source=>{
+    const start=Math.max(0,source.length-MAX_BARS-1), end=Math.max(0,source.length-1);
+    const length=(end-start)*5;
+    let same=prior.length===length;
+    if(same){
+      for(let i=start,j=0;i<end;i++,j+=5){
+        const b=source[i]!;
+        if(!Object.is(prior[j],b.time)||!Object.is(prior[j+1],b.open)||!Object.is(prior[j+2],b.high)||!Object.is(prior[j+3],b.low)||!Object.is(prior[j+4],b.close)){same=false;break;}
+      }
+    }
+    if(same)return result;
+    const next=new Array<number>(length);
+    for(let i=start,j=0;i<end;i++,j+=5){
+      const b=source[i]!;
+      next[j]=b.time;next[j+1]=b.open;next[j+2]=b.high;next[j+3]=b.low;next[j+4]=b.close;
+    }
+    prior=next;
+    result=detectSmartZones(source);
+    return result;
+  };
+}
+
 export function registerSmartZones():void{
   registerNativeIndicator({
     type:'qnext-smart-zones',title:'Smart Zones (experimental, confirmed pivots)',shortTitle:'Smart Zones',paneHint:'price',overlay:true,beta:true,
     inputsSchema:()=>[],defaultInputs:()=>({}),
     create:()=>{
       let ctx:NativeIndicatorContext|undefined,active=false,prior='';
+      let detect=createSmartZoneDetector();
       const emit=()=>{
         if(!active||!ctx)return;
-        const bars=ctx.bars(),zones=detectSmartZones(bars);
+        const bars=ctx.bars(),zones=detect(bars);
         const right=bars.at(-2)?.time??0;
         const signature=JSON.stringify([right,zones]);
         if(signature===prior)return;
@@ -55,7 +82,7 @@ export function registerSmartZones():void{
           text:z.side==='support'?'Support':'Resistance',textSize:'tiny',hAlign:'left',vAlign:'center',wrap:false,fontFamily:'default',bold:false,italic:false,overlay:true,
         }))});
       };
-      return {start(c){ctx=c;active=true;emit();},onBars:emit,onViewport(){},setInputs(){},suspend(){active=false;},resume(){active=true;prior='';emit();},stop(){active=false;ctx=undefined;prior='';}};
+      return {start(c){ctx=c;active=true;emit();},onBars:emit,onViewport(){},setInputs(){},suspend(){active=false;},resume(){active=true;prior='';emit();},stop(){active=false;ctx=undefined;prior='';detect=createSmartZoneDetector();}};
     }
   });
 }
