@@ -212,7 +212,7 @@ function navIcon(view: View): string {
 
 function navMarkup(): string {
   return navGroups.map((group) => `
-    <div class="ops-nav-group" data-ops-group="${group.items[0].view}" data-collapsed="true">
+    <div class="ops-nav-group" data-ops-group="${group.items[0].view}" data-collapsed="${readGroupPreference(group.items[0].view)}">
       <button type="button" class="ops-nav-label ops-workspace-toggle" aria-expanded="true" data-workspace-toggle="${group.items[0].view}">${html(group.label)}</button>
       ${group.items.map((item) => `
         <button type="button" class="ops-nav-item" data-ops-nav="${item.view}" data-search="${html(`${group.label} ${item.label} ${views[item.view].description}`.toLowerCase())}" title="${html(item.label)}" aria-label="${html(item.label)}">
@@ -328,6 +328,7 @@ function installShell(): void {
       if (!group) return;
       const next = group.dataset.collapsed !== 'true';
       group.dataset.collapsed = String(next);
+      try { window.localStorage.setItem(GROUP_PREF_PREFIX + group.dataset.opsGroup, String(next)); } catch { /* presentation only */ }
       syncWorkspaceNavigation();
     });
   });
@@ -436,9 +437,14 @@ function viewFromHash(): View {
 // Navigation preferences are deliberately presentation-only. No admin tokens,
 // feed state, or server-backed configuration is persisted in browser storage.
 const DOCK_PREF_KEY = 'qnext-ops-dock-v1';
+const GROUP_PREF_PREFIX = 'qnext-ops-group-v1:';
+function readGroupPreference(view: View): boolean {
+  try { return window.localStorage.getItem(GROUP_PREF_PREFIX + view) !== 'false'; }
+  catch { return true; }
+}
 
 function readDockPreference(): boolean {
-  try { return window.sessionStorage.getItem(DOCK_PREF_KEY) === 'collapsed'; }
+  try { return (window.localStorage.getItem(DOCK_PREF_KEY) ?? window.sessionStorage.getItem(DOCK_PREF_KEY)) === 'collapsed'; }
   catch { return false; }
 }
 
@@ -458,8 +464,9 @@ function setDockCollapsed(collapsed: boolean, remember = true): void {
       search.dispatchEvent(new Event('input', { bubbles: true }));
     }
   }
+  syncWorkspaceNavigation();
   if (remember) {
-    try { window.sessionStorage.setItem(DOCK_PREF_KEY, collapsed ? 'collapsed' : 'expanded'); }
+    try { window.localStorage.setItem(DOCK_PREF_KEY, collapsed ? 'collapsed' : 'expanded'); }
     catch { /* Navigation remains usable when storage is blocked. */ }
   }
 }

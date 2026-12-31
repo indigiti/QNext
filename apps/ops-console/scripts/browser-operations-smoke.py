@@ -177,6 +177,30 @@ def main():
                 expect(activity).not_to_contain_text("OKX:DISABLED")
                 expect(page.locator("#universal-pending")).to_have_text("0")
                 assert_full_width("#ops-dashboard-card")
+                expect(page.locator("#universal-readiness")).to_have_text("PASS / PASS")
+                expect(activity.locator("tr").filter(has_text="QNEXT:NIFTY-SYN+")).to_contain_text("No observation")
+                # Collapsed groups must not stretch grid tracks to fill the sidebar.
+                assert page.evaluate("""() => {
+                    const nav = document.querySelector('#ops-nav-region');
+                    const groups = [...nav.querySelectorAll('.ops-nav-group')].filter(g => !g.hidden);
+                    return getComputedStyle(nav).alignContent === 'start' &&
+                        groups.every(g => g.getBoundingClientRect().height < 100) &&
+                        nav.querySelector('[data-ops-nav="dashboard"]').getBoundingClientRect().height < 60;
+                }"""), "Collapsed sidebar stretches navigation tracks"
+                market_group = page.locator('[data-workspace-toggle="market"]')
+                market_group.click()
+                expect(market_group).to_have_attribute("aria-expanded", "true")
+                assert page.evaluate("localStorage.getItem('qnext-ops-group-v1:market') === 'false'")
+                market_group.click()
+                expect(market_group).to_have_attribute("aria-expanded", "false")
+                for theme in ("light", "dark"):
+                    page.evaluate("(theme) => document.documentElement.dataset.qnextTheme = theme", theme)
+                    assert page.evaluate("""() => {
+                        const button = document.querySelector('.universal-quick button');
+                        return getComputedStyle(button).backgroundColor ===
+                            getComputedStyle(document.querySelector('.universal-overview')).backgroundColor;
+                    }"""), (theme, "Shortcut background escaped theme scope")
+                assert_full_width("#ops-dashboard-card")
 
 
                 def navigate(view):

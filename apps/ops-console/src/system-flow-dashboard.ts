@@ -203,7 +203,7 @@ function render(): void {
     issue ? 'Inspect ' + issue.title + ' · ' + issue.detail : 'All measured stages reporting');
   const incident = document.getElementById('flow-incident');
   if (incident) incident.dataset.state = error || healthError || catalogError || missingWorker ? 'fault' : certIssue?.state ?? issue?.state ?? 'live';
-  if (!pipeline) renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog);
+  if (!pipeline) renderUniversalOverview(liveFeed, opsStatus, identityAt, now, registeredCatalog, lastFeed);
   const t = liveFeed?.telemetry;
   const r = t?.system_flow?.shared_research;
   const wire = t?.system_flow?.upstox;
