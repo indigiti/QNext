@@ -1,11 +1,21 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import type { Plugin } from 'vite';
 
 // This is a deliberately narrow build adapter for the pinned Apache-2.0
 // Vela distribution, not an unrestricted runtime monkey-patch. An upstream
 // version/contract change must be reviewed before the next build.
-export const VELA_RANGE_VERSION = '0.11.2';
-export const VELA_RANGE_CHUNK = 'chunk-AOOH4S6Z.js';
+export const VELA_RANGE_VERSION = '0.11.7';
+const dist = new URL('../node_modules/@luxalgo/vela/dist/', import.meta.url);
+
+// Bundle filenames are content hashes, not a stable upstream API. Locate the
+// unique implementation and require every existing patch contract to match.
+export function resolveVelaRangeChunk(): string {
+  const candidates = readdirSync(dist).filter(name => name.endsWith('.js'))
+    .filter(name => readFileSync(new URL(name, dist), 'utf8').includes('function modelToValuePatch(model)'));
+  if (candidates.length !== 1) throw Error('Vela range adapter contract changed: expected one implementation, found ' + candidates.length);
+  patchVelaRange(readFileSync(new URL(candidates[0], dist), 'utf8'));
+  return candidates[0];
+}
 function replaceOnce(source: string, from: string, to: string): string {
   if (source.split(from).length !== 2) throw Error('Vela range adapter contract changed: ' + from);
   return source.replace(from, to);
@@ -72,6 +82,7 @@ function modelToValuePatch(model, previous) {`);
 
 export function velaRangePatch(): Plugin {
   let seen = false;
+  let chunk: string;
   return {
     name: 'qnext-vela-native-range',
     apply: 'build',
@@ -80,9 +91,10 @@ export function velaRangePatch(): Plugin {
       seen = false;
       const manifest = JSON.parse(readFileSync(new URL('../node_modules/@luxalgo/vela/package.json', import.meta.url), 'utf8'));
       if (manifest.version !== VELA_RANGE_VERSION) this.error('Review Vela native range adapter for version ' + manifest.version);
+      chunk = resolveVelaRangeChunk();
     },
     transform(source, id) {
-      if (!id.replaceAll('\\\\', '/').endsWith('/@luxalgo/vela/dist/' + VELA_RANGE_CHUNK)) return;
+      if (!id.replaceAll('\\\\', '/').endsWith('/@luxalgo/vela/dist/' + chunk)) return;
       seen = true;
       return {code: patchVelaRange(source), map: null};
     },
