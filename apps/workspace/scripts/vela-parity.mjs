@@ -27,6 +27,8 @@ const checks = [
   ['Vela constructor', typeof Vela === 'function'],
   ['in-place setMarket for bounded history and tab resume', typeof Vela.prototype.setMarket === 'function'],
   ['visible-range restoration for pan history', typeof Vela.prototype.getVisibleRange === 'function'],
+  ['Vela chart suspend/resume API', typeof Vela.prototype.suspend === 'function' && typeof Vela.prototype.resume === 'function'],
+  ['Vela workspace suspend/resume API', typeof VelaWorkspace.prototype.suspend === 'function' && typeof VelaWorkspace.prototype.resume === 'function'],
   ['VelaWorkspace constructor', typeof VelaWorkspace === 'function'],
   ['workspace getState', typeof VelaWorkspace.prototype.getState === 'function'],
   ['workspace applyState', typeof VelaWorkspace.prototype.applyState === 'function'],

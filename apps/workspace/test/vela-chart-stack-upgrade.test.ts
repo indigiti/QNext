@@ -26,6 +26,16 @@ describe('Vela 0.11.7 / chart stack upgrade safety', () => {
     expect(workspaceSource).toContain("get('chartRecovery') === '1'");
   });
 
+  it('bounds rendering density and isolates the native paging trial from existing history and saved layouts', () => {
+    expect(workspaceSource).toContain('maxDevicePixelRatio: 2');
+    expect(workspaceSource).toContain('webglAntialias: false');
+    expect(workspaceSource).toContain('const nativeHistory = recoveryMode && !indicatorLabMode');
+    expect(workspaceSource).toContain('bars: nativeHistory ? VELA_MAX_HISTORY : VELA_INITIAL_HISTORY');
+    expect(workspaceSource).toContain("mode: 'paged' as const");
+    expect(workspaceSource).toContain("persist: 'qnext-native-history-trial-v1'");
+    expect(workspaceSource).toContain('if (!nativeHistory) installVelaPanHistory(workspace)');
+  });
+
   it('retains streaming Pine Worker, confirmed MTF reruns and signal instrumentation', () => {
     expect(workspaceSource).toContain('withConfirmedMtfRecompute(createQNextPineEngine(');
     expect(workspaceSource).toContain('installVelaSignalTrace(workspace, pineTrace)');
