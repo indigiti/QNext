@@ -118,3 +118,23 @@ it('recognizes the shared SYN+ upstream despite the synthetic output provider na
   delete feed.telemetry!.system_flow!.shared_research;
   expect(buildFlow(feed,undefined,symbol,now).find(n=>n.id==='receive')?.state).toBe('unknown');
 });
+
+it('does not treat a connected socket with stale frames as healthy', () => {
+  const stale: FlowFeed = { telemetry: { ...feed.telemetry, system_flow: {
+    ...feed.telemetry?.system_flow,
+    upstox: { stage: 'CONNECTED', last_frame_ms: now - 60_000 },
+  } } };
+  expect(state('wire', stale)).toBe('fault');
+  expect(state('receive', stale)).toBe('fault');
+  const closed = { ...healthy, session_state: 'CLOSED' };
+  expect(state('wire', stale, closed)).toBe('closed');
+});
+
+it('makes future observations explicit instead of displaying zero seconds ago', () => {
+  const future: FlowFeed = { telemetry: { ...feed.telemetry,
+    synthetics: { [symbol]: { quality: 'GOOD', snapshot_at_ms: now + 60_000 } },
+  } };
+  const price = buildFlow(future, healthy, symbol, now).find(n => n.id === 'price');
+  expect(price?.state).toBe('fault');
+  expect(price?.detail).toContain('Invalid future timestamp');
+});
