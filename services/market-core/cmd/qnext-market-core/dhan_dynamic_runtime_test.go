@@ -233,7 +233,7 @@ func TestDynamicDhanExpiredChainsRetireAtIndianMidnight(t *testing.T) {
 		chainCache: map[string]map[string]dhan.InstrumentKey{
 			"NSE:NIFTY50|2026-12-30": {},
 			"NSE:NIFTY50|2026-12-31": {},
-			"BSE:SENSEX|2027-01-05": {},
+			"BSE:SENSEX|2027-01-05":  {},
 		},
 	}
 	mapper.mu.Lock()
