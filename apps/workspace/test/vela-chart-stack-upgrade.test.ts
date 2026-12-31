@@ -8,12 +8,12 @@ import velaHistorySource from '../src/charts/vela-history.ts?raw';
 
 const dependencies = (JSON.parse(chartManifest) as { dependencies: Record<string, string> }).dependencies;
 
-describe('Vela 0.11.2 / chart stack upgrade safety', () => {
+describe('Vela 0.11.7 / chart stack upgrade safety', () => {
   it('pins the tested latest chart stack without unexpected PineTS engine jumps', () => {
-    expect(dependencies['@luxalgo/vela']).toBe('0.11.2');
-    expect(dependencies['@luxalgo/vela-pinets']).toBe('0.3.6');
+    expect(dependencies['@luxalgo/vela']).toBe('0.11.7');
+    expect(dependencies['@luxalgo/vela-pinets']).toBe('0.3.8');
     expect(dependencies['lightweight-charts']).toBe('5.3.0');
-    expect(dependencies.pinets).toBe('0.13.1');
+    expect(dependencies.pinets).toBe('0.13.2');
   });
 
   it('adds Vela native fullscreen without removing existing QNext toolbar controls', () => {
