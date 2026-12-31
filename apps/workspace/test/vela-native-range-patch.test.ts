@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { patchVelaRange, resolveVelaRangeChunk } from '../scripts/vela-range-patch';
+import { patchVelaRange, resolveVelaRangeChunks } from '../scripts/vela-range-patch';
 
-describe('pinned Vela actual bundle range adapter', () => {
+describe.each(resolveVelaRangeChunks())('pinned Vela actual bundle range adapter (%s)', (chunk) => {
   it('keeps the full generic fallback and sends only changed native lanes with exact dirty bounds', () => {
-    const installed = readFileSync(new URL('../node_modules/@luxalgo/vela/dist/' + resolveVelaRangeChunk(), import.meta.url), 'utf8');
+    const installed = readFileSync(new URL('../node_modules/@luxalgo/vela/dist/' + chunk, import.meta.url), 'utf8');
     const code = patchVelaRange(installed);
     const start = code.indexOf('function modelToValuePatch(model, previous)');
     const end = code.indexOf('function symbolFactsOf', start);
@@ -32,11 +32,9 @@ describe('pinned Vela actual bundle range adapter', () => {
     expect(patch({...current,anchorTime:100},previous).series).toHaveLength(2);
     expect(()=>patchVelaRange(installed.replace('function modelToValuePatch(model)', 'function incompatible(model)'))).toThrow(/contract changed/);
   });
-});
-
 
 it('uploads only changed geometry words to the actual pinned GL buffer adapter', () => {
-  const code=patchVelaRange(readFileSync(new URL('../node_modules/@luxalgo/vela/dist/'+resolveVelaRangeChunk(),import.meta.url),'utf8'));
+  const code=patchVelaRange(readFileSync(new URL('../node_modules/@luxalgo/vela/dist/'+chunk,import.meta.url),'utf8'));
   const start=code.indexOf('const qnextGeometryShadow = new WeakMap();');
   const end=code.indexOf('function modelToValuePatch(model, previous)',start);
   expect(start).toBeGreaterThan(0);
@@ -64,4 +62,6 @@ it('uploads only changed geometry words to the actual pinned GL buffer adapter',
   upload(gl,nextBuffer,vertices.subarray(0,2000));
   expect(calls.at(-1)).toEqual({offset:0,bytes:8000});
   expect(calls).toHaveLength(6);
+});
+
 });
