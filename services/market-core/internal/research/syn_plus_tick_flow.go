@@ -38,8 +38,17 @@ func (c *SynPlusCollector) observeTickFlow(update ResearchStateUpdate) error {
 	plan := update.Plan
 	if !candle.InInstrumentSession(c.cfg.InstrumentID, update.SourceTime) || marketcalendar.IndexExpiryClosed(update.SourceTime, plan.CurrentExpiry) {
 		clear(c.legs)
+		c.spot = 0
+		c.lastSource = 0
 		c.tickPlan = upstox.ResearchPlan{}
 		return c.flushTickFlow()
+	}
+	// A quiet overnight feed may deliver no closing frame. Reset live
+	// inputs on the next Indian civil day even if the expiry is unchanged.
+	if c.lastSource > 0 && indianTickDay(time.UnixMilli(c.lastSource)) != indianTickDay(update.SourceTime) {
+		clear(c.legs)
+		c.spot = 0
+		c.lastSource = 0
 	}
 	if c.tickPlan.CurrentExpiry != plan.CurrentExpiry {
 		clear(c.legs)
@@ -105,6 +114,10 @@ func (c *SynPlusCollector) AdvanceResearchClock(now time.Time, sample bool) erro
 		c.tickClockMS = c.tickLastFrame
 	}
 	return nil
+}
+
+func indianTickDay(at time.Time) string {
+	return at.UTC().Add(330 * time.Minute).Format("2006-01-02")
 }
 
 func (c *SynPlusCollector) queueTickSnapshot(snapshot SynPlusSnapshot) error {
