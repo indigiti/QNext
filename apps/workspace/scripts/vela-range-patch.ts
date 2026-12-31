@@ -5,12 +5,14 @@ import type { Plugin } from 'vite';
 // Vela distribution, not an unrestricted runtime monkey-patch. An upstream
 // version/contract change must be reviewed before the next build.
 export const VELA_RANGE_VERSION = '0.11.7';
+// QNeXT imports Vela via its ESM package exports; standalone IIFE/global bundles
+// are not part of the Vite module graph and have a different generated format.
 const dist = new URL('../node_modules/@luxalgo/vela/dist/', import.meta.url);
 
 // Bundle filenames are content hashes, not a stable upstream API. Locate the
 // implementations and require every existing patch contract to match.
 export function resolveVelaRangeChunks(): string[] {
-  const candidates = readdirSync(dist).filter(name => name.endsWith('.js'))
+  const candidates = readdirSync(dist).filter(name => name.endsWith('.js') && !name.endsWith('.global.js'))
     .filter(name => readFileSync(new URL(name, dist), 'utf8').includes('function modelToValuePatch(model)'));
   if (!candidates.length) throw Error('Vela range adapter contract changed: no implementation found');
   for (const name of candidates) {
@@ -87,7 +89,7 @@ export function patchVelaGeometry(source: string): string {
 }
 
 export function resolveVelaGeometryChunks(): string[] {
-  const candidates = readdirSync(dist).filter(name => name.endsWith('.js'))
+  const candidates = readdirSync(dist).filter(name => name.endsWith('.js') && !name.endsWith('.global.js'))
     .filter(name => readFileSync(new URL(name, dist), 'utf8').includes('uploadVbo(gl, view)'));
   if (!candidates.length) throw Error('Vela geometry upload contract changed: no implementation found');
   for (const name of candidates) {
