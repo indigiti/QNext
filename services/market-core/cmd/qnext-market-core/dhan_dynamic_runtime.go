@@ -54,6 +54,7 @@ type dhanDynamicOptionMapper struct {
 	queue       chan string
 	pending     map[string]bool
 	covered     map[string]bool
+	dynamicKeys map[string]dhan.InstrumentKey
 	chainCache  map[string]map[string]dhan.InstrumentKey
 	lastRequest time.Time
 }
@@ -119,6 +120,7 @@ func newDhanDynamicOptionMapper(
 		queue:        make(chan string, 256),
 		pending:      make(map[string]bool),
 		covered:      make(map[string]bool),
+		dynamicKeys:  make(map[string]dhan.InstrumentKey),
 		chainCache:   make(map[string]map[string]dhan.InstrumentKey),
 	}, nil
 }
@@ -127,8 +129,12 @@ func (m *dhanDynamicOptionMapper) Run(ctx context.Context) {
 	if m == nil {
 		return
 	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
 	for {
 		select {
+		case <-ticker.C:
+			m.retireExpiredCoverage()
 		case <-ctx.Done():
 			return
 		case instrumentID := <-m.queue:
@@ -173,7 +179,7 @@ func (m *dhanDynamicOptionMapper) Eligible(instrumentID string) bool {
 		return false
 	}
 	parsed, ok := parseDynamicOptionID(instrumentID)
-	if !ok {
+	if !ok || parsed.Expiry < m.now().UTC().Add(330*time.Minute).Format("2006-01-02") {
 		return false
 	}
 	_, ok = m.market(parsed)
@@ -231,8 +237,27 @@ func (m *dhanDynamicOptionMapper) resolve(ctx context.Context, instrumentID stri
 
 	m.mu.Lock()
 	m.covered[instrumentID] = true
+	m.dynamicKeys[instrumentID] = key
 	m.mu.Unlock()
 	return nil
+}
+
+// Retire only mapper-owned live coverage. Preserve canonical symbols and
+// provider mappings for historical lookup and in-flight quote decoding.
+func (m *dhanDynamicOptionMapper) retireExpiredCoverage() {
+	today := m.now().UTC().Add(330 * time.Minute).Format("2006-01-02")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, key := range m.dynamicKeys {
+		parsed, ok := parseDynamicOptionID(id)
+		if !ok || parsed.Expiry >= today {
+			continue
+		}
+		delete(m.covered, id)
+		delete(m.dynamicKeys, id)
+		m.quoteKeys.RemoveDynamic(key)
+	}
+	m.pruneExpiredChainsLocked(m.now())
 }
 
 func (m *dhanDynamicOptionMapper) chainFor(
