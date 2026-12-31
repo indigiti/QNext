@@ -1,15 +1,14 @@
 # FIN03–FIN04: derived history acceptance
 
-On a consistent, read-only copy of closed history:
+The extended audit is an offline source-tree test tool, not part of the
+production binary. This preserves the existing release size budget and the
+original three-lane CLI. From services/market-core, on a consistent copy:
 
-    qnext-market-core --audit-canonical-day /absolute/private/storage QNEXT:NIFTY-SYN+ 2026-12-30 --derived
+    QNEXT_AUDIT_ROOT=/absolute/private/storage QNEXT_AUDIT_INSTRUMENT=QNEXT:NIFTY-SYN+ QNEXT_AUDIT_DAY=2026-12-30 go test ./cmd/qnext-market-core -run '^TestOperatorDerivedDayAudit$' -count=1 -v
 
-The opt-in extension checks all 15 supported intraday derived intervals against
-5s or 1m sources using the existing exact historical equivalence contract,
-including revision, correction and sequence. Empty history never certifies.
-Missing existing targets and missing source children are separately reported.
-This is a parity diagnostic, not an activation marker. It may hold otherwise
-legitimate independently generated or previously retired targets. Inspect each
-case; do not delete or fabricate records to satisfy the report. Use a stopped
-service or consistent snapshot because reads are not a cross-partition transaction.
-Calendar bars and live provider qualification remain separate gates.
+The JSON report checks all 15 supported derived intervals with the existing
+revision-aware equivalence contract. Empty history never certifies. A passing
+Go test indicates the diagnostic ran, not that every row has parity=true.
+Inspect each row. No deletion, fabrication or activation is authorized.
+Use a consistent copy or stopped service; reads are not transactional.
+Without QNEXT_AUDIT_ROOT the operator test skips during normal CI.

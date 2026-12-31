@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/indigiti/QNext/services/market-core/internal/candle"
 	"github.com/indigiti/QNext/services/market-core/internal/domain"
 	"github.com/indigiti/QNext/services/market-core/internal/history"
+	"github.com/indigiti/QNext/services/market-core/internal/pipeline"
 )
 
 func canonicalFixture(id, tf string, start time.Time, step time.Duration, n int) []domain.Bar {
@@ -91,4 +95,63 @@ func TestCanonicalDerivedAuditEmptyHistoryNeverCertifies(t *testing.T) {
 			t.Fatalf("empty lane incorrectly certified: %+v", row)
 		}
 	}
+}
+
+type derivedDayAudit struct {
+	canonicalDayAudit
+	Derived []pipeline.HistoricalParity `json:"derived_parity"`
+}
+
+func auditCanonicalDerivedDay(store *history.Store, id string, day time.Time) (derivedDayAudit, error) {
+	canonical, err := auditCanonicalDay(store, id, day)
+	report := derivedDayAudit{canonicalDayAudit: canonical}
+	if err != nil {
+		return report, err
+	}
+	sources := make(map[string][]domain.Bar, 2)
+	for _, tf := range []string{"5s", "1m"} {
+		bars, err := store.LoadDay(id, tf, day)
+		if err != nil {
+			return report, fmt.Errorf("read %s: %w", tf, err)
+		}
+		sources[tf] = bars
+	}
+	for _, tf := range []string{"10s", "15s", "30s", "45s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h"} {
+		source, _ := pipeline.HistoricalSourceTimeframe(tf)
+		existing, err := store.LoadDay(id, tf, day)
+		if err != nil {
+			return report, fmt.Errorf("read %s: %w", tf, err)
+		}
+		parity, err := pipeline.AuditHistoricalIntraday(id, tf, sources[source], existing, candle.New("canonical-derived-audit"))
+		if err != nil {
+			return report, fmt.Errorf("audit %s: %w", tf, err)
+		}
+		report.Derived = append(report.Derived, parity)
+	}
+	return report, nil
+}
+
+func TestOperatorDerivedDayAudit(t *testing.T) {
+	root := os.Getenv("QNEXT_AUDIT_ROOT")
+	if root == "" {
+		t.Skip("operator audit not requested")
+	}
+	id := os.Getenv("QNEXT_AUDIT_INSTRUMENT")
+	day, err := time.Parse("2006-01-02", os.Getenv("QNEXT_AUDIT_DAY"))
+	if err != nil || !day.Before(time.Now().UTC().Truncate(24*time.Hour)) {
+		t.Fatal("closed UTC day required")
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		t.Fatal("storage root unavailable")
+	}
+	report, err := auditCanonicalDerivedDay(history.New(root), id, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(string(data))
 }
