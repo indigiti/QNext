@@ -40,13 +40,14 @@ type canonicalPairAudit struct {
 }
 
 type canonicalDayAudit struct {
-	InstrumentID string               `json:"instrument_id"`
-	Day          string               `json:"utc_day"`
-	WindowStart  time.Time            `json:"window_start"`
-	WindowEnd    time.Time            `json:"window_end"`
-	Lanes        []canonicalLaneAudit `json:"lanes"`
-	Pairs        []canonicalPairAudit `json:"pairs"`
-	Scope        string               `json:"scope"`
+	InstrumentID string                      `json:"instrument_id"`
+	Day          string                      `json:"utc_day"`
+	WindowStart  time.Time                   `json:"window_start"`
+	WindowEnd    time.Time                   `json:"window_end"`
+	Lanes        []canonicalLaneAudit        `json:"lanes"`
+	Pairs        []canonicalPairAudit        `json:"pairs"`
+	Derived      []pipeline.HistoricalParity `json:"derived_parity"`
+	Scope        string                      `json:"scope"`
 }
 
 func canonicalAuditValid(bar domain.Bar) bool {
@@ -140,7 +141,7 @@ func auditCanonicalPair(source, target []domain.Bar, src, dst canonicalLaneAudit
 
 func auditCanonicalDay(store *history.Store, id string, day time.Time) (canonicalDayAudit, error) {
 	r := canonicalDayAudit{InstrumentID: id, Day: day.Format("2006-01-02"),
-		Scope: "regular-window coverage and OHLCV comparison only; no holiday, live-feed, durability or deletion certification"}
+		Scope: "regular-window coverage, OHLCV comparison and derived revision parity; no holiday, live-feed, durability or deletion certification"}
 	if !canonicalAuditID.MatchString(id) {
 		return r, errors.New("unsupported instrument identity")
 	}
@@ -168,9 +169,39 @@ func auditCanonicalDay(store *history.Store, id string, day time.Time) (canonica
 	return r, nil
 }
 
+// auditCanonicalDerivedDay is deliberately opt-in: the normal audit remains
+// compatible with operators who only need the three canonical lanes.
+func auditCanonicalDerivedDay(store *history.Store, id string, day time.Time) (canonicalDayAudit, error) {
+	report, err := auditCanonicalDay(store, id, day)
+	if err != nil {
+		return report, err
+	}
+	sources := make(map[string][]domain.Bar, 2)
+	for _, tf := range []string{"5s", "1m"} {
+		bars, err := store.LoadDay(id, tf, day)
+		if err != nil {
+			return report, fmt.Errorf("read %s: %w", tf, err)
+		}
+		sources[tf] = bars
+	}
+	for _, tf := range []string{"10s", "15s", "30s", "45s", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h"} {
+		source, _ := pipeline.HistoricalSourceTimeframe(tf)
+		existing, err := store.LoadDay(id, tf, day)
+		if err != nil {
+			return report, fmt.Errorf("read %s: %w", tf, err)
+		}
+		parity, err := pipeline.AuditHistoricalIntraday(id, tf, sources[source], existing, candle.New("canonical-derived-audit"))
+		if err != nil {
+			return report, fmt.Errorf("audit %s: %w", tf, err)
+		}
+		report.Derived = append(report.Derived, parity)
+	}
+	return report, nil
+}
+
 func canonicalAuditCLI(args []string, out io.Writer) error {
-	if len(args) != 3 {
-		return errors.New("usage: --audit-canonical-day STORAGE_ROOT INSTRUMENT_ID UTC_DAY")
+	if len(args) != 3 && (len(args) != 4 || args[3] != "--derived") {
+		return errors.New("usage: --audit-canonical-day STORAGE_ROOT INSTRUMENT_ID UTC_DAY [--derived]")
 	}
 	root := args[0]
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
@@ -184,7 +215,11 @@ func canonicalAuditCLI(args []string, out io.Writer) error {
 	if err != nil || !day.Before(time.Now().UTC().Truncate(24*time.Hour)) {
 		return errors.New("closed UTC day required")
 	}
-	r, err := auditCanonicalDay(history.New(root), args[1], day)
+	audit := auditCanonicalDay
+	if len(args) == 4 {
+		audit = auditCanonicalDerivedDay
+	}
+	r, err := audit(history.New(root), args[1], day)
 	if err != nil {
 		return err
 	}

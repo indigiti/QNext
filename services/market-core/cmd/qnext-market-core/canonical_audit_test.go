@@ -79,3 +79,16 @@ func TestCanonicalAuditEmptyHistoryAndContinuousWindow(t *testing.T) {
 		t.Fatal("empty inputs compared")
 	}
 }
+
+func TestCanonicalDerivedAuditEmptyHistoryNeverCertifies(t *testing.T) {
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	report, err := auditCanonicalDerivedDay(history.New(t.TempDir()), "NSE:NIFTY50", day)
+	if err != nil || len(report.Derived) != 15 {
+		t.Fatalf("derived audit: %+v %v", report, err)
+	}
+	for _, row := range report.Derived {
+		if row.Parity || row.MatchedBars != 0 || row.SourceTimeframe == "" {
+			t.Fatalf("empty lane incorrectly certified: %+v", row)
+		}
+	}
+}
