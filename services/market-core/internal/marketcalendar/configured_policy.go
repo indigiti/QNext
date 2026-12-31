@@ -128,7 +128,7 @@ func PolicyFingerprint() string {
 func LoadOptionalPolicy(path string) error {
 	config, err := readPolicy(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return InstallPolicy(Default2027Policy())
 	}
 	if err != nil {
 		return err
@@ -225,7 +225,7 @@ func ValidatePolicyAppend(current *PolicyConfig, next PolicyConfig, now time.Tim
 func ReloadFuturePolicy(path string, now time.Time) error {
 	config, err := readPolicy(path)
 	current := activePolicy.Load()
-	if errors.Is(err, os.ErrNotExist) && current == nil {
+	if errors.Is(err, os.ErrNotExist) && (current == nil || (current.Version == "exchange-2027-regular-v1" && len(current.Rules) == 0 && reflect.DeepEqual(current.CalendarYears, Default2027Policy().CalendarYears))) {
 		return nil
 	}
 	if err != nil {
