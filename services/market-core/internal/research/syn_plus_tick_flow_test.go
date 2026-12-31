@@ -195,3 +195,31 @@ func TestCompactTickJournalPreservesAllSnapshotFields(t *testing.T) {
 		}
 	}
 }
+
+func TestTickFlowResetsOvernightSpotWithoutClosingFrame(t *testing.T) {
+	collector, err := NewSynPlusCollector(t.TempDir(), SynPlusConfig{
+		InstrumentID:           "QNEXT:NIFTY-SYN+",
+		Version:                "fixture",
+		MinimumValidCandidates: 1,
+		TickFlow:               true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	at := time.Date(2026, 9, 28, 4, 0, 0, 0, time.UTC)
+	plan := testPlan()
+	addContractPair(&plan, "p", 25000, plan.CurrentExpiry)
+	collector.spot = 99999
+	collector.lastSource = at.UnixMilli()
+	collector.tickPlan = plan
+	next := at.AddDate(0, 0, 1)
+	if err := collector.ObserveState(ResearchStateUpdate{
+		Plan: plan, SourceTime: next, SourceMS: next.UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if collector.spot != 0 || collector.lastSource != 0 {
+		t.Fatal("previous trading day's spot or freshness leaked into opening state")
+	}
+}

@@ -95,6 +95,7 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 	var offset int64
 	count := 0
 	var last SynPlusSnapshot
+	var futureSeen bool
 	if prior != nil {
 		if !prior.Complete || prior.Bytes <= 0 || prior.Bytes > info.Size() || prior.Count < 0 ||
 			prior.Count > MaxSynPlusReplayObservations || prior.Through.After(through) || !prior.Through.UTC().Truncate(24*time.Hour).Equal(day) {
@@ -132,7 +133,11 @@ func ReplaySynPlusDayFrom(root, instrumentID string, through time.Time, prior *S
 		}
 		if at.After(through) {
 			complete = false
+			futureSeen = true
 			continue
+		}
+		if futureSeen {
+			return SynPlusReplayCursor{}, errors.New("out-of-order SYN+ recovery snapshot after cutoff")
 		}
 		if snapshot.SnapshotAtMS < last.SnapshotAtMS {
 			return SynPlusReplayCursor{}, errors.New("out-of-order SYN+ recovery snapshot")
