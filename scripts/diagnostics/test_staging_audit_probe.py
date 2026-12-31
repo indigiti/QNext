@@ -112,6 +112,26 @@ class StagingProbeTests(unittest.TestCase):
         self.assertTrue(any(x["check"] == "deployed commit identity" and x["result"] == "FAIL"
                             for x in checks), checks)
 
+    def test_invalid_revision_is_not_certified(self):
+        def fetch(base, path, timeout):
+            if path == "/qnext-release.json":
+                return (200, b'{"version":"bad","commit":"unknown"}', "application/json")
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(any(x["check"] == "deployed commit identity" and x["result"] == "FAIL"
+                            for x in checks))
+
+    def test_anonymous_authenticated_session_fails(self):
+        def fetch(base, path, timeout):
+            if "route=%2Fsession" in path:
+                return (200, b'{"authenticated":true}', "application/json")
+            return self.fake_fetch(base, path, timeout)
+        with patch.object(probe, "fetch", side_effect=fetch):
+            checks = probe.inspect("https://test.example/qnext", 1, False)
+        self.assertTrue(any(x["check"] == "anonymous admin session isolation" and x["result"] == "FAIL"
+                            for x in checks))
+
     def test_empty_history_is_a_failure_not_a_pass(self):
         def empty_fetch(base, path, timeout):
             if path.startswith("/api/v1/bars/"):

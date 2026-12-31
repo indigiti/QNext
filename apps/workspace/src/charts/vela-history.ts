@@ -21,7 +21,8 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
   const attachments = new Map<object, Array<() => void>>();
   const timers = new Map<object, ReturnType<typeof setTimeout>>();
   function synchronize(): void {
-    const liveCharts = new Set(workspace.cells().map((cell) => cell.chart));
+    const cells = workspace.cells();
+    const liveCharts = new Set(cells.map((cell) => cell.chart));
     for (const [chart, unbind] of attachments) {
       if (liveCharts.has(chart as typeof workspace.chart)) continue;
       unbind.forEach((dispose) => dispose());
@@ -31,7 +32,7 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
       attachments.delete(chart);
     }
 
-    for (const cell of workspace.cells()) {
+    for (const cell of cells) {
       const chart = cell.chart;
       if (attachments.has(chart)) continue;
 
@@ -103,6 +104,9 @@ export function installVelaPanHistory(workspace: VelaWorkspace): () => void {
             if (disposed || requestedGeneration !== generation || serial !== requestSerial ||
                 !sameMarket()) return;
             continuationBudget = 0;
+            // A rejected request that never committed its market depth must
+            // retry the same page, not jump to a larger allocation.
+            depth = chart.market.bars ?? requested;
             deferRetry(5_000);
             console.warn('QNext Vela historical pan load failed', error);
           });

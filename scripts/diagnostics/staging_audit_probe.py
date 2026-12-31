@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from urllib import error, parse, request
@@ -114,7 +115,10 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
         unavailable("deployed commit identity", "release manifest not verified")
     else:
         deployed = release["commit"]
-        if expected_commit:
+        if not re.fullmatch(r"[0-9a-f]{40}", deployed):
+            results.append({"check": "deployed commit identity", "result": "FAIL",
+                            "error": "release manifest does not contain a full Git commit SHA"})
+        elif expected_commit:
             results.append({
                 "check": "deployed commit identity",
                 "result": "PASS" if deployed == expected_commit else "FAIL",
@@ -151,7 +155,10 @@ def inspect(base: str, timeout: float, public_markers: bool, expected_commit: st
 
     def admin_route(route: str) -> str:
         return "/admin/api/index.php?" + parse.urlencode({"route": route})
-    check("admin session metadata", admin_route("/session"), 200, {"authenticated": bool})
+    session = check("admin session metadata", admin_route("/session"), 200, {"authenticated": bool})
+    if session is not None and session["authenticated"]:
+        results.append({"check": "anonymous admin session isolation", "result": "FAIL",
+                        "error": "anonymous request unexpectedly authenticated"})
     check("admin configuration forbidden", admin_route("/config"), 403, {"error": str})
     check("admin status forbidden", admin_route("/status"), 403, {"error": str})
     check("admin diagnostics forbidden", admin_route("/diagnostics"), 403, {"error": str})

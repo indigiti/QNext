@@ -27,11 +27,25 @@ func (r *KeyRegistry) Ensure(keys ...InstrumentKey) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, key := range keys {
-		if key.SecurityID <= 0 || key.ExchangeSegment == "" || key.Instrument == "" || len(r.keys) >= 1000 {
+		if key.SecurityID <= 0 || key.ExchangeSegment == "" || key.Instrument == "" {
+			continue
+		}
+		if _, exists := r.keys[key.String()]; !exists && len(r.keys) >= 1000 {
 			continue
 		}
 		r.keys[key.String()] = key
 	}
+}
+
+// Contains confirms admission without allocating or sorting a polling snapshot.
+func (r *KeyRegistry) Contains(key InstrumentKey) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.keys[key.String()]
+	return ok
 }
 
 // RemoveDynamic cannot remove an explicitly configured startup key.

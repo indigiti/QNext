@@ -36,12 +36,13 @@ export type FlowHealth = { instrument_id: string; symbol: string; status: string
 export type FlowHealthResponse = { generated_at_ms: number; symbols: FlowHealth[] };
 
 function age(at: number | undefined, now: number): string {
-  if (!at || !Number.isFinite(at)) return 'No observation';
+  if (!at || !Number.isFinite(at) || at < 0) return 'No observation';
+  if (at > now + 5_000) return 'Invalid future timestamp';
   return Math.max(0, Math.floor((now - at) / 1000)) + 's ago';
 }
 function freshness(at: number | undefined, now: number, closed: boolean, limit = 15_000): FlowState {
   if (closed) return 'closed';
-  if (!at || !Number.isFinite(at)) return 'waiting';
+  if (!at || !Number.isFinite(at) || at < 0) return 'waiting';
   return now - at <= limit && at <= now + 5_000 ? 'live' : 'fault';
 }
 
@@ -72,7 +73,7 @@ export function buildFlow(feed: FlowFeed | undefined, health: FlowHealth | undef
   const poolDetail = w?.pool ? ' · ' + (w.active_connections ?? '—') + '/' + (w.desired_connections ?? '—') + ' active' +
     ' · max ' + (w.max_connections ?? '—') + (w.plan_error ? ' · ' + w.plan_error : '') +
     (w.slots?.length ? ' · ' + w.slots.map(slot => '#' + slot.slot + ' ' + (slot.stage ?? 'unknown') + (slot.http_status ? ' HTTP ' + slot.http_status : '') + ' ' + (slot.subscriptions ?? 0) + '/' + (slot.desired_keys ?? 0)).join(' | ') : '') : '';
-  const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : poolDegraded || decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? 'live' : 'waiting';
+  const wireState: FlowState = !w ? 'unknown' : wireFault ? 'fault' : poolDegraded || decodeFault || captureFault || deliveryFault ? 'degraded' : w.stage === 'CONNECTED' ? (inactive ? 'closed' : freshness(w.last_frame_ms, now, false)) : 'waiting';
   const directWire = !isOtherProvider && (!isPlus || Boolean(r));
   const sourceState = directWire ? wireState : direct?.spec.enabled && direct.active === false ? 'fault' : 'unknown';
   const blocked = ['CONTRACT_RATE_LIMITED', 'CONTRACT_ACCESS_BLOCKED', 'CAPACITY_REJECTED', 'OPTION_FEED_STALE', 'QUEUE_OVERFLOW', 'SINK_FAILED'].includes(r?.stage ?? '');

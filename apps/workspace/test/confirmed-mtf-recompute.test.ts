@@ -446,3 +446,16 @@ it('avoids scanning the confirmed MTF historical prefix on fenced rollover but c
     expect(session.notifyBars).toHaveBeenCalledTimes(3);
   } finally {active.stop();}
 });
+
+it('deduplicates exact MTF fetch dependencies without conflating symbol and timeframe pairs', async () => {
+  const {engine,request} = setup();
+  const prepared = await engine.prepare('// @qnext-incremental-mtf','pair-cache');
+  const resolveKey = vi.fn(async (symbol:string, tf:string) => JSON.stringify([symbol,tf]));
+  const tracker = trackMtfCorrections({...request(prepared),fetchSeries:async()=>[]},{
+    resolveKey, changedSince:()=>false,
+  });
+  await Promise.all(Array.from({length:100},()=>tracker.request.fetchSeries!('A:B','C',{})));
+  await tracker.request.fetchSeries!('A','B:C',{});
+  await vi.waitFor(()=>expect(tracker.relevant(0)).toBe(false));
+  expect(resolveKey).toHaveBeenCalledTimes(3);
+});

@@ -213,6 +213,9 @@ func (m *dhanDynamicOptionMapper) resolve(ctx context.Context, instrumentID stri
 	if err != nil {
 		return err
 	}
+	if parsed.Expiry < m.now().UTC().Add(330*time.Minute).Format("2006-01-02") {
+		return errors.New("dynamic Dhan option expired during chain resolution")
+	}
 	key, ok := chain[dynamicOptionLegKey(parsed.Strike, parsed.Side)]
 	if !ok {
 		return fmt.Errorf("Dhan option chain has no %s %.2f leg for %s", parsed.Side, parsed.Strike, instrumentID)
@@ -234,6 +237,9 @@ func (m *dhanDynamicOptionMapper) resolve(ctx context.Context, instrumentID stri
 		return fmt.Errorf("register dynamic option authority: %w", err)
 	}
 	m.quoteKeys.Ensure(key)
+	if !m.quoteKeys.Contains(key) {
+		return errors.New("dynamic Dhan quote key capacity reached")
+	}
 
 	m.mu.Lock()
 	m.covered[instrumentID] = true
