@@ -18,15 +18,18 @@ export interface MtfCorrectionScope {
 // excessive dependencies deliberately retain the conservative global policy.
 export function trackMtfCorrections(req: ExecutionRequest, scope: MtfCorrectionScope) {
   const keys = new Set<string>();
-  const seen = new Set<string>();
+  const seen = new Map<string, Set<string>>();
+  let seenCount = 0;
   let pending = 0;
   let unknown = false;
   const record = (symbol: string, timeframe: string) => {
     if (unknown) return;
-    const identity = JSON.stringify([symbol, timeframe]);
-    if (seen.has(identity)) return;
-    if (seen.size >= 64) { unknown = true; return; }
-    seen.add(identity);
+    let frames = seen.get(symbol);
+    if (frames?.has(timeframe)) return;
+    if (seenCount >= 64) { unknown = true; return; }
+    if (!frames) { frames = new Set<string>(); seen.set(symbol, frames); }
+    frames.add(timeframe);
+    seenCount++;
     pending++;
     void Promise.resolve().then(() => scope.resolveKey(symbol, timeframe)).then(
       key => { keys.add(key); },

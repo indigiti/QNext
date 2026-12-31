@@ -165,3 +165,23 @@ describe('Vela viewport stability integration', () => {
   });
 
 });
+
+it('retries the same bounded page if a depth request rejects before committing', async () => {
+  vi.useFakeTimers();
+  const {workspace,chart,listeners}=workspaceHarness();
+  chart.setMarket.mockRejectedValueOnce(new Error('fixture failure'));
+  const dispose=installVelaPanHistory(workspace);
+  try {
+    const emit=(event:string,value:unknown)=>listeners.get(event)?.(value);
+    emit('history:complete',{oldestTime:1000,barsLoaded:1500,reason:'depth'});
+    emit('viewport:changed',{from:1700,to:2700});
+    emit('viewport:changed',{from:1100,to:2100});
+    await vi.advanceTimersByTimeAsync(150);
+    expect(chart.setMarket).toHaveBeenLastCalledWith({bars:3000});
+    await vi.advanceTimersByTimeAsync(5000);
+    emit('viewport:changed',{from:900,to:1900});
+    await vi.advanceTimersByTimeAsync(150);
+    expect(chart.setMarket).toHaveBeenCalledTimes(2);
+    expect(chart.setMarket).toHaveBeenLastCalledWith({bars:3000});
+  } finally {dispose();}
+});
