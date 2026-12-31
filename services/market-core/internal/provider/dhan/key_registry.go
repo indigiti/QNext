@@ -6,7 +6,7 @@ import (
 )
 
 type KeyRegistry struct {
-	mu   sync.RWMutex
+	mu     sync.RWMutex
 	keys   map[string]InstrumentKey
 	static map[string]bool
 }
