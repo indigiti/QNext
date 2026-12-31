@@ -227,3 +227,23 @@ func testResilienceConfig() resilience.Config {
 		}},
 	}
 }
+
+func TestDynamicDhanExpiredChainsRetireAtIndianMidnight(t *testing.T) {
+	mapper := &dhanDynamicOptionMapper{
+		chainCache: map[string]map[string]dhan.InstrumentKey{
+			"NSE:NIFTY50|2026-12-30": {},
+			"NSE:NIFTY50|2026-12-31": {},
+			"BSE:SENSEX|2027-01-05": {},
+		},
+	}
+	mapper.mu.Lock()
+	defer mapper.mu.Unlock()
+	mapper.pruneExpiredChainsLocked(time.Date(2026, 12, 31, 18, 29, 59, 0, time.UTC))
+	if len(mapper.chainCache) != 2 || mapper.chainCache["NSE:NIFTY50|2026-12-31"] == nil {
+		t.Fatal("must retain same-day and future expiry chains")
+	}
+	mapper.pruneExpiredChainsLocked(time.Date(2026, 12, 31, 18, 30, 0, 0, time.UTC))
+	if len(mapper.chainCache) != 1 || mapper.chainCache["BSE:SENSEX|2027-01-05"] == nil {
+		t.Fatal("must retire expired chains at Indian civil midnight only")
+	}
+}

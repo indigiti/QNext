@@ -247,9 +247,13 @@ func (m *dhanDynamicOptionMapper) chainFor(
 	if cached != nil {
 		return cached, nil
 	}
-	m.mu.RLock()
+	// Expired option-chain snapshots cannot resolve a future live leg.
+	// Retire them before enforcing the bounded cache capacity. Keep today's
+	// expiry until the next Indian civil day, including the closing session.
+	m.mu.Lock()
+	m.pruneExpiredChainsLocked(m.now())
 	full := len(m.chainCache) >= maxDynamicDhanChains
-	m.mu.RUnlock()
+	m.mu.Unlock()
 	if full {
 		return nil, errors.New("dynamic Dhan chain capacity reached")
 	}
@@ -295,6 +299,17 @@ func (m *dhanDynamicOptionMapper) chainFor(
 	}
 	m.mu.Unlock()
 	return resolved, nil
+}
+
+// Caller holds m.mu. Cached chains are immutable after publication.
+func (m *dhanDynamicOptionMapper) pruneExpiredChainsLocked(now time.Time) {
+	today := now.UTC().Add(330 * time.Minute).Format("2006-01-02")
+	for key := range m.chainCache {
+		_, expiry, ok := strings.Cut(key, "|")
+		if ok && expiry < today {
+			delete(m.chainCache, key)
+		}
+	}
 }
 
 func (m *dhanDynamicOptionMapper) waitForChainRateLimit(ctx context.Context) error {
