@@ -8,12 +8,12 @@ import velaHistorySource from '../src/charts/vela-history.ts?raw';
 
 const dependencies = (JSON.parse(chartManifest) as { dependencies: Record<string, string> }).dependencies;
 
-describe('Vela 0.11.2 / chart stack upgrade safety', () => {
+describe('Vela 0.11.7 / chart stack upgrade safety', () => {
   it('pins the tested latest chart stack without unexpected PineTS engine jumps', () => {
-    expect(dependencies['@luxalgo/vela']).toBe('0.11.2');
-    expect(dependencies['@luxalgo/vela-pinets']).toBe('0.3.6');
+    expect(dependencies['@luxalgo/vela']).toBe('0.11.7');
+    expect(dependencies['@luxalgo/vela-pinets']).toBe('0.3.8');
     expect(dependencies['lightweight-charts']).toBe('5.3.0');
-    expect(dependencies.pinets).toBe('0.13.1');
+    expect(dependencies.pinets).toBe('0.13.2');
   });
 
   it('adds Vela native fullscreen without removing existing QNext toolbar controls', () => {
@@ -24,6 +24,16 @@ describe('Vela 0.11.2 / chart stack upgrade safety', () => {
     expect(workspaceSource).toContain('installVelaPanHistory(workspace)');
     expect(workspaceSource).toContain("persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2'");
     expect(workspaceSource).toContain("get('chartRecovery') === '1'");
+  });
+
+  it('bounds rendering density and isolates the native paging trial from existing history and saved layouts', () => {
+    expect(workspaceSource).toContain('maxDevicePixelRatio: 2');
+    expect(workspaceSource).toContain('webglAntialias: false');
+    expect(workspaceSource).toContain('const nativeHistory = recoveryMode && !indicatorLabMode');
+    expect(workspaceSource).toContain('bars: nativeHistory ? VELA_MAX_HISTORY : VELA_INITIAL_HISTORY');
+    expect(workspaceSource).toContain("mode: 'paged' as const");
+    expect(workspaceSource).toContain("persist: 'qnext-native-history-trial-v1'");
+    expect(workspaceSource).toContain('if (!nativeHistory) installVelaPanHistory(workspace)');
   });
 
   it('retains streaming Pine Worker, confirmed MTF reruns and signal instrumentation', () => {

@@ -227,3 +227,45 @@ func testResilienceConfig() resilience.Config {
 		}},
 	}
 }
+
+func TestDynamicDhanExpiredChainsRetireAtIndianMidnight(t *testing.T) {
+	mapper := &dhanDynamicOptionMapper{
+		chainCache: map[string]map[string]dhan.InstrumentKey{
+			"NSE:NIFTY50|2026-12-30": {},
+			"NSE:NIFTY50|2026-12-31": {},
+			"BSE:SENSEX|2027-01-05":  {},
+		},
+	}
+	mapper.mu.Lock()
+	defer mapper.mu.Unlock()
+	mapper.pruneExpiredChainsLocked(time.Date(2026, 12, 31, 18, 29, 59, 0, time.UTC))
+	if len(mapper.chainCache) != 2 || mapper.chainCache["NSE:NIFTY50|2026-12-31"] == nil {
+		t.Fatal("must retain same-day and future expiry chains")
+	}
+	mapper.pruneExpiredChainsLocked(time.Date(2026, 12, 31, 18, 30, 0, 0, time.UTC))
+	if len(mapper.chainCache) != 1 || mapper.chainCache["BSE:SENSEX|2027-01-05"] == nil {
+		t.Fatal("must retire expired chains at Indian civil midnight only")
+	}
+}
+
+func TestDynamicDhanRetiresExpiredQuoteCoverage(t *testing.T) {
+	expired := "NSE:NIFTY:2026-12-30:25100:CE"
+	current := "NSE:NIFTY:2026-12-31:25100:CE"
+	oldKey := dhan.InstrumentKey{ExchangeSegment: "NSE_FNO", SecurityID: 1, Instrument: "OPTIDX"}
+	newKey := dhan.InstrumentKey{ExchangeSegment: "NSE_FNO", SecurityID: 2, Instrument: "OPTIDX"}
+	static := dhan.InstrumentKey{ExchangeSegment: "IDX_I", SecurityID: 13, Instrument: "INDEX"}
+	keys := dhan.NewKeyRegistry([]dhan.InstrumentKey{static})
+	keys.Ensure(oldKey, newKey)
+	mapper := &dhanDynamicOptionMapper{
+		now:         func() time.Time { return time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC) },
+		covered:     map[string]bool{expired: true, current: true},
+		dynamicKeys: map[string]dhan.InstrumentKey{expired: oldKey, current: newKey},
+		quoteKeys:   keys,
+	}
+	mapper.retireExpiredCoverage()
+	mapper.retireExpiredCoverage()
+	keys.RemoveDynamic(static)
+	if mapper.Covered(expired) || !mapper.Covered(current) || len(keys.Snapshot()) != 2 {
+		t.Fatal("expired coverage must retire without removing current or static keys")
+	}
+}

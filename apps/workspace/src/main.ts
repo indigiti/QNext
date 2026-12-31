@@ -190,6 +190,11 @@ async function bootstrapVela(timeframes: string[]) {
     : undefined;
   if (profile) window.__QNEXT_INDICATOR_PROFILE__ = profile;
   const recoveryMode = new URLSearchParams(window.location.search).get('chartRecovery') === '1';
+  // Native paging is initially isolated to recovery mode, with its own state.
+  // Never combine native paging with the existing depth-expansion controller.
+  const nativeHistory = recoveryMode && !indicatorLabMode &&
+    new URLSearchParams(window.location.search).get('nativeHistory') === '1';
+  const { VELA_MAX_HISTORY } = await import('./charts/history-pagination');
   if (!recoveryMode && !indicatorLabMode) {
     await registerOptionalChartExtensions([
       { name: 'CaliCells', load: async () => (await import('./charts/calicells/vela-calicells')).registerCaliCells },
@@ -238,7 +243,10 @@ async function bootstrapVela(timeframes: string[]) {
     layout: indicatorLabMode ? false : '1',
     symbol: runtime.symbol ?? 'NSE:NIFTY',
     timeframe: resolveInitialTimeframe(timeframes),
-    bars: VELA_INITIAL_HISTORY,
+    bars: nativeHistory ? VELA_MAX_HISTORY : VELA_INITIAL_HISTORY,
+    ...(nativeHistory ? { history: { mode: 'paged' as const, pageBars: VELA_INITIAL_HISTORY, edgeBars: 150 } } : {}),
+    maxDevicePixelRatio: 2,
+    webglAntialias: false,
     timeframes,
     live: !indicatorLabMode,
     theme: currentTheme(),
@@ -272,6 +280,7 @@ async function bootstrapVela(timeframes: string[]) {
     },
     indicators: loadCustomIndicators,
     persist: indicatorLabMode ? 'qnext-indicator-lab-v1' : recoveryMode ? 'qnext-workspace-recovery-v1' : 'qnext-workspace-v2',
+    ...(nativeHistory ? { persist: 'qnext-native-history-trial-v1' } : {}),
     topbar: {
       left: indicatorLabMode ? ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'indicators', 'undo-redo'] : ['qnext.symbol.search', 'symbol', 'timeframes', 'style', 'layout', 'indicators', 'qnext.indicator.templates', 'undo-redo'],
       // Zoom action sits immediately before the Data Window / Object Tree buttons.
@@ -309,7 +318,7 @@ async function bootstrapVela(timeframes: string[]) {
     tabCharts.clear(); tab.dispose();
   });
   syncVelaChartAlertAction();
-  installVelaPanHistory(workspace);
+  if (!nativeHistory) installVelaPanHistory(workspace);
   if (pineTrace) installVelaSignalTrace(workspace, pineTrace);
 
 }

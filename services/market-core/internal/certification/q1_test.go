@@ -21,7 +21,7 @@ func certificationHistory(t *testing.T) *history.Store {
 	// TempDir registers cleanup first; LIFO cleanup joins the writer
 	// before the directory can be removed, including on assertion failure.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := store.CloseAsync(ctx); err != nil {
 			t.Errorf("close async history: %v", err)
@@ -32,10 +32,12 @@ func certificationHistory(t *testing.T) *history.Store {
 
 func flushHistory(t *testing.T, store *history.Store) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Race-instrumented integration tests share CI disk bandwidth. This is a
+	// durability/continuity assertion, not the separate performance gate.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := store.FlushAsync(ctx); err != nil {
-		t.Fatalf("flush async history: %v", err)
+		t.Fatalf("flush async history: %v (stats=%+v)", err, store.CacheStats())
 	}
 }
 

@@ -6,13 +6,17 @@ import (
 )
 
 type KeyRegistry struct {
-	mu   sync.RWMutex
-	keys map[string]InstrumentKey
+	mu     sync.RWMutex
+	keys   map[string]InstrumentKey
+	static map[string]bool
 }
 
 func NewKeyRegistry(initial []InstrumentKey) *KeyRegistry {
-	registry := &KeyRegistry{keys: make(map[string]InstrumentKey, len(initial))}
+	registry := &KeyRegistry{keys: make(map[string]InstrumentKey, len(initial)), static: make(map[string]bool)}
 	registry.Ensure(initial...)
+	for key := range registry.keys {
+		registry.static[key] = true
+	}
 	return registry
 }
 
@@ -27,6 +31,18 @@ func (r *KeyRegistry) Ensure(keys ...InstrumentKey) {
 			continue
 		}
 		r.keys[key.String()] = key
+	}
+}
+
+// RemoveDynamic cannot remove an explicitly configured startup key.
+func (r *KeyRegistry) RemoveDynamic(key InstrumentKey) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.static[key.String()] {
+		delete(r.keys, key.String())
 	}
 }
 
